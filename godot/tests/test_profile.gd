@@ -170,7 +170,8 @@ func test_the_screen_opens_every_tab_and_gives_the_dashboard_back() -> void:
 	var menu: MainMenu = load("res://scenes/main_menu.tscn").instantiate()
 	(Engine.get_main_loop() as SceneTree).root.add_child(menu)
 	track(menu)
-	assert_true(menu._top_bar.has_node("Profile"), "the chip sits in the top bar")
+	assert_true(menu.has_node("Profile") and menu._profile_card.position.y < MainMenu.MENU_TOP,
+			"your card sits in the top-left corner, over the menu column (BGMI's place)")
 	menu._open_profile()
 	var profile := menu._screen as ProfileScreen
 	assert_true(profile != null, "the profile is the open hub screen")

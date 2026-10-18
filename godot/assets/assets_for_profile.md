@@ -1,6 +1,6 @@
 # FearFlip 3D: assets for the player profile (18 Oct 2026)
 
-The profile (the avatar chip in the dashboard's top bar opens it) works today with code stand-ins: menu icons on dark
+The profile (your card in the dashboard's top-left corner opens it, where BGMI keeps it) works today with code stand-ins: menu icons on dark
 discs, coloured rings, flat dark panels. Each file below replaces its stand-in the moment it exists. No code change is
 needed and any order works.
 
@@ -9,14 +9,14 @@ originals in `godot/assets/new_assets/` and tell Claude, who cuts the ship copie
 
 | Part | What | Files | Where it shows |
 |---|---|---|---|
-| 1 | Avatars | 6 | your card, the top-bar chip, rival rows, the compare view |
+| 1 | Avatars | 6 | the dashboard's corner card, the profile card, rival rows, the compare view |
 | 2 | Avatar frames | 6 | around every avatar |
-| 3 | Profile chrome (plates, stat tile, level emblem) | 4 | the card, the career panel, every number tile, the level |
+| 3 | Profile chrome (plates, stat tile, level emblem, corner card) | 5 | the cards, the career panel, every number tile, the level |
 | 4 | Badge emblems | 21 | BADGES tab and the showcase (one picture per badge family) |
 | | **Sounds** | 0 | none needed: the profile uses the menu's existing sounds |
 | | **3D models** | 0 | none needed: the profile shows the lobby's own 3D body (`character2withrig.glb`) |
 
-**Making order:** 1 and 2 first (the avatar is on screen all the time in the top bar), then 3, then 4.
+**Making order:** 1 and 2 first (your avatar is on the dashboard all the time), then 3, then 4.
 
 ## Ground rules (same as `ASSETS_NEEDED.md`)
 
@@ -32,8 +32,8 @@ originals in `godot/assets/new_assets/` and tell Claude, who cuts the ship copie
 
 **Generate 512x512, transparent PNG**, ship 256x256. The portrait must **fill a perfect circle edge to edge, fully
 transparent outside the circle** (the game doesn't mask it). It sits inside the frame ring, so keep the face in the
-middle 80%. It's shown at about 100 px on your card, 37 px in the top-bar chip and 50 px in rival rows, so it must read
-small. Start every prompt with:
+middle 80%. It's shown at about 100 px on your profile card, 80 px in the dashboard's corner card and 50 px in rival
+rows, so it must read small. Start every prompt with:
 
 *"Circular avatar portrait for a dark fantasy horror game profile, 512x512 PNG, the picture fills a perfect circle edge
 to edge with full transparency outside the circle, the subject centred and readable at 40 px, strong rim light,
@@ -71,7 +71,7 @@ then add the ring.
 | `frame_void.png` | level 30 | deep violet crystal with a starless swirling void inside the band and a faint purple glow |
 | `frame_horned.png` | 10 VERSUS matches won | black iron edged in old gold, two curved devil horns rising from the top and a small skull at the bottom |
 
-## 3. Profile chrome: 4 files
+## 3. Profile chrome: 5 files
 
 Each is drawn **at its own shape** (never 9-sliced), so keep the aspect exactly.
 
@@ -94,6 +94,13 @@ Each is drawn **at its own shape** (never 9-sliced), so keep the aspect exactly.
 > A small horizontal UI tile for a dark fantasy horror game, 584x256 PNG with transparency: a thin dark-bronze border
 > with tiny notched corners, a dark translucent interior (about 70% opaque) slightly lighter at the top, plain in the
 > middle where a big number and a small caption sit. No text, no icons, no watermark.
+
+### `lobby_card.png`: your card in the dashboard's top-left corner
+**536x228, transparent PNG** (shown 268x114, over the menu column, under the avatar, name, level bar, title and ID).
+> A small horizontal UI plate for a dark fantasy horror game, 536x228 PNG with transparency: a thin aged-iron border
+> with rivets in the corners, a round socket-shaped recess at the left third where a circular avatar will sit, a faint
+> crimson glow along the bottom edge, a very dark translucent black-violet interior (about 75% opaque) that stays plain
+> on the right two thirds where text goes. No text, no icons, no watermark.
 
 ### `level_badge.png`: the level emblem
 **256x256, transparent PNG** (shown 46x46 at the avatar's lower right, the level number drawn over its middle).

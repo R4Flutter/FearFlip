@@ -123,7 +123,7 @@ func _fill_card() -> void:
 	var need := menu._label(_card, "%d / %d XP" % [at.y, at.z], 12, MainMenu.DIM)
 	need.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	menu._place(need, Vector2(16, 144), Vector2(CARD.size.x - 32, 0))
-	_bar(_card, Rect2(16, 166, CARD.size.x - 32, 8), at.y, at.z)
+	bar(menu, _card, Rect2(16, 166, CARD.size.x - 32, 8), at.y, at.z)
 
 	# The gear you wear stands in for an outfit: one body, three lights (the Altar's torch, light and flash).
 	menu._label(_card, "LOADOUT", 16, MainMenu.BLOOD).position = Vector2(16, 188)
@@ -550,21 +550,22 @@ func _scroll(y: float) -> ScrollContainer:
 	return scroll
 
 
-func _bar(parent: Control, rect: Rect2, value: float, most: float) -> void:
-	var bar := ProgressBar.new()
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar.show_percentage = false
-	bar.max_value = most
-	bar.value = value
+## A gold progress bar (the level's experience), shared with the dashboard's card.
+static func bar(ui: MainMenu, parent: Control, rect: Rect2, value: float, most: float) -> void:
+	var progress := ProgressBar.new()
+	progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	progress.show_percentage = false
+	progress.max_value = most
+	progress.value = value
 	var track := StyleBoxFlat.new()
 	track.bg_color = Color(0, 0, 0, 0.6)
 	track.set_corner_radius_all(3)
 	var fill := track.duplicate() as StyleBoxFlat
 	fill.bg_color = MainMenu.GOLD
-	bar.add_theme_stylebox_override("background", track)
-	bar.add_theme_stylebox_override("fill", fill)
-	parent.add_child(bar)
-	menu._place(bar, rect.position, rect.size)
+	progress.add_theme_stylebox_override("background", track)
+	progress.add_theme_stylebox_override("fill", fill)
+	parent.add_child(progress)
+	ui._place(progress, rect.position, rect.size)
 
 
 func _glyph(icon: String) -> Texture2D:

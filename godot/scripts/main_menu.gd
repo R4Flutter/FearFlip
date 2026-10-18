@@ -49,13 +49,15 @@ const PRELOAD_AFTER := 1.0
 # Layout, in the 1280x720 design space.
 const VIEW := Vector2(1280, 720)
 const MARGIN := 24.0
-const LOGO_H := 118.0
+const LOGO_H := 104.0  # centred over the body, BGMI's corner being your profile's
+const LOGO_TOP := 12.0
 const LOGO_SPLIT := 0.565  # x fraction of logo.png between FEAR and FLIP
 const MENU_TOP := 146.0
 const ROW_SIZE := Vector2(268, 60)  # eight rows (with SETTINGS) fit above QUIT
 const ROW_GAP := 6
 const RIGHT_W := 454.0
-const CHIP_W := 196.0  # the profile chip, left of the shards in the top bar
+## BGMI's corner (user, 18 Oct 2026): your avatar, name, level and title over the menu column; it opens the profile.
+const PROFILE_CARD := Rect2(24, 16, 268, 114)
 ## The right side's plates span it edge to edge, like the tabs, PLAY and the act cards under them.
 const QUEST_TOP := 72.0
 const QUEST_SIZE := Vector2(RIGHT_W, 82)
@@ -220,7 +222,7 @@ var _how_row: Button
 var _quit: Button
 var _right: Control
 var _top_bar: HBoxContainer
-var _chip: Button
+var _profile_card: Button
 var _quests: Array[Control] = []
 var _play: Button
 var _cards: Array[Button] = []
@@ -464,6 +466,10 @@ func _intro() -> void:
 	tween.tween_property(_logo, "scale", Vector2.ONE, 0.32).set_delay(0.45).set_ease(Tween.EASE_IN)
 	tween.tween_callback(_shake.bind(7.0, 0.3)).set_delay(0.77)
 
+	_profile_card.modulate.a = 0.0
+	tween.tween_property(_profile_card, "modulate:a", 1.0, 0.4).set_delay(0.7)
+	tween.tween_property(_profile_card, "position:x", PROFILE_CARD.position.x, 0.5).from(PROFILE_CARD.position.x - ENTER_SLIDE).set_delay(0.7)
+
 	var delay := 0.8
 	for row: Control in _menu.get_children():
 		var content: Control = row.get_node("Content")
@@ -700,6 +706,7 @@ func _pin(art: Control, texture: Texture2D, center: Vector2, extent: Vector2) ->
 
 func _build_column() -> void:
 	_logo = _build_logo()
+	_build_profile_card()
 	_menu = VBoxContainer.new()
 	_menu.position = Vector2(MARGIN, MENU_TOP)
 	_menu.add_theme_constant_override("separation", ROW_GAP)
@@ -740,7 +747,7 @@ func _build_logo() -> Control:
 	var logo := Control.new()
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	logo.size = Vector2(LOGO_H * texture.get_width() / texture.get_height(), LOGO_H)
-	logo.position = Vector2(MARGIN - 6, 14)
+	logo.position = Vector2(LOBBY.get_center().x - logo.size.x * 0.5, LOGO_TOP)
 	logo.pivot_offset = logo.size * 0.5
 	add_child(logo)
 	var split := roundf(texture.get_width() * LOGO_SPLIT)
@@ -813,7 +820,6 @@ func _build_right() -> void:
 	_top_bar.position = Vector2(0, 14)
 	_top_bar.size = Vector2(RIGHT_W, 46)
 	_right.add_child(_top_bar)
-	_build_chip()
 	_pill(Icon.GEM, MetaState.shards)
 	_how_row = _icon_button(Icon.HELMET, "Guide", _open_how_to)
 	_icon_button(Icon.MAIL, "Inbox", _open_archive)
@@ -880,29 +886,43 @@ func _altar_sub() -> String:
 	return "NEXT: " + Unlocks.item(next)["name"]
 
 
-## Your card in the top bar (BGMI's corner avatar): avatar in its frame, name and level. It opens the profile.
-func _build_chip() -> void:
-	_chip = Button.new()
-	_chip.name = "Profile"
-	_chip.custom_minimum_size = Vector2(CHIP_W, 46)
-	_chip.add_theme_stylebox_override("normal", _panel_style(PANEL_BORDER, 1))
-	_chip.add_theme_stylebox_override("hover", _panel_style(PANEL_BORDER, 1))
-	_chip.add_theme_stylebox_override("pressed", _panel_style(BLOOD, 2, PANEL_FILL.darkened(0.5)))
-	_chip.pressed.connect(_open_profile)
-	_top_bar.add_child(_chip)
-	_hoverable(_chip)
-	_chip.add_theme_stylebox_override("focus", _panel_style(BLOOD, 2, Color.TRANSPARENT))
-	_paint_chip()
+## Your card in the dashboard's top-left corner, where BGMI keeps it: avatar in its frame, name, level with its bar,
+## title and FearFlip ID (lobby_card.png behind them once it exists). It opens the profile.
+func _build_profile_card() -> void:
+	_profile_card = Button.new()
+	_profile_card.name = "Profile"
+	_profile_card.tooltip_text = "Your profile"
+	add_child(_profile_card)
+	_place(_profile_card, PROFILE_CARD.position, PROFILE_CARD.size)
+	_profile_card.pivot_offset = PROFILE_CARD.size * 0.5
+	var idle: StyleBox = StyleBoxEmpty.new() if Art.tex(ProfileScreen.ART + "lobby_card.png") != null else _panel_style(PANEL_BORDER, 1)
+	for state: String in ["normal", "hover", "pressed"]:
+		_profile_card.add_theme_stylebox_override(state, idle)
+	_profile_card.pressed.connect(_open_profile)
+	_profile_card.button_down.connect(_press.bind(_profile_card, true))
+	_profile_card.button_up.connect(_press.bind(_profile_card, false))
+	_hoverable(_profile_card)
+	_profile_card.add_theme_stylebox_override("focus", _panel_style(BLOOD, 2, Color.TRANSPARENT))
+	_paint_profile_card()
 
 
-func _paint_chip() -> void:
-	for child in _chip.get_children():
+func _paint_profile_card() -> void:
+	for child in _profile_card.get_children():
 		child.queue_free()
-	ProfileScreen.framed_avatar(self, _chip, Vector2(4, 2), 42, Profile.wearing("avatar")["id"], Profile.wearing("frame")["id"])
-	var called := _label(_chip, Profile.shown_name(), 15, BONE)
+	var art := Art.tex(ProfileScreen.ART + "lobby_card.png")
+	if art != null:
+		_image(_profile_card, art, TextureRect.STRETCH_SCALE, true)
+	var at := Profile.progress(Profile.xp())
+	ProfileScreen.framed_avatar(self, _profile_card, Vector2(8, 11), 92, Profile.wearing("avatar")["id"], Profile.wearing("frame")["id"])
+	var x := 110.0
+	var width := PROFILE_CARD.size.x - x - 12.0
+	var called := _label(_profile_card, Profile.shown_name(), 20, BONE)
 	called.clip_text = true
-	_place(called, Vector2(52, 3), Vector2(CHIP_W - 58, 0))
-	_label(_chip, "LV %d  ·  %s" % [Profile.level(), Profile.wearing("title")["name"]], 10, GOLD).position = Vector2(53, 26)
+	_place(called, Vector2(x, 10), Vector2(width, 0))
+	_label(_profile_card, "LV %d" % at.x, 13, BONE).position = Vector2(x, 42)
+	ProfileScreen.bar(self, _profile_card, Rect2(x + 44, 50, width - 44, 6), at.y, at.z)
+	_label(_profile_card, Profile.wearing("title")["name"], 12, GOLD).position = Vector2(x, 64)
+	_label(_profile_card, Profile.id, 11, DIM).position = Vector2(x, 86)
 
 
 ## The one currency, earned only by playing: no "+", shards are never sold.
@@ -1326,7 +1346,7 @@ func _fetch_name() -> void:
 	Profile.portal_name = await Portal.username()
 	Versus.my_name = Profile.wire_name()
 	if is_inside_tree():
-		_paint_chip()
+		_paint_profile_card()
 
 
 ## While in a room: say hello once both are in, then the maker deals the match (START) and both load round 1.
@@ -1769,7 +1789,7 @@ func _open_profile() -> void:
 	var profile := ProfileScreen.new()
 	profile.menu = self
 	_screen = profile
-	_screen_row = _chip
+	_screen_row = _profile_card
 	add_child(profile)
 	move_child(profile, _fade.get_index())  # under the fade, should a VERSUS room start meanwhile
 	_show_chrome(false)
@@ -1780,7 +1800,7 @@ func _open_profile() -> void:
 
 
 func _show_chrome(on: bool) -> void:
-	for node: Control in [_logo, _menu, _right, _quit]:
+	for node: Control in [_logo, _profile_card, _menu, _right, _quit]:
 		if node == null:
 			continue
 		node.visible = true
@@ -1833,7 +1853,7 @@ func _close_screen() -> void:
 		return
 	if _screen is ProfileScreen:
 		_show_chrome(true)
-		_paint_chip()
+		_paint_profile_card()
 	_screen.queue_free()
 	_screen = null
 	_unfence()
