@@ -168,6 +168,38 @@ The relay's own notices are plain JSON text: `{"peer":"joined"}`, `{"peer":"left
 - `godot/scripts/ads.gd`: a midgame ad call beside the rewarded one, used only on the versus result screen.
 - `godot/tests/run_tests.gd` (register the suite), `CLAUDE.md` (map entry), memory (these decisions).
 
+## The opening grab (built 18 Oct 2026, branch `feature/versus-intro`)
+
+The user's brief (17 Oct 2026): while the host waits with the invite code, a dark scene of their character frozen with
+the Devil behind it, a claw on its shoulder; when the friend is in and the match starts, both players watch the Devil
+slide the claw to the throat, grip, lift, the character gasping, clawing at the wrist, kicking and weakening, a light
+flicker, then into the match. Synchronized by the host, no double trigger, safe on a disconnect, no control before it
+ends.
+
+- **The pair**: `scripts/grab_scene.gd` (`GrabScene`): the runner's body and the Devil at the floor's height ratio
+  (x1.5), every beat a function of `t` (SLIDE, GRIP_AT, LIFT, KICK, TIGHTEN, STARE, LUNGE, CUT, LENGTH 9 s). The claw
+  stays on the body by IK every frame (`DevilRig.clasp`: two-bone IK to the wrist, then the hand turned so its palm and
+  fingers lie right; `clench` curls the claws); the body's poses are `DevilRig.dread` (frozen, feet planted, chin up as the
+  claw climbs) and `choked` (head forced back, arched, legs kicking), its hands on the Devil's wrist and claws by
+  `clasp`. Stretch measured: the body's worst edge growth 0.102 (the cower's is 0.104, the cap 0.11), the Devil's under
+  its own prowl.
+- **The room** (dashboard): `LobbyStage.set_room` blinks the pair in behind the showcase body (its own body, the Devil
+  loaded on a thread: one ~145 ms frame once a launch), crimson rims, mist, the camera backed off along its view;
+  `main_menu.gd::_set_room` sinks the key art under a crimson veil. Both players see it while in a room.
+- **The grab** (floor): `scripts/versus_intro.gd` (`VersusIntro`), a full-screen overlay with its own dark set (fog,
+  mist cards, a shadowing top light, rims, letterbox, vignette), drawn over the floor while it waits ("waiting": nothing
+  moves, the root's 3D off). It holds the tableau until GO, then plays: push-in, snap zoom at the grip, low angle on the
+  lift, orbit, a close-up on the claw, the stare, the Devil's lunge at the lens, cut to black on the sting, and the floor
+  fades in as the round starts. Reduce Motion: no shake, shots hold their framing; Reduce Flashing: the flicker only dims.
+- **Sync**: `Versus.PROTOCOL` 2. START carries the grab's seconds (`Versus.deal` / `take_start`): the host deals
+  `GrabScene.LENGTH` for a room's first match only (round 2 and a rematch deal 0). Both floors build and trade READY as
+  before; the referee's GO starts the grab on both screens (once: `VersusMatch._go`), its clock is real time since GO,
+  and its end calls `_start`. Measured through `wrangler dev`: the two grabs started 2 ms apart and the two rounds 2 ms
+  apart; the guest leaving 3 s into the grab stopped the host's at once (page: YOUR FRIEND LEFT, no round).
+- **Assets**: eight sound slots with stand-ins (`assets/ASSETS_NEEDED.md` D2). No animation clips needed.
+- **Open**: the host's game deals START as soon as the friend is in (no START button); the grab can't be skipped (both
+  rounds must start together).
+
 ## Phases (one per session and branch; check `ListAgents` before touching main.gd/tests, see (memory: parallel-sessions-one-checkout))
 
 | # | What | Done when |

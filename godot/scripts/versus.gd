@@ -8,8 +8,8 @@ extends RefCounted
 ## never sends the runner's position otherwise (runner_visible). EASY: the runner has the paper map and the Devil Cam
 ## corner; HARD: neither. This holds the rules, the messages and the match; VersusMatch plays a round.
 
-## The wire: Net sends var_to_bytes([type, ...]) and drops whatever decode() doesn't recognise.
-const PROTOCOL := 1
+## The wire: Net sends var_to_bytes([type, ...]) and drops whatever decode() doesn't recognise. 2: START deals the grab.
+const PROTOCOL := 2
 enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING }
 ## Net's own notices, queued beside the peer's messages.
 const PEER_JOINED := -1
@@ -17,7 +17,7 @@ const PEER_LEFT := -2
 ## Each message's fields after its type, checked on arrival.
 const SHAPES := {
 	HELLO: [TYPE_INT, TYPE_STRING],  # protocol, name
-	START: [TYPE_INT, TYPE_INT, TYPE_INT],  # match seed, hard, round
+	START: [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_FLOAT],  # match seed, hard, round, the grab's seconds (0: none)
 	READY: [TYPE_INT],  # round: the floor is built
 	GO: [TYPE_INT],  # round: the clock starts
 	POS: [TYPE_INT, TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT],  # snap epoch, x, z, facing, speed
@@ -79,6 +79,9 @@ static var my_name := ""
 static var peer_name := ""
 ## When this round was dealt (real seconds; INF = not yet): its floor loading counts as standing still (VersusMatch).
 static var dealt_at := INF
+## The grab (VersusIntro) opens this round for this long (seconds, as the host dealt it; 0 = none): a room's first
+## match only, never a round 2 or a rematch.
+static var intro_time := 0.0
 
 
 ## A new match in a new room.
@@ -87,6 +90,24 @@ static func reset() -> void:
 	results.clear()
 	peer_name = ""
 	dealt_at = INF
+	intro_time = 0.0
+
+
+## The host deals the round (START): the seed, the mode, the round and how long the grab opens it (`intro` seconds,
+## 0 = none). The host is the grab's authority: the other game plays what this says.
+static func deal(intro: float) -> Array:
+	intro_time = intro
+	return [START, match_seed, int(hard), round_number, intro]
+
+
+## The other game takes the host's deal; a grab longer than GrabScene's is cut to it.
+static func take_start(msg: Array) -> void:
+	match_seed = msg[1]
+	hard = msg[2] != 0
+	if msg[3] == 1:
+		results.clear()
+	round_number = msg[3]
+	intro_time = clampf(msg[4], 0.0, GrabScene.LENGTH)
 
 
 ## The room's maker runs first; the roles swap for round 2.

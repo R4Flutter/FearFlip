@@ -28,7 +28,7 @@ func teardown() -> void:
 func test_messages_cross_the_wire_unchanged_and_small() -> void:
 	for msg: Array in [
 		[Versus.HELLO, Versus.PROTOCOL, "RustyCake"],
-		[Versus.START, 123456, 1, 2],
+		[Versus.START, 123456, 1, 2, 9.0],
 		[Versus.READY, 1],
 		[Versus.POS, 3, 12.5, -4.0, 1.2, 3.3],
 		[Versus.SEEN, 1.0, 2.0, 0.5, 4.0, Versus.KNEEL | Versus.LIGHT],
@@ -51,6 +51,7 @@ func test_untrusted_bytes_are_dropped() -> void:
 		[Versus.POS, 1, INF, 0.0, 0.0, 0.0],  # not finite
 		[Versus.POS, 1, NAN, 0.0, 0.0, 0.0],
 		[Versus.HELLO, Versus.PROTOCOL, "x".repeat(Versus.MAX_NAME + 1)],  # a name too long
+		[Versus.START, 123456, 1, 1],  # protocol 1's deal, without the grab
 		{"type": Versus.PING},  # not an Array
 		"PING",
 	]:
@@ -276,11 +277,68 @@ func _rounds(list: Array) -> Array[Dictionary]:
 	return typed
 
 
+## The host deals the grab (user, 17 Oct 2026: synchronized, the host the authority): its length rides START; the
+## other game plays what it says, never longer than the grab itself; a round 2 or a rematch deals none.
+func test_the_host_deals_the_grab() -> void:
+	Versus.match_seed = 77
+	Versus.round_number = 1
+	assert_eq(Versus.deal(GrabScene.LENGTH), [Versus.START, 77, 0, 1, GrabScene.LENGTH], "the first match: the grab")
+	assert_eq(Versus.intro_time, GrabScene.LENGTH, "the host plays it too")
+	Versus.intro_time = 0.0
+	Versus.results.append({"host_ran": true, "result": Versus.Result.ESCAPED, "seconds": 90.0})
+	Versus.take_start([Versus.START, 5, 1, 1, 99.0])
+	assert_eq(Versus.intro_time, GrabScene.LENGTH, "never longer than the grab")
+	assert_true(Versus.hard and Versus.match_seed == 5 and Versus.results.is_empty(), "a new match: the mode, the seed")
+	Versus.take_start([Versus.START, 5, 1, 2, 0.0])
+	assert_eq(Versus.intro_time, 0.0, "round 2: none")
+	Versus.reset()
+	assert_eq(Versus.intro_time, 0.0, "a new room deals afresh")
+
+
+## The room's first match opens with the grab on both screens: the tableau holds over the floor until GO, GO plays it
+## once (a second READY changes nothing), nothing moves through it, and only its end starts the round.
+func test_the_grab_opens_the_first_match_and_holds_the_round() -> void:
+	var main := _spawn_versus(true, false, GrabScene.LENGTH)
+	var intro: VersusIntro = main.versus._intro
+	assert_true(intro != null and intro.is_inside_tree(), "the tableau holds over the floor")
+	assert_false(intro._playing, "until GO")
+	main.versus._take([Versus.READY, 1])
+	assert_true(intro._playing, "the Devil's floor is in: GO plays the grab")
+	assert_eq(main.game_state, "waiting", "the round waits for its end: no moving, no clock")
+	assert_eq(Versus.intro_time, 0.0, "dealt once")
+	intro._started_at -= 1.0  # its clock is real time since GO: a second of it
+	intro._process(0.0)
+	main.versus._take([Versus.READY, 1])
+	intro._process(0.0)
+	assert_true(absf(intro._t - 1.0) < 0.1, "a second READY doesn't start it over: %.2f s in" % intro._t)
+	intro._started_at -= GrabScene.LENGTH
+	intro._process(0.0)
+	assert_eq(main.game_state, "playing", "its end starts the round")
+	assert_true(main.versus.started)
+
+
+## A player gone mid-grab stops it: the page says so, and no round starts behind it.
+func test_a_player_gone_mid_grab_stops_it() -> void:
+	var main := _spawn_versus(false, false, GrabScene.LENGTH)
+	var intro: VersusIntro = main.versus._intro
+	main.versus._take([Versus.GO, 1])
+	assert_true(intro._playing)
+	main.versus._take([Versus.PEER_LEFT])
+	assert_true(intro.is_queued_for_deletion(), "the grab stops")
+	assert_true(main.versus._page != null, "the round's page says why")
+	assert_false(main.versus.started, "no round behind it")
+	intro._started_at -= GrabScene.LENGTH
+	intro._process(0.0)
+	assert_false(main.versus.started, "nor once its time would have run")
+
+
 ## A real versus floor for the runner (the room's maker, round 1) or the Devil (its friend): fixed seed, never the save.
-func _spawn_versus(as_runner: bool, hard := false) -> Node3D:
+## `intro` = the grab the host dealt (seconds; 0 = none).
+func _spawn_versus(as_runner: bool, hard := false, intro := 0.0) -> Node3D:
 	Versus.reset()
 	Versus.host = as_runner
 	Versus.hard = hard
+	Versus.intro_time = intro
 	RunState.start_versus(42)
 	var main: Node3D = load("res://scenes/main.tscn").instantiate()
 	main.fixed_seed = 42

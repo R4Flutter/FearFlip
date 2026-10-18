@@ -476,6 +476,54 @@ pictures as A5 (generate them once), and it would replace `hub_entry.png`.
 > Empty wooden box: a hollow knock on bare planks and a soft puff of dust settling, disappointed silence after, close,
 > dry room, no music, no voice
 
+## D2. VERSUS's opening grab: 8 files, `audio/` (added 18 Oct 2026)
+
+The intro before a room's first match (`scripts/versus_intro.gd`: the Devil takes the runner by the throat). Each plays
+its stand-in until the file exists. No new animation clips are needed: every move is procedural (`DevilRig.clasp`,
+`clench`, `dread`, `choked`; the beats in `scripts/grab_scene.gd`).
+
+| File | Length | Where | Stand-in today |
+|---|---|---|---|
+| `sfx_intro_drone.mp3` | 10 s, loop on | under the whole scene, swelling to the Devil's stare (music bus) | `sfx_ambient_intense` at pitch 0.7 |
+| `sfx_claw_scrape.mp3` | 1.5 s | the claw sliding from the shoulder up the neck | the floor creak at pitch 0.6 |
+| `sfx_devil_growl.mp3` | 2 s | the Devil's low growl as the claw moves | `sfx_devil_approach` at pitch 0.8 |
+| `sfx_neck_grab.mp3` | 0.6 s | the claw snapping shut on the throat (the sting under the light flicker) | the floor crack at pitch 0.7 |
+| `sfx_gasp.mp3` | 0.7 s | the runner's choked gasp as the grip closes | `sfx_breath_heavy` at pitch 1.6, cut at 0.7 s |
+| `sfx_choke.mp3` | 4 s, loop on | the struggle: strangled gurgles and wheezes, following the kicks | `sfx_breath_heavy` at pitch 1.35 |
+| `sfx_bone_creak.mp3` | 0.8 s | each of the three tightenings | the floor creak at pitch 0.45 |
+| `sfx_intro_sting.mp3` | 2 s | the cut to black on the Devil's lunge at the camera | `sfx_devil_wakes` at pitch 0.7 |
+
+**sfx_intro_drone.mp3**
+> A dark cinematic horror drone, a low sub-bass rumble under a slow rising dissonant string swell and faint metallic
+> scrapes, building dread, seamless loop, no melody, no percussion, no voice
+
+**sfx_claw_scrape.mp3**
+> Long sharp claws dragged slowly over a leather jacket and up bare skin, a tense slow scrape with tiny clicks of
+> talons, very close, dry room, no music, no voice
+
+**sfx_devil_growl.mp3**
+> A huge demonic creature's low wet growl, slow and menacing, a deep guttural rumble ending in a rasping breath, very
+> close, dry room, no music, no words
+
+**sfx_neck_grab.mp3**
+> A sudden violent grab: a fast whoosh into a hard impact of a clawed hand closing on a throat, leather and flesh
+> squeezed, a horror film sting, close and loud, dry room, no music, no voice
+
+**sfx_gasp.mp3**
+> A young woman's sharp terrified gasp cut short by a choke, one breath, close, dry room, no music, no words
+
+**sfx_choke.mp3**
+> A young woman being strangled: choked gurgling and wheezing gasps for air, desperate struggling, muffled, seamless
+> loop, close, dry room, no music, no words
+
+**sfx_bone_creak.mp3**
+> A monster's grip tightening on a throat: a slow wet creak of tendons and a faint crackle of cartilage, close, dry
+> room, no music, no voice
+
+**sfx_intro_sting.mp3**
+> A brutal horror movie sting: a deep orchestral hit with a demonic roar layered under it, then a sudden cut to
+> silence, loud, no voice
+
 ## E. Sounds for the new threats: 10 files, `audio/` (come with the threats)
 
 Master plan §6: every threat warns before it can hurt you, so most of these are its warning. Loops say "loop on".

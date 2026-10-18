@@ -77,6 +77,24 @@ const SHOWCASE_CHEST := 8.0
 const SHOWCASE_KNEE := 10.0
 const SHOWCASE_FIST := Vector3(0.11, 0.0, 0.02)
 const SHOWCASE_ELBOW := 15.0
+## dread() (VERSUS's room, GrabScene: the Devil's claw on its shoulder): the feet planted as in showcase(), the knees
+## locked DREAD_BEND degrees, the head bowed DREAD_BOW and trembling DREAD_TREMBLE degrees, or lifted DREAD_CHIN (past
+## the model's 13-degree rest stoop: the face up and out).
+const DREAD_BEND := 3.0
+const DREAD_BOW := 10.0
+const DREAD_CHIN := 26.0
+const DREAD_TREMBLE := 1.2
+## choked() (held up by the throat): the head forced back CHOKE_HEAD degrees, the back arched CHOKE_ARCH, the shoulders
+## hunched CHOKE_SHRUG, the legs kicking up to CHOKE_KICK (thigh, knee; degrees) CHOKE_KICK_RATE times a second, the toes
+## pointed CHOKE_TOES.
+const CHOKE_HEAD := 20.0
+const CHOKE_ARCH := 10.0
+const CHOKE_SHRUG := 14.0
+const CHOKE_KICK := Vector2(32.0, 55.0)
+const CHOKE_KICK_RATE := 1.7
+const CHOKE_TOES := 35.0
+## clasp(): the palm's skin lies this share of the hand's length (wrist to knuckles) off the bones.
+const PALM_DEPTH := 0.18
 
 ## Re-weighted mesh, shared by every devil and kept across scene reloads.
 static var _smooth_mesh: ArrayMesh
@@ -123,6 +141,8 @@ var _bound := {}
 ## Per finger ("LeftHandIndex"...): the skeleton-space axis its rest joints already bend about. A positive turn about it
 ## curls the claw further, a negative one straightens it (_curl).
 var _curl_axes := {}
+## Per side: the way the palm faces at rest (skeleton space), where a curling finger's tip heads (clasp).
+var _palms := {}
 ## flee(): how far down it cowers (0..1), the last startle()'s strength and seconds since it.
 var _cower := 0.0
 var _startle := 0.0
@@ -164,6 +184,12 @@ func _init(model: Node, repair := true) -> void:
 		var pinky: String = side + "HandPinky"
 		if _curl_axes[pinky] == _left_axis:
 			_curl_axes[pinky] = _curl_axes[side + "HandMiddle"]
+		var hand: int = _bones[side + "Hand"]
+		var knuckle: int = _bones[side + "HandMiddle1"]
+		if hand >= 0 and knuckle >= 0:
+			var along := (skeleton.get_bone_global_rest(knuckle).origin - skeleton.get_bone_global_rest(hand).origin).normalized()
+			var palm: Vector3 = (_curl_axes[side + "HandMiddle"] as Vector3).cross(along)
+			_palms[side] = (palm - along * palm.dot(along)).normalized()
 
 
 ## Yaw (radians, atan2(x, z)) the model's chest faces, measured from the hips. Set the model's
@@ -432,13 +458,7 @@ func showcase(w: float) -> float:
 	# Planted: the hips and legs hold still, feet flat (the right heel a little up), so the boots never shift on the
 	# floor; flee()'s slow weight shift moves up to the waist instead.
 	var bend := deg_to_rad(SHOWCASE_BEND)
-	_mix("Hips", Quaternion.IDENTITY, w)
-	for side: String in ["Left", "Right"]:
-		var ease_off := deg_to_rad(SHOWCASE_KNEE) if side == "Right" else 0.0
-		_mix(side + "UpLeg", Quaternion(_left_axis, -bend - ease_off * 0.5), w)
-		_mix(side + "Leg", Quaternion(_left_axis, 2.0 * bend + ease_off), w)
-		_mix(side + "Foot", Quaternion(_left_axis, -bend), w)
-		_mix(side + "ToeBase", Quaternion.IDENTITY, w)
+	_plant(bend, deg_to_rad(SHOWCASE_KNEE), w)
 	_turn(_bones["Spine"], Quaternion(forward, deg_to_rad(SHOWCASE_SWAY) * sin(_idle_time * 0.7)), w)
 	for bone: String in ["Spine1", "Spine2"]:
 		_turn(_bones[bone], Quaternion(_left_axis, -deg_to_rad(SHOWCASE_CHEST) * 0.5), w)
@@ -450,6 +470,107 @@ func showcase(w: float) -> float:
 	_turn(_bones["RightForeArm"], Quaternion(_left_axis, -deg_to_rad(SHOWCASE_ELBOW)), steady)
 	grip("Right", w)
 	return -_crouch_sink(bend) * w
+
+
+## The feet planted (showcase, dread): the hips and legs held in one stance, the knees bent `bend` (radians) and the
+## right one eased `ease_off` more, the feet flat; mixed in by `w`.
+func _plant(bend: float, ease_off: float, w: float) -> void:
+	_mix("Hips", Quaternion.IDENTITY, w)
+	for side: String in ["Left", "Right"]:
+		var eased := ease_off if side == "Right" else 0.0
+		_mix(side + "UpLeg", Quaternion(_left_axis, -bend - eased * 0.5), w)
+		_mix(side + "Leg", Quaternion(_left_axis, 2.0 * bend + eased), w)
+		_mix(side + "Foot", Quaternion(_left_axis, -bend), w)
+		_mix(side + "ToeBase", Quaternion.IDENTITY, w)
+
+
+## VERSUS's room (GrabScene), over a standing flee() with fear: frozen with dread under the Devil's claw, the feet planted
+## and the knees locked, the head bowed and trembling, turned `turn` radians (left +) toward the claw; `look_up` (0..1)
+## lifts it to DREAD_CHIN above level instead (the claw climbing its neck). flee() keeps the drawn-up shoulders, the
+## fists and the shiver. Mixed in by `w`. Returns the body's vertical offset for the stance.
+func dread(w: float, turn := 0.0, look_up := 0.0) -> float:
+	if skeleton == null or w <= 0.0:
+		return 0.0
+	var bend := deg_to_rad(DREAD_BEND)
+	_plant(bend, 0.0, w)
+	var tremble := deg_to_rad(DREAD_TREMBLE) * sin(_idle_time * 29.0) * sin(_idle_time * 3.1)
+	var bow := lerpf(deg_to_rad(DREAD_BOW), -deg_to_rad(DREAD_CHIN), look_up) * 0.5
+	_mix("Neck", Quaternion(Vector3.UP, turn * 0.4) * Quaternion(_left_axis, bow), w)
+	_mix("Head", Quaternion(Vector3.UP, turn * 0.6) * Quaternion(_left_axis, bow + tremble), w)
+	return -_crouch_sink(bend) * w
+
+
+## Held up by the throat (VERSUS's grab, GrabScene), over flee(): the head forced back, the back arched, the shoulders
+## hunched, the legs kicking under it as hard as `kick` (0..1; `t` seconds, the kicks' clock) and swinging back loose
+## without it, the toes pointed. clasp() puts the hands on what holds it. Mixed in by `w`; the head and shoulders by
+## `head` instead when given (they jerk the moment the grip closes, the legs follow the lift).
+func choked(t: float, kick: float, w: float, head := -1.0) -> void:
+	var top := head if head >= 0.0 else w
+	if skeleton == null or maxf(w, top) <= 0.0:
+		return
+	var forward := _left_axis.cross(Vector3.UP)
+	var writhe := sin(t * 3.1) * kick
+	for bone: String in ["Spine", "Spine1", "Spine2"]:
+		_mix(bone, Quaternion(_left_axis, (-deg_to_rad(CHOKE_ARCH) + deg_to_rad(5.0) * kick * sin(t * 5.3)) / 3.0)
+				* Quaternion(Vector3.UP, deg_to_rad(7.0) * writhe / 3.0), w)
+	var thrash := deg_to_rad(4.0) * kick * sin(t * 11.0)
+	_mix("Neck", Quaternion(_left_axis, -deg_to_rad(CHOKE_HEAD) * 0.4), top)
+	_mix("Head", Quaternion(_left_axis, -deg_to_rad(CHOKE_HEAD) * 0.6 + thrash) * Quaternion(forward, deg_to_rad(6.0) * writhe), top)
+	for side: float in [1.0, -1.0]:
+		var prefix := "Left" if side > 0.0 else "Right"
+		var p := t * TAU * CHOKE_KICK_RATE + (0.0 if side > 0.0 else PI * 0.8)
+		_mix(prefix + "Shoulder", Quaternion(forward, side * deg_to_rad(CHOKE_SHRUG)), top)
+		_mix(prefix + "UpLeg", Quaternion(_left_axis, -deg_to_rad(6.0) - deg_to_rad(CHOKE_KICK.x) * kick * sin(p)), w)
+		_mix(prefix + "Leg", Quaternion(_left_axis, deg_to_rad(10.0) + deg_to_rad(CHOKE_KICK.y) * kick * (0.5 + 0.5 * sin(p + 1.2))), w)
+		_mix(prefix + "Foot", Quaternion(_left_axis, deg_to_rad(CHOKE_TOES)), w)
+		_mix(prefix + "ToeBase", Quaternion.IDENTITY, w)
+
+
+## Puts `side`'s hand on a world point: the palm's middle on `point`, the fingers running `along` and the palm facing
+## `palm` (world directions; the thumb falls where it must), the elbow bending toward `pole` (world). Two-bone IK to the
+## wrist, then the hand turned on it; clench() curls the fingers round what it holds. Mixed in by `w`.
+func clasp(side: String, point: Vector3, along: Vector3, palm: Vector3, pole: Vector3, w: float) -> void:
+	var hand: int = _bones.get(side + "Hand", -1)
+	var knuckle: int = _bones.get(side + "HandMiddle1", -1)
+	if skeleton == null or hand < 0 or knuckle < 0 or not _palms.has(side) or w <= 0.0:
+		return
+	var local := skeleton.global_transform.affine_inverse()
+	var f := (local.basis * along).normalized()
+	var n := local.basis * palm
+	n = (n - f * n.dot(f)).normalized()
+	var length := skeleton.get_bone_global_pose(hand).origin.distance_to(skeleton.get_bone_global_pose(knuckle).origin)
+	_put_palm(side, local * point - n * length * PALM_DEPTH - f * length * 0.5, local.basis * pole, w, "Hand")
+	var pose := skeleton.get_bone_global_pose(hand)
+	var now_f := (skeleton.get_bone_global_pose(knuckle).origin - pose.origin).normalized()
+	var turned := pose.basis.get_rotation_quaternion() * skeleton.get_bone_global_rest(hand).basis.get_rotation_quaternion().inverse()
+	var now_n: Vector3 = turned * (_palms[side] as Vector3)
+	now_n = (now_n - now_f * now_n.dot(now_f)).normalized()
+	var from := Basis(now_f, now_n, now_f.cross(now_n))
+	var to := Basis(f, n, f.cross(n))
+	_turn(hand, (to * from.inverse()).get_rotation_quaternion(), w)
+
+
+## Curl `side`'s fingers `degrees` a joint round what the hand holds (negative opens them), each fluttering by up to
+## `flutter` degrees; mixed in by `w`.
+func clench(side: String, degrees: float, flutter: float, w: float) -> void:
+	if skeleton != null:
+		_curl(side, deg_to_rad(degrees), deg_to_rad(flutter), w, THUMB_SHARE)
+
+
+## `side`'s elbow and wrist (world points): the forearm someone grabs.
+func forearm(side: String) -> Array[Vector3]:
+	if skeleton == null:
+		return [Vector3.ZERO, Vector3.ZERO]
+	return [skeleton.global_transform * skeleton.get_bone_global_pose(_bones[side + "ForeArm"]).origin,
+			skeleton.global_transform * skeleton.get_bone_global_pose(_bones[side + "Hand"]).origin]
+
+
+## A bone's posed position (world), by its name without the mixamorig_ prefix ("Neck", "RightArm"...).
+func joint(bone: String) -> Vector3:
+	var index: int = _bones.get(bone, -1)
+	if skeleton == null or index < 0:
+		return Vector3.ZERO
+	return skeleton.global_transform * skeleton.get_bone_global_pose(index).origin
 
 
 ## Which way the body turns and how it walks for a move (`velocity` in the body's own space, -Z ahead): x = the turn
@@ -476,12 +597,12 @@ static func elbow(shoulder: Vector3, hand: Vector3, a: float, b: float, pole: Ve
 	return shoulder + dir * along + bend * sqrt(maxf(a * a - along * along, 0.0))
 
 
-## `side`'s palm (the middle finger's knuckle) onto `target` (skeleton space), the wrist kept as it is, the elbow
-## bending toward `pole`, mixed in by `w`.
-func _put_palm(side: String, target: Vector3, pole: Vector3, w: float) -> void:
+## `side`'s palm (the middle finger's knuckle, or the `effector` joint of the hand: "Hand" is the wrist) onto `target`
+## (skeleton space), the wrist kept as it is, the elbow bending toward `pole`, mixed in by `w`.
+func _put_palm(side: String, target: Vector3, pole: Vector3, w: float, effector := "HandMiddle1") -> void:
 	var arm: int = _bones.get(side + "Arm", -1)
 	var fore: int = _bones.get(side + "ForeArm", -1)
-	var palm: int = _bones.get(side + "HandMiddle1", -1)
+	var palm: int = _bones.get(side + effector, -1)
 	if arm < 0 or fore < 0 or palm < 0 or w <= 0.0:
 		return
 	var shoulder := skeleton.get_bone_global_pose(arm).origin

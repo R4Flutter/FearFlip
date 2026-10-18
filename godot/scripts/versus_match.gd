@@ -57,6 +57,9 @@ var _peer_next := false
 var _page: ColorRect
 var _status: Label
 var _next_button: Button
+## The grab that opens a room's first match (VersusIntro), and whether GO came (the round, or the grab before it, is on).
+var _intro: VersusIntro
+var _going := false
 
 
 ## Called once main.gd has built the floor: hold it until both are ready (READY, then the referee's GO).
@@ -70,6 +73,11 @@ func begin(game: Node3D) -> void:
 	Net.send([Versus.READY, Versus.round_number])
 	main._show_message("%s\nWAITING FOR %s" % [main._floor_title(), Versus.peer()])
 	RunState.log_event("versus_round", {"round": Versus.round_number, "runner": runner, "hard": Versus.hard})
+	if Versus.intro_time > 0.0:  # a room's first match opens with the grab: its tableau holds over the floor until GO
+		_intro = VersusIntro.new(main.PLAYER_MODEL, main.DEVIL_MODEL)
+		_intro.waiting = Versus.peer()
+		main.add_child(_intro)
+		_hush(true)
 
 
 ## The Devil's machine: your body becomes the Devil (its legs on the runner's, its eyes, its red glare), and the runner's
@@ -130,12 +138,12 @@ func _take(msg: Array) -> void:
 		Versus.PEER_LEFT:
 			_peer_left()
 		Versus.READY:
-			if runner and not started and msg[1] == Versus.round_number:
+			if runner and not _going and msg[1] == Versus.round_number:
 				Net.send([Versus.GO, Versus.round_number])
-				_start()
+				_go()
 		Versus.GO:
-			if not runner and not started and msg[1] == Versus.round_number:
-				_start()
+			if not runner and not _going and msg[1] == Versus.round_number:
+				_go()
 		Versus.POS:
 			if runner and msg[1] >= epoch:
 				devil_track.push(_now(), Vector3(msg[2], main.DEVIL_Y, msg[3]), msg[4], msg[5])
@@ -158,15 +166,32 @@ func _take(msg: Array) -> void:
 				_maybe_next()
 		Versus.START:
 			if over and not Versus.host:
-				Versus.match_seed = msg[1]
-				Versus.hard = msg[2] != 0
-				if msg[3] == 1:
-					Versus.results.clear()
-				Versus.round_number = msg[3]
+				Versus.take_start(msg)
 				_begin_next()
 
 
+## Both floors are in (the referee's GO, sent as it goes): the grab first when the host dealt one, both screens playing
+## it from GO for the host's length, then the round. Once: a second READY or GO changes nothing.
+func _go() -> void:
+	_going = true
+	if _intro == null:
+		_start()
+		return
+	_intro.finished.connect(_start)
+	_intro.play(Versus.intro_time)
+	Versus.intro_time = 0.0
+
+
+## The floor's ambience paused under the grab, and back.
+func _hush(on: bool) -> void:
+	for loop: AudioStreamPlayer in [main.calm_player, main.intense_player]:
+		loop.stream_paused = on
+
+
 func _start() -> void:
+	if started:
+		return
+	_hush(false)
 	started = true
 	main.game_state = "playing"
 	main._show_message("")
@@ -458,6 +483,10 @@ func _stood_still() -> bool:
 
 ## The round's page: what happened from your side, then the next round (or, after round 2, the match and a rematch).
 func _show_round() -> void:
+	if is_instance_valid(_intro):  # a player gone mid-grab: it stops, the page shows why
+		_intro.stop()
+		_hush(false)
+	_intro = null
 	if _page != null:
 		return
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -586,7 +615,7 @@ func _maybe_next() -> void:
 		Versus.match_seed = Versus.new_seed()
 		Versus.round_number = 1
 		Versus.results.clear()
-	Net.send([Versus.START, Versus.match_seed, int(Versus.hard), Versus.round_number])
+	Net.send(Versus.deal(0.0))  # the grab opened the room's first match only
 	_begin_next()
 
 

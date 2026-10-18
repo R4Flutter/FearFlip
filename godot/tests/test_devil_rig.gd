@@ -308,6 +308,57 @@ func test_the_lobby_stance_plants_the_feet() -> void:
 	assert_true(nod > leg * 0.02, "the upper body moves: head %.4f (leg %.3f)" % [nod, leg])
 
 
+# --- VERSUS's grab (GrabScene; user, 17 Oct 2026: the Devil's neck-grab intro) ---
+
+## Both bodies of the grab, in the tree.
+func _grab() -> GrabScene:
+	var grab := GrabScene.new()
+	(Engine.get_main_loop() as SceneTree).root.add_child(grab)
+	track(grab)
+	grab.build(load("res://assets/character/character2withrig.glb"), load("res://assets/character/skleton_added_devil.glb"), GrabScene.HEIGHT)
+	return grab
+
+
+## Half a second of the grab up to `t` seconds in (t < 0: the room's tableau).
+func _pose_grab(grab: GrabScene, t: float) -> void:
+	for frame in 30:
+		grab.pose(t if t < 0.0 else t - (29 - frame) / 60.0, STEP)
+
+
+## The claw rests on the shoulder (the room), then holds the throat with the body lifted off its feet and a hand on the
+## Devil's wrist. The palm is the middle of the Devil's hand (between its wrist and its middle knuckle).
+func test_the_claw_takes_the_shoulder_then_the_throat() -> void:
+	var grab := _grab()
+	_pose_grab(grab, -1.0)
+	var palm := grab.devil_rig.joint("RightHand").lerp(grab.devil_rig.joint("RightHandMiddle1"), 0.5)
+	var shoulder := grab.runner_rig.joint("RightArm")
+	assert_true(palm.distance_to(shoulder) < 0.2, "on the shoulder: %.3f m off" % palm.distance_to(shoulder))
+	var boot := grab.runner_rig.joint("LeftFoot").y
+	_pose_grab(grab, 4.0)
+	var neck := grab.runner_rig.joint("Neck").lerp(grab.runner_rig.joint("Head"), GrabScene.NECK_AT)
+	palm = grab.devil_rig.joint("RightHand").lerp(grab.devil_rig.joint("RightHandMiddle1"), 0.5)
+	assert_true(palm.distance_to(neck) < 0.2, "round the throat: %.3f m off" % palm.distance_to(neck))
+	assert_gt(grab.runner_rig.joint("LeftFoot").y, boot + 0.15, "lifted off its feet")
+	var hand := grab.runner_rig.joint("RightHandMiddle1")
+	assert_true(hand.distance_to(grab.devil_rig.joint("RightHand")) < 0.35, "a hand on the Devil's wrist: %.3f m off" % hand.distance_to(grab.devil_rig.joint("RightHand")))
+
+
+## No strips through the grab (user, 12 Oct 2026: stretched poses are rejected): the body's longest edge growth stays
+## under the cap the cower already meets, and the Devil's too (its own lunge reaches it).
+func test_the_grab_tears_no_strips() -> void:
+	var grab := _grab()
+	var body: MeshInstance3D = grab.runner.find_children("*", "MeshInstance3D", true, false)[0]
+	var devil: MeshInstance3D = grab.devil.find_children("*", "MeshInstance3D", true, false)[0]
+	var body_rest := _skinned(grab.runner_rig, body)
+	var devil_rest := _skinned(grab.devil_rig, devil)
+	for t: float in [-1.0, 1.4, 3.4, 5.2, 7.5, 8.3]:
+		_pose_grab(grab, t)
+		var grown := _worst_growth(grab.runner_rig, body, body_rest)
+		assert_true(grown < 0.11, "the body at %.1f s: longest edge growth %.3f" % [t, grown])
+		grown = _worst_growth(grab.devil_rig, devil, devil_rest)
+		assert_true(grown < 0.11, "the Devil at %.1f s: longest edge growth %.3f" % [t, grown])
+
+
 ## How much the most stretched edge of the skin has grown since `rest` (mesh units).
 func _worst_growth(rig: DevilRig, mi: MeshInstance3D, rest: PackedVector3Array) -> float:
 	var posed := _skinned(rig, rig.skeleton.get_parent().find_children("*", "MeshInstance3D", true, false)[0])

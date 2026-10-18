@@ -3,7 +3,8 @@ extends SubViewportContainer
 ## menu and the right side, with attitude (DevilRig.showcase: chin up, fist on the hip). A transparent 3D view of its own over
 ## the key art. Its feet stay planted on the floor (user, 17 Oct 2026); only the upper body moves: it looks straight at
 ## you, breathes and sways, tenses up while a play control is focused (set_nightmare), flinches at the lightning
-## (thunder) or a tap (flinch). A drag turns it on the spot (spin); left alone it turns back to face you.
+## (thunder) or a tap (flinch). A drag turns it on the spot (spin); left alone it turns back to face you. In a VERSUS
+## room (set_room) the Devil blinks in behind it with a claw on its shoulder (GrabScene's tableau).
 
 ## The body you play (main.gd's PLAYER_MODEL), loaded on a thread so the menu shows at once.
 const MODEL := "res://assets/character/character2withrig.glb"
@@ -68,6 +69,19 @@ const SHADOW := Vector2(0.95, 0.85)
 const FOOT_SHADOW := Vector3(0.22, 0.45, 1.0)
 const SOLE_CORE := 0.55
 const FOOT_DARK := Vector2(-1.2, 0.6)
+## VERSUS's room (user, 17 Oct 2026): while a room is open the Devil stands behind the body with a claw on its shoulder
+## (GrabScene's tableau, with a body of its own: the showcase one hides), crimson rims, mist on the floor and a pool of
+## shadow under the Devil (across, along in metres, darkness). The camera backs off along its view ROOM_PULL times as
+## far (the pitch, so the horizon, stays) over ROOM_TIME s, and the drag no longer turns the body. It blinks in: the
+## view fades out and back over ROOM_BLINK s, and the Devil is there.
+const DEVIL_MODEL := "res://assets/character/skleton_added_devil.glb"
+const ROOM_PULL := 1.6
+const ROOM_TIME := 0.9
+const ROOM_BLINK := 0.4
+const ROOM_RIM := Color(0.95, 0.04, 0.08)
+const ROOM_RIM_ENERGY := 5.0
+const ROOM_MIST := Color(0.5, 0.06, 0.08, 0.26)
+const ROOM_SHADOW := Vector3(1.5, 1.0, 0.6)
 
 ## The menu's parallax (-1..1 each way), set every frame.
 var parallax := Vector2.ZERO
@@ -82,6 +96,8 @@ var _flash: DirectionalLight3D
 ## Per boot: its ankle and ball-of-the-foot bones and the contact patch under them.
 var _feet: Array[Array] = []
 var _world_tween: Tween
+## The view's fade: in on load, dark and back at a room's blink.
+var _fade_tween: Tween
 var _loading := false
 ## The drag's turn and the body's turn following it (radians); seconds since the last drag.
 var _spin := 0.0
@@ -90,6 +106,14 @@ var _alone := 0.0
 var _look := Vector2.ZERO
 var _fear := 0.0
 var _fear_goal := 0.0
+## VERSUS's room: the body's scene (the room's pair reuses it), whether a room is open, the camera's way back (0..1),
+## the pair once the Devil's model is in, the mist and the Devil's shadow shown with it.
+var _scene: PackedScene
+var _room := false
+var _room_w := 0.0
+var _grab: GrabScene
+var _devil_loading := false
+var _room_props: Node3D
 
 
 func _ready() -> void:
@@ -107,6 +131,13 @@ func _ready() -> void:
 	stretch = true
 	_build_light()
 	_build_shadow()
+	_room_props = Node3D.new()
+	_room_props.visible = false
+	_view.add_child(_room_props)
+	VersusIntro.add_mist(_room_props, 5, Vector3(4.0, 0.0, 3.2), ROOM_MIST)
+	var under_devil := _shadow(Vector2(ROOM_SHADOW.x, ROOM_SHADOW.y), ROOM_SHADOW.z, 0.0)
+	under_devil.reparent(_room_props)
+	under_devil.position = Vector3(0.0, 0.003, -GrabScene.DEVIL_BEHIND)
 	_turntable = Node3D.new()
 	_view.add_child(_turntable)
 	_camera = Camera3D.new()
@@ -124,7 +155,17 @@ func _process(delta: float) -> void:
 		_loading = false
 		_build_body(ResourceLoader.load_threaded_get(MODEL) as PackedScene)
 		_appear()
-	_camera.look_at_from_position(AIM + (EYE - AIM).rotated(Vector3.UP, -parallax.x * ORBIT), AIM)
+	if _devil_loading and _scene != null and ResourceLoader.load_threaded_get_status(DEVIL_MODEL) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		_devil_loading = false
+		_build_room(ResourceLoader.load_threaded_get(DEVIL_MODEL) as PackedScene)
+	var in_room := _grab != null and _grab.visible
+	_room_w = move_toward(_room_w, 1.0 if in_room else 0.0, delta / ROOM_TIME)
+	var eye := AIM + (EYE - AIM) * lerpf(1.0, ROOM_PULL, smoothstep(0.0, 1.0, _room_w))
+	_camera.look_at_from_position(AIM + (eye - AIM).rotated(Vector3.UP, -parallax.x * ORBIT), AIM)
+	if in_room:
+		_grab.pose(-1.0, delta)
+		_track_feet(_grab.runner_rig)
+		return
 	_alone += delta
 	if _alone > SPIN_RETURN_AFTER:  # back to face you, the short way round
 		_spin = lerpf(_spin, roundf(_spin / TAU) * TAU, 1.0 - exp(-SPIN_RETURN * delta))
@@ -139,10 +180,15 @@ func _process(delta: float) -> void:
 	_fear = move_toward(_fear, _fear_goal, FEAR_RATE * delta)
 	_rig.flee(0.0, delta, _fear, 0.0, _look)
 	_body.position.y = _feet_y + _rig.showcase(1.0)
-	var bones := _rig.skeleton.global_transform
+	_track_feet(_rig)
+
+
+## Each boot's contact patch under the body that shows (the room's pair wears the same skeleton).
+func _track_feet(rig: DevilRig) -> void:
+	var bones := rig.skeleton.global_transform
 	for foot in _feet:
-		var ankle: Vector3 = bones * _rig.skeleton.get_bone_global_pose(foot[0]).origin
-		var ball: Vector3 = bones * _rig.skeleton.get_bone_global_pose(foot[1]).origin
+		var ankle: Vector3 = bones * rig.skeleton.get_bone_global_pose(foot[0]).origin
+		var ball: Vector3 = bones * rig.skeleton.get_bone_global_pose(foot[1]).origin
 		var patch: Node3D = foot[2]
 		patch.position = Vector3((ankle.x + ball.x) * 0.5, 0.004, (ankle.z + ball.z) * 0.5)
 		patch.rotation.y = atan2(ball.x - ankle.x, ball.z - ankle.z)
@@ -151,12 +197,61 @@ func _process(delta: float) -> void:
 func _exit_tree() -> void:
 	if _loading:  # gone before the body came: collect the load, or the loader holds it until exit
 		ResourceLoader.load_threaded_get(MODEL)
+	if _devil_loading:
+		ResourceLoader.load_threaded_get(DEVIL_MODEL)
 
 
-## True when a press at `point` (canvas) should turn the body rather than slide the dashboard.
+## True when a press at `point` (canvas) should turn the body rather than slide the dashboard (never in a room: the
+## Devil has it by the shoulder).
 func grabs(point: Vector2) -> bool:
 	var column := Rect2(global_position + Vector2((size.x - GRAB_WIDTH) * 0.5, GRAB_TOP), Vector2(GRAB_WIDTH, size.y - GRAB_TOP))
-	return column.has_point(point)
+	return not _room and column.has_point(point)
+
+
+## VERSUS's room opens (the Devil blinks in behind the body, once its model is in) or closes (it blinks away).
+func set_room(on: bool) -> void:
+	if on == _room:
+		return
+	_room = on
+	if on and _grab == null and not _devil_loading:
+		_devil_loading = ResourceLoader.load_threaded_request(DEVIL_MODEL) == OK
+	if _grab != null:
+		_blink()
+
+
+## The room's pair, once the Devil's model is in: it shows at the next blink (now, if the room is still open).
+func _build_room(devil: PackedScene) -> void:
+	if devil == null:
+		return
+	_grab = GrabScene.new()
+	_grab.visible = false
+	_view.add_child(_grab)
+	_grab.build(_scene, devil, HEIGHT)
+	if _room:
+		_blink()
+
+
+## Dark and back over ROOM_BLINK, the showcase swapped for the room's pair (or back) while nothing shows.
+func _blink() -> void:
+	if _fade_tween:
+		_fade_tween.kill()
+	_fade_tween = create_tween()
+	_fade_tween.tween_property(self, "modulate", Color.TRANSPARENT, ROOM_BLINK * 0.5)
+	_fade_tween.tween_callback(_swap)
+	_fade_tween.tween_property(self, "modulate", Color.WHITE, ROOM_BLINK * 0.5)
+
+
+func _swap() -> void:
+	var room := _room and _grab != null
+	if _grab != null:
+		_grab.visible = room
+	_turntable.visible = not room
+	_room_props.visible = room
+	if _world_tween:
+		_world_tween.kill()
+	for rim in _rims:
+		rim.light_color = ROOM_RIM if room else RIM
+		rim.light_energy = ROOM_RIM_ENERGY if room else RIM_ENERGY[1 if _fear_goal > 0.0 else 0]
 
 
 func spin(pixels: float) -> void:
@@ -165,13 +260,16 @@ func spin(pixels: float) -> void:
 
 
 func flinch(strength := TAP_FLINCH) -> void:
-	if _rig != null:
-		_rig.startle(strength)
+	var rig := _grab.runner_rig if _grab != null and _grab.visible else _rig
+	if rig != null:
+		rig.startle(strength)
 
 
-## The demon wakes (a play control focused): the body tenses, the rim light burns brighter.
+## The demon wakes (a play control focused): the body tenses, the rim light burns brighter (a room's rims already do).
 func set_nightmare(on: bool) -> void:
 	_fear_goal = AWAKE_FEAR if on else 0.0
+	if _grab != null and _grab.visible:
+		return
 	if _world_tween:
 		_world_tween.kill()
 	_world_tween = create_tween().set_parallel().set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
@@ -190,12 +288,16 @@ func thunder() -> void:
 
 
 func _appear() -> void:
-	create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT).tween_property(self, "modulate", Color.WHITE, APPEAR_TIME)
+	if _fade_tween:
+		_fade_tween.kill()
+	_fade_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_fade_tween.tween_property(self, "modulate", Color.WHITE, APPEAR_TIME)
 
 
 func _build_body(scene: PackedScene) -> void:
 	if scene == null:
 		return
+	_scene = scene
 	_body = scene.instantiate()
 	_body.rotation_degrees.y = FACE_YAW
 	ModelFit.fit_height(_body, HEIGHT, 0.0)

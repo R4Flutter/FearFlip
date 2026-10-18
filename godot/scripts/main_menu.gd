@@ -79,6 +79,11 @@ const DRAG_FOLLOW := 0.6
 ## The 3D hero's view: centred in the gap between the menu column and the right side. A press that moves less than
 ## TAP_SLOP px on him is a tap.
 const LOBBY := Rect2(268, 0, 560, 720)
+## VERSUS's room: the key art sinks under this crimson dark (alpha ROOM_VEIL, over ROOM_VEIL_TIME s) while the Devil
+## stands behind your body (LobbyStage.set_room).
+const ROOM_DARK := Color(0.06, 0.0, 0.015)
+const ROOM_VEIL := 0.72
+const ROOM_VEIL_TIME := 0.8
 const TAP_SLOP := 8.0
 # Spots on menu_bg.png, as fractions of the image.
 const PORTAL := Vector2(0.715, 0.40)
@@ -203,6 +208,8 @@ var _stage: Control
 var _portal: TextureRect
 var _glows: Array[TextureRect] = []
 var _lobby: LobbyStage
+var _veil: ColorRect
+var _room_on := false
 var _flash: ColorRect
 var _atmos: ShaderMaterial
 var _logo: Control
@@ -358,20 +365,22 @@ func _pick_act(act: int) -> void:
 		_start()
 
 
-## Into the maze with whatever run RunState holds.
-func _start() -> void:
+## Into the maze with whatever run RunState holds; `quiet` fades without the flip's flash and shake (VERSUS: the grab's
+## tableau comes after the black).
+func _start(quiet := false) -> void:
 	if _leaving:
 		return
 	_leaving = true
 	_fade.mouse_filter = Control.MOUSE_FILTER_STOP
 	_thunder.stop()
-	_flip_sfx.play()
-	_set_nightmare(true)
-	_shake(10.0, 0.35)
-	_flash.color = Color(BLOOD, 0.0)
-	var hit := _retarget(_flash).set_parallel(false)
-	hit.tween_property(_flash, "color:a", Settings.flash(0.45), 0.05)
-	hit.tween_property(_flash, "color:a", 0.0, 0.5)
+	if not quiet:
+		_flip_sfx.play()
+		_set_nightmare(true)
+		_shake(10.0, 0.35)
+		_flash.color = Color(BLOOD, 0.0)
+		var hit := _retarget(_flash).set_parallel(false)
+		hit.tween_property(_flash, "color:a", Settings.flash(0.45), 0.05)
+		hit.tween_property(_flash, "color:a", 0.0, 0.5)
 	if ResourceLoader.load_threaded_get_status(GAME_SCENE) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 		ResourceLoader.load_threaded_request(GAME_SCENE)
 	var tween := create_tween().set_parallel().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
@@ -619,6 +628,12 @@ func _build_stage() -> void:
 	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_flash)
+
+	_veil = ColorRect.new()  # over the key art, under the body: VERSUS's room (_set_room)
+	_veil.color = Color(ROOM_DARK, 0.0)
+	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(_veil)
 
 	_lobby = LobbyStage.new()
 	_place(_lobby, LOBBY.position, LOBBY.size)
@@ -1196,6 +1211,7 @@ func _paint_versus() -> void:
 	var words := _versus_play.find_children("*", "Label", true, false)
 	(words[0] as Label).text = "LEAVE" if in_room else "CREATE"
 	(words[1] as Label).text = "THE ROOM  ·  %s" % Net.code if in_room else "A ROOM FOR YOU AND A FRIEND  ·  %s" % mode
+	_set_room(in_room and Net.problem.is_empty())
 
 
 ## CREATE: a new room and its code to share (CrazyGames shows its Invite button meanwhile); LEAVE while in one.
@@ -1296,29 +1312,38 @@ func _tick_versus_room() -> void:
 					_paint_versus()
 					return
 				Versus.peer_name = msg[2]
-				if Versus.host:
+				if Versus.host:  # a room's first match opens with the grab, as long as the host deals it
 					Versus.match_seed = Versus.new_seed()
 					Versus.round_number = 1
-					Net.send([Versus.START, Versus.match_seed, int(Versus.hard), 1])
+					Net.send(Versus.deal(GrabScene.LENGTH))
 					_begin_versus()
 					return
 			Versus.START:
 				if not Versus.host:
-					Versus.match_seed = msg[1]
-					Versus.hard = msg[2] != 0
-					Versus.round_number = msg[3]
+					Versus.take_start(msg)
 					_begin_versus()
 					return
 	_paint_versus()
 
 
+## Into round 1: a quiet fade to black (no flash or shake), and the floor opens on the grab's tableau (VersusIntro).
 func _begin_versus() -> void:
 	_versus_starting = true
 	Versus.dealt_at = Time.get_ticks_msec() / 1000.0
 	Portal.hide_invite()
 	_paint_versus()
 	RunState.start_versus(Versus.round_seed())
-	_start()
+	_start(true)
+
+
+## VERSUS's room on the dashboard (user, 17 Oct 2026): the Devil behind your body with a claw on its shoulder
+## (LobbyStage.set_room), the key art sunk into a crimson dark under it.
+func _set_room(on: bool) -> void:
+	if on == _room_on:
+		return
+	_room_on = on
+	_lobby.set_room(on)
+	_retarget(_veil).tween_property(_veil, "color:a", ROOM_VEIL if on else 0.0, ROOM_VEIL_TIME).set_trans(Tween.TRANS_SINE)
 
 
 ## CAMPAIGN | THE LONG NIGHT | VERSUS, between the quests and the big button: the one showing is gold and underlined.
