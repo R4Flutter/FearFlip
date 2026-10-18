@@ -75,6 +75,8 @@ static func load_profile() -> void:
 	abyss_best = cfg.get_value("meta", "abyss_best", 0)
 	Daily.load_state(cfg)
 	Race.load_state(cfg)
+	if Profile.load_state(cfg):
+		save()  # a new profile keeps the ID it was given on its first launch
 
 
 static func save() -> void:
@@ -93,6 +95,7 @@ static func save() -> void:
 	cfg.set_value("meta", "abyss_best", abyss_best)
 	Daily.save_state(cfg)
 	Race.save_state(cfg)
+	Profile.save_state(cfg)
 	cfg.save(profile_path)
 	Portal.push(profile_path)
 
@@ -107,9 +110,10 @@ static func stat(key: String) -> int:
 
 
 ## Banks counters (stat -> amount) and pays what they complete: every challenge, each bestiary entry seen for the
-## first time, and the day's quests (Daily). Returns what to announce.
+## first time, the day's quests (Daily) and a profile level (Profile). Returns what to announce.
 static func record(counts: Dictionary) -> Array[String]:
 	Daily.refresh_quests(Daily.today())
+	var was_level := Profile.level()
 	var news: Array[String] = []
 	for key: String in counts:
 		var before := stat(key)
@@ -123,6 +127,8 @@ static func record(counts: Dictionary) -> Array[String]:
 				shards += BESTIARY_SHARDS
 				news.append("BESTIARY  ·  " + beast["name"])
 	news.append_array(Daily.check_quests())
+	if Profile.level() > was_level:
+		news.append("LEVEL UP  ·  %d" % Profile.level())
 	save()
 	return news
 

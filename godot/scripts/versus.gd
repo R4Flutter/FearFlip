@@ -10,7 +10,8 @@ extends RefCounted
 
 ## The wire: Net sends var_to_bytes([type, ...]) and drops whatever decode() doesn't recognise. 2: START deals the grab.
 const PROTOCOL := 2
-enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING }
+## CARD (Profile) needs no bump: an older game drops it, and the room plays on without the card.
+enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD }
 ## Net's own notices, queued beside the peer's messages.
 const PEER_JOINED := -1
 const PEER_LEFT := -2
@@ -27,6 +28,8 @@ const SHAPES := {
 	END: [TYPE_INT, TYPE_INT, TYPE_FLOAT],  # round, Result, seconds
 	NEXT: [TYPE_INT],  # round: ready for the next one
 	PING: [],
+	CARD: [TYPE_STRING, TYPE_INT, TYPE_STRING, TYPE_STRING, TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT,
+			TYPE_INT, TYPE_INT],  # Profile.CARD_KEYS
 }
 ## The relay closes a socket that sends more (server/versus).
 const MAX_BYTES := 256
@@ -77,6 +80,8 @@ static var round_number := 1
 static var results: Array[Dictionary] = []
 static var my_name := ""
 static var peer_name := ""
+## The other player's profile card (Profile.read_card; {} until it comes, or from an older game).
+static var peer_card := {}
 ## When this round was dealt (real seconds; INF = not yet): its floor loading counts as standing still (VersusMatch).
 static var dealt_at := INF
 ## The grab (VersusIntro) opens this round for this long (seconds, as the host dealt it; 0 = none): a room's first
@@ -89,6 +94,7 @@ static func reset() -> void:
 	round_number = 1
 	results.clear()
 	peer_name = ""
+	peer_card = {}
 	dealt_at = INF
 	intro_time = 0.0
 

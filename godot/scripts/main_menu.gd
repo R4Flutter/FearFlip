@@ -55,6 +55,7 @@ const MENU_TOP := 146.0
 const ROW_SIZE := Vector2(268, 60)  # eight rows (with SETTINGS) fit above QUIT
 const ROW_GAP := 6
 const RIGHT_W := 454.0
+const CHIP_W := 196.0  # the profile chip, left of the shards in the top bar
 ## The right side's plates span it edge to edge, like the tabs, PLAY and the act cards under them.
 const QUEST_TOP := 72.0
 const QUEST_SIZE := Vector2(RIGHT_W, 82)
@@ -219,6 +220,7 @@ var _how_row: Button
 var _quit: Button
 var _right: Control
 var _top_bar: HBoxContainer
+var _chip: Button
 var _quests: Array[Control] = []
 var _play: Button
 var _cards: Array[Button] = []
@@ -811,6 +813,7 @@ func _build_right() -> void:
 	_top_bar.position = Vector2(0, 14)
 	_top_bar.size = Vector2(RIGHT_W, 46)
 	_right.add_child(_top_bar)
+	_build_chip()
 	_pill(Icon.GEM, MetaState.shards)
 	_how_row = _icon_button(Icon.HELMET, "Guide", _open_how_to)
 	_icon_button(Icon.MAIL, "Inbox", _open_archive)
@@ -875,6 +878,31 @@ func _altar_sub() -> String:
 	if MetaState.can_buy(next):
 		return "UNLOCK READY"
 	return "NEXT: " + Unlocks.item(next)["name"]
+
+
+## Your card in the top bar (BGMI's corner avatar): avatar in its frame, name and level. It opens the profile.
+func _build_chip() -> void:
+	_chip = Button.new()
+	_chip.name = "Profile"
+	_chip.custom_minimum_size = Vector2(CHIP_W, 46)
+	_chip.add_theme_stylebox_override("normal", _panel_style(PANEL_BORDER, 1))
+	_chip.add_theme_stylebox_override("hover", _panel_style(PANEL_BORDER, 1))
+	_chip.add_theme_stylebox_override("pressed", _panel_style(BLOOD, 2, PANEL_FILL.darkened(0.5)))
+	_chip.pressed.connect(_open_profile)
+	_top_bar.add_child(_chip)
+	_hoverable(_chip)
+	_chip.add_theme_stylebox_override("focus", _panel_style(BLOOD, 2, Color.TRANSPARENT))
+	_paint_chip()
+
+
+func _paint_chip() -> void:
+	for child in _chip.get_children():
+		child.queue_free()
+	ProfileScreen.framed_avatar(self, _chip, Vector2(4, 2), 42, Profile.wearing("avatar")["id"], Profile.wearing("frame")["id"])
+	var called := _label(_chip, Profile.shown_name(), 15, BONE)
+	called.clip_text = true
+	_place(called, Vector2(52, 3), Vector2(CHIP_W - 58, 0))
+	_label(_chip, "LV %d  ·  %s" % [Profile.level(), Profile.wearing("title")["name"]], 10, GOLD).position = Vector2(53, 26)
 
 
 ## The one currency, earned only by playing: no "+", shards are never sold.
@@ -1292,8 +1320,13 @@ func _take_invite() -> void:
 		_open_room(code, false)
 
 
+## Your name on the wire is the profile's (Profile.wire_name): your own pick until the CrazyGames username comes.
 func _fetch_name() -> void:
-	Versus.my_name = (await Portal.username()).left(Versus.MAX_NAME)
+	Versus.my_name = Profile.wire_name()
+	Profile.portal_name = await Portal.username()
+	Versus.my_name = Profile.wire_name()
+	if is_inside_tree():
+		_paint_chip()
 
 
 ## While in a room: say hello once both are in, then the maker deals the match (START) and both load round 1.
@@ -1304,7 +1337,10 @@ func _tick_versus_room() -> void:
 	for msg in Net.drain():
 		match msg[0]:
 			Versus.PEER_JOINED:
+				Net.send(Profile.card())  # before HELLO: the host deals the match on HELLO and reads no further
 				Net.send([Versus.HELLO, Versus.PROTOCOL, Versus.my_name])
+			Versus.CARD:
+				Versus.peer_card = Profile.read_card(msg)
 			Versus.HELLO:
 				if msg[1] != Versus.PROTOCOL:
 					Net.leave()
@@ -1312,6 +1348,7 @@ func _tick_versus_room() -> void:
 					_paint_versus()
 					return
 				Versus.peer_name = msg[2]
+				Profile.meet(Versus.peer_card, Versus.peer_name)
 				if Versus.host:  # a room's first match opens with the grab, as long as the host deals it
 					Versus.match_seed = Versus.new_seed()
 					Versus.round_number = 1
@@ -1441,9 +1478,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if mouse != null and mouse.button_index == MOUSE_BUTTON_LEFT:
 		if mouse.pressed:
-			var free := _can_slide() and not _on_button(mouse.position)
-			_spin_from = mouse.position if free and _lobby.grabs(mouse.position) else Vector2.INF
-			_drag_from = mouse.position if free and _spin_from == Vector2.INF else Vector2.INF
+			var free := not _on_button(mouse.position)
+			var turns := free and (_can_slide() or _screen is ProfileScreen) and _lobby.grabs(mouse.position)
+			_spin_from = mouse.position if turns else Vector2.INF
+			_drag_from = mouse.position if free and _can_slide() and not turns else Vector2.INF
 		elif _spin_from != Vector2.INF:
 			if mouse.position.distance_to(_spin_from) < TAP_SLOP:
 				_lobby.flinch()
@@ -1723,6 +1761,35 @@ func _open_settings() -> void:
 	_open_screen("SETTINGS", _fill_settings, _menu.get_node("Settings"), "settings")
 
 
+## The profile (ProfileScreen) is a hub screen too, but the dashboard steps aside for it instead of a dim, leaving your
+## body standing between your card and your career. Esc or BACK brings the dashboard back (_close_screen).
+func _open_profile() -> void:
+	if _screen != null or _leaving:
+		return
+	var profile := ProfileScreen.new()
+	profile.menu = self
+	_screen = profile
+	_screen_row = _chip
+	add_child(profile)
+	move_child(profile, _fade.get_index())  # under the fade, should a VERSUS room start meanwhile
+	_show_chrome(false)
+	_fence(profile)
+	profile.modulate.a = 0.0
+	_retarget(profile).tween_property(profile, "modulate:a", 1.0, 0.2)
+	profile.focus_first()
+
+
+func _show_chrome(on: bool) -> void:
+	for node: Control in [_logo, _menu, _right, _quit]:
+		if node == null:
+			continue
+		node.visible = true
+		var tween := _retarget(node)
+		tween.tween_property(node, "modulate:a", 1.0 if on else 0.0, 0.2)
+		if not on:
+			tween.chain().tween_callback(node.hide)
+
+
 ## A hub screen: a modal with a scrolling list that `fill` builds from the profile. It's rebuilt on every
 ## open (a purchase reopens the Altar), keeping focus on the same button when it's still there.
 func _open_screen(title: String, fill: Callable, row: Control, art: String) -> void:
@@ -1764,6 +1831,9 @@ func _open_screen(title: String, fill: Callable, row: Control, art: String) -> v
 func _close_screen() -> void:
 	if _screen == null:
 		return
+	if _screen is ProfileScreen:
+		_show_chrome(true)
+		_paint_chip()
 	_screen.queue_free()
 	_screen = null
 	_unfence()

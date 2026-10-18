@@ -18,6 +18,8 @@ exists, so any order works.
 Checked against the code: every path below is either read by a script today (A, D, F) or belongs to planned work
 (C, E, G). The end of the file lists old plan items that are **not** needed any more.
 
+The **player profile** (18 Oct 2026) keeps its own list: 37 images in `assets_for_profile.md`, no sounds, no models.
+
 ## Ground rules
 
 - **Style line** (already inside every prompt below): dark fantasy horror, semi-realistic painterly, crimson red + deep

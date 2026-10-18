@@ -431,6 +431,7 @@ func _end(result: int, seconds: float) -> void:
 
 func _record(result: int, seconds: float) -> void:
 	Versus.results.append({"host_ran": runner == Versus.host, "result": result, "seconds": seconds})
+	Profile.note_round(runner, result)
 	RunState.log_event("versus", {"round": Versus.round_number, "runner": runner, "result": RESULT_NAMES[result],
 			"time": seconds, "hard": Versus.hard})
 

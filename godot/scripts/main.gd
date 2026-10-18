@@ -742,6 +742,7 @@ func _process(delta: float) -> void:
 	if paper_map.opening and _map_unsafe():
 		_close_map("devil")
 	elapsed += delta
+	Profile.play_time += delta
 	if RunState.is_race():
 		_tick_race(delta)
 	time_left -= delta

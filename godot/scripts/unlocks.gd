@@ -42,7 +42,7 @@ const ALTAR: Array[Dictionary] = [
 	{"id": "frostbite_flash", "kind": "flash", "cost": 150, "event": "frozen_nightmare", "name": "FROSTBITE FLASH", "text": "Each flip flashes snow-white. Sold during the Frozen Nightmare only.", "color": Color(0.92, 0.97, 1.0)},
 ]
 
-## Challenges: once MetaState.stat(stat) reaches goal they pay "shards" or "item" (an Altar item; its price in
+## Challenges (the profile's badges): once MetaState.stat(stat) reaches goal they pay "shards" or "item" (an Altar item; its price in
 ## shards if you own it already). The counters are MetaState.record()'s keys.
 const CHALLENGES: Array[Dictionary] = [
 	{"id": "first_light", "name": "FIRST LIGHT", "text": "Clear a floor.", "stat": "floors", "goal": 1, "shards": 10},
@@ -85,6 +85,12 @@ const CHALLENGES: Array[Dictionary] = [
 	{"id": "reader", "name": "READER", "text": "Find 5 lore notes.", "stat": "notes", "goal": 5, "shards": 25},
 	{"id": "archivist", "name": "ARCHIVIST", "text": "Find all 30 lore notes.", "stat": "notes", "goal": 30, "shards": 150},
 	{"id": "safe_haven", "name": "SAFE HAVEN", "text": "Step into 20 safe circles.", "stat": "circles", "goal": 20, "shards": 15},
+	# VERSUS (plans/12), counted by Profile.note_round: a round someone left counts for nothing.
+	{"id": "first_escape", "name": "FIRST ESCAPE", "text": "Escape a VERSUS round as the runner.", "stat": "vs_escapes", "goal": 1, "shards": 15},
+	{"id": "escape_artist", "name": "ESCAPE ARTIST", "text": "Escape 10 VERSUS rounds.", "stat": "vs_escapes", "goal": 10, "shards": 60},
+	{"id": "first_hunt", "name": "FIRST HUNT", "text": "Win a VERSUS round as the Devil.", "stat": "vs_devil_wins", "goal": 1, "shards": 15},
+	{"id": "master_devil", "name": "MASTER DEVIL", "text": "Win 25 VERSUS rounds as the Devil.", "stat": "vs_devil_wins", "goal": 25, "shards": 120},
+	{"id": "head_to_head", "name": "HEAD TO HEAD", "text": "Win 10 VERSUS matches.", "stat": "vs_wins", "goal": 10, "shards": 80},
 ]
 
 
