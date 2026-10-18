@@ -196,7 +196,8 @@ ends.
   before; the referee's GO starts the grab on both screens (once: `VersusMatch._go`), its clock is real time since GO,
   and its end calls `_start`. Measured through `wrangler dev`: the two grabs started 2 ms apart and the two rounds 2 ms
   apart; the guest leaving 3 s into the grab stopped the host's at once (page: YOUR FRIEND LEFT, no round).
-- **Assets**: eight sound slots with stand-ins (`assets/ASSETS_NEEDED.md` D2). No animation clips needed.
+- **Assets**: eight sounds, generated with ElevenLabs on 18 Oct 2026 (prompts in `assets/audio/README.txt`; the
+  stand-ins stay as fallbacks). No animation clips needed.
 - **Open**: the host's game deals START as soon as the friend is in (no START button); the grab can't be skipped (both
   rounds must start together).
 
