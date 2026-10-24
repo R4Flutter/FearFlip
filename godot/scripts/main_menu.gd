@@ -115,6 +115,11 @@ const FOG_AWAKE := Color(0.7, 0.08, 0.05, 0.26)
 const LIGHTNING := Color(0.55, 0.45, 1.0, 0.22)
 ## Act mastery stars (plans/06 D6) in the row under PLAY.
 const STAR_SIZE := 22.0
+## A season floor's medal pip on the act picker's cards (plans/14), and the season's words in the top bar's free corner
+## (left of the shards pill and the two icon buttons).
+const SEASON_PIP := 9.0
+const SEASON_LINE_W := 236.0
+const SEASON_TITLE_SIZE := 13
 const UNEARNED := Color(0.3, 0.3, 0.32, 0.7)
 
 # The hub screens (plans/06 P5): full-screen lists rebuilt from the profile each time they open. Art is optional:
@@ -265,6 +270,7 @@ var _how_to: Control
 var _how_box: Control
 var _how_back: Button
 var _acts: Control
+var _season_card: Control
 var _rank_label: Label
 var _rank_rule: Label
 var _fade: ColorRect
@@ -311,6 +317,9 @@ func _ready() -> void:
 	add_child(_fade)
 	_build_audio()
 	_intro()
+	if Season.announce():
+		MetaState.save()
+		_open_season_card()
 
 
 func _process(delta: float) -> void:
@@ -335,6 +344,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _screen != null:
 		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
 			_close_screen()
+			accept_event()
+		return
+	if is_instance_valid(_season_card) and _season_card.visible:
+		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
+			_close_season_card()
 			accept_event()
 		return
 	if _how_to.visible or _acts.visible:
@@ -839,6 +853,7 @@ func _build_right() -> void:
 		_quests.append(_quest(QUEST_TOP + QUEST_SIZE.y + 10, "ACT %d SHORTCUT" % (act + 1) if act < StageRule.ACT_COUNT else "THE ESCAPE",
 				"%d FLOOR%s TO GO" % [left, "" if left == 1 else "S"], StageRule.FLOORS_PER_ACT - left, StageRule.FLOORS_PER_ACT, Icon.TARGET))
 	_quests.append(_daily_quest())
+	_season_line()
 	_build_play()
 	for act_number in range(1, StageRule.ACT_COUNT + 1):
 		_star_tile(act_number)
@@ -864,6 +879,80 @@ func _daily_quest() -> Control:
 	var hint := "PLAY TODAY'S MAZE" if Daily.ranked_open(date) else _daily_score()
 	return _quest(QUEST_TOP + 2 * (QUEST_SIZE.y + 10), "DAILY #%d" % Daily.number(date), hint + "  ·  QUESTS",
 			Daily.quests_done.size(), Daily.QUEST_COUNT, Icon.CROWN)
+
+
+## The season (plans/14) in the top bar's free corner, left of the pills: its name in its accent, and under it the time
+## it has left and the medals won so far (before Season 1, when it opens).
+func _season_line() -> void:
+	if not Season.on:
+		return
+	var n := Season.current()
+	var theme := Season.theme(maxi(n, 1))
+	var unix := Season.now()
+	var title := _label(_campaign, "SEASON %d  ·  %s" % [maxi(n, 1), theme["name"]], SEASON_TITLE_SIZE, theme["accent"])
+	title.name = "Season"
+	var sub := _label(_campaign, "%s LEFT  ·  MEDALS %d/%d" % [_span(Season.seconds_left(n, unix)), Season.medal_count(),
+			StageRule.LAST_FLOOR * Race.MEDALS.size()] if n > 0 else "OPENS IN %s" % _span(Season.opens(1) - unix), 11, BONE)
+	sub.name = "SeasonTime"
+	for line: Label in [title, sub]:
+		line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # never into the pills (every title fits: test_season)
+	_place(title, Vector2(0, 14), Vector2(SEASON_LINE_W, 0))
+	_place(sub, Vector2(1, 38), Vector2(SEASON_LINE_W, 0))
+
+
+## A season act's ten floors as pips on its card, each in its best medal's colour this season (faint where none yet).
+func _medal_strip(parent: Control, act: int, top: float, width: float) -> void:
+	var strip := HBoxContainer.new()
+	strip.name = "SeasonMedals"
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.alignment = BoxContainer.ALIGNMENT_CENTER
+	strip.add_theme_constant_override("separation", 4)
+	parent.add_child(strip)
+	_place(strip, Vector2(0, top), Vector2(width, SEASON_PIP))
+	var first := StageRule.act_start(act)
+	for floor_number in range(first, first + StageRule.FLOORS_PER_ACT):
+		var pip := ColorRect.new()
+		pip.name = "F%d" % floor_number
+		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pip.custom_minimum_size = Vector2(SEASON_PIP, SEASON_PIP)
+		var best := Season.best(floor_number)
+		pip.color = MEDAL_TINTS[best] if not best.is_empty() else Color(1.0, 1.0, 1.0, 0.15)
+		strip.add_child(pip)
+
+
+## The first look at a new season (plans/14), once: its name, its 50 new floors and when they change, its twist, and the
+## floor medals starting over.
+func _open_season_card() -> void:
+	var n := Season.current()
+	var theme := Season.theme(n)
+	var box := _modal("SEASON %d  ·  %s" % [n, theme["name"]])
+	box.custom_minimum_size = Vector2(700, 0)
+	_season_card = box.get_parent()
+	_season_card.name = "SeasonCard"
+	(box.get_child(0) as Label).add_theme_color_override("font_color", theme["accent"])
+	var until := _month_day(Time.get_date_string_from_unix_time(int(Season.opens(n + 1))).substr(5, 5))
+	for line: String in ["50 NEW FLOORS, the same mazes for everyone until %s: learn them, and they stay learned." % until,
+			"FROM ACT II: " + str(theme["text"]),
+			"Every floor's medal starts over: BRONZE to escape it, then SILVER, GOLD and DEVIL for pace."]:
+		var words := _label(box, line, 17, BONE, _body)
+		words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_gap(box, 6)
+	var go := _text_button(box, "ENTER THE SEASON", 22)
+	go.name = "EnterSeason"
+	go.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	go.pressed.connect(_close_season_card)
+	_season_card.visible = true
+	_season_card.modulate.a = 0.0
+	_retarget(_season_card).tween_property(_season_card, "modulate:a", 1.0, 0.3)
+	_fence(_season_card)
+	go.grab_focus()
+
+
+func _close_season_card() -> void:
+	var tween := _retarget(_season_card)
+	tween.tween_property(_season_card, "modulate:a", 0.0, 0.14)
+	tween.chain().tween_callback(_season_card.hide)
+	_unfence()
 
 
 func _daily_sub() -> String:
@@ -1659,6 +1748,8 @@ func _act_card(parent: Control, act: int) -> void:
 	if not unlocked:
 		art.modulate = LOCKED_TINT
 		_padlock(content, Rect2((ACT_CARD_SIZE - LOCK_SIZE) * 0.5, LOCK_SIZE))
+	elif act <= StageRule.ACT_COUNT and Season.current() > 0:
+		_medal_strip(content, act, ACT_CARD_SIZE.y - 20.0, ACT_CARD_SIZE.x)
 	card.pressed.connect(_pick_act.bind(act))
 	_hoverable(card)
 	card.focus_entered.connect(_card_highlight.bind(content, true))

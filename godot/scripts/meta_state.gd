@@ -75,6 +75,7 @@ static func load_profile() -> void:
 	abyss_best = cfg.get_value("meta", "abyss_best", 0)
 	Daily.load_state(cfg)
 	Race.load_state(cfg)
+	Season.load_state(cfg)
 	if Profile.load_state(cfg):
 		save()  # a new profile keeps the ID it was given on its first launch
 
@@ -95,6 +96,7 @@ static func save() -> void:
 	cfg.set_value("meta", "abyss_best", abyss_best)
 	Daily.save_state(cfg)
 	Race.save_state(cfg)
+	Season.save_state(cfg)
 	Profile.save_state(cfg)
 	cfg.save(profile_path)
 	Portal.push(profile_path)

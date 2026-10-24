@@ -172,7 +172,8 @@ static func find(id: String) -> Dictionary:
 	return _lookup(id)[0]
 
 
-## "rule", "door", "gate", "sanctuary", "omen", "curse", "choice", "torch", "mercy" or "rank" ("" for an unknown id).
+## "rule", "door", "gate", "sanctuary", "omen", "curse", "choice", "torch", "mercy", "rank" or "season" (a season's
+## twist, Season.THEMES) ("" for an unknown id).
 static func kind(id: String) -> String:
 	return _lookup(id)[1]
 
@@ -336,7 +337,7 @@ static func _lookup(id: String) -> Array:
 	if _by_id.is_empty():
 		for entry: Array in [[RULES, "rule"], [DOORS, "door"], [GATES, "gate"], [[SANCTUARY], "sanctuary"],
 				[OMENS, "omen"], [CURSES, "curse"], [GATE_CHOICES, "choice"], [TORCHES, "torch"], [[MERCY], "mercy"],
-				[RANKS, "rank"], [WEEKLY, "curse"]]:
+				[RANKS, "rank"], [WEEKLY, "curse"], [Season.THEMES, "season"]]:
 			for card: Dictionary in entry[0]:
 				_by_id[card["id"]] = [card, entry[1]]
 	return _by_id.get(id, [{}, ""])

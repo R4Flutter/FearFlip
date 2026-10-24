@@ -673,12 +673,15 @@ func _fold_cards() -> void:
 	for colors: Array[Color] in [fog_colors, ambient_colors, glow_colors]:
 		colors[WAKE] = _act_tint(colors[WAKE])
 
-## `color` in this act's hue (WAKE light and walls; Act 1 keeps it as it is).
+## `color` in this act's hue (WAKE light and walls; Act 1 keeps it as it is), turned by the season's (plans/14).
 func _act_tint(color: Color) -> Color:
 	var i := rule.act - 1
 	if ACT_HUES[i] < 0.0 and ACT_SATURATION[i] == 1.0:
 		return color
-	return Color.from_hsv(color.h if ACT_HUES[i] < 0.0 else ACT_HUES[i], color.s * ACT_SATURATION[i], color.v, color.a)
+	var hue := ACT_HUES[i]
+	if hue >= 0.0 and RunState.run_season > 0 and rule.act <= StageRule.ACT_COUNT:
+		hue = fposmod(hue + float(Season.theme(RunState.run_season)["hue"]), 1.0)
+	return Color.from_hsv(color.h if hue < 0.0 else hue, color.s * ACT_SATURATION[i], color.v, color.a)
 
 ## Shown as a floor starts: where you are in the act, and what kind of floor this is.
 func _floor_title() -> String:
@@ -3429,6 +3432,10 @@ func _win_game() -> void:
 	var ending := _gate_ending() if rule.is_gate and fixed_seed == 0 else ""
 	if fixed_seed == 0:
 		RunState.note_floor(grade, sprinted)
+		# The season record (plans/14 §3): a better medal on this floor this season.
+		if RunState.is_campaign() and Season.record(RunState.run_season, rule.floor_number,
+				Season.medal(elapsed, tour_m / feel.walk_speed, floor_revives > 0)):
+			earned += "   ·   SEASON " + Season.best(rule.floor_number).to_upper()
 		RunState.log_event("floor", {"floor": rule.floor_number, "act": rule.act, "mode": RunState.mode, "grade": grade,
 				"time": snappedf(elapsed, 0.1), "cards": RunState.floor_cards})
 	_bank()

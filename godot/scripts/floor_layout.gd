@@ -2,7 +2,7 @@ class_name FloorLayout
 extends RefCounted
 ## One floor that exists twice on the same grid: WAKE and NIGHTMARE (FEARFLIP_3D_GAME_APPROACH.md §4, §8).
 ## Grid is truth: 3D walls, minimap, flip checks and the Devil all read from here.
-## Same seed -> same floor.
+## Same seed -> same floor, on every platform and engine version: it draws from MazeRng, not the engine's RNG (plans/14).
 
 enum World { WAKE, NIGHTMARE }
 
@@ -51,8 +51,7 @@ static func generate(seed_value: int, rooms: int, keys := SIGIL_COUNT, empties :
 	layout.seed_value = seed_value
 	layout.sigil_count = keys
 	layout.box_count = keys + maxi(empties, 0)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value
+	var rng := MazeRng.new(seed_value)
 	for _attempt in MAX_ATTEMPTS:
 		layout._build(rng, rooms)
 		if layout.validate().is_empty():
@@ -218,7 +217,7 @@ func _interior(cell: Vector2i) -> bool:
 	return cell.x >= 1 and cell.y >= 1 and cell.x <= size - 2 and cell.y <= size - 2
 
 
-func _build(rng: RandomNumberGenerator, rooms: int) -> void:
+func _build(rng: MazeRng, rooms: int) -> void:
 	size = rooms * 2 + 1
 	var wake := PackedByteArray()
 	wake.resize(size * size)
@@ -240,7 +239,7 @@ func _build(rng: RandomNumberGenerator, rooms: int) -> void:
 
 ## The 2D game's MazeGenerator (lib/presentation/gameplay/maze_generator.dart): recursive
 ## backtracker from the spawn room, one route only (a perfect maze). Exit = farthest room; _braid then opens a few loops.
-func _carve(rng: RandomNumberGenerator) -> void:
+func _carve(rng: MazeRng) -> void:
 	var grid := walls[World.WAKE]
 	grid[_idx(spawn)] = 0
 	var stack: Array[Vector2i] = [spawn]
@@ -262,7 +261,7 @@ func _carve(rng: RandomNumberGenerator) -> void:
 
 ## BRAID of the dead ends get one more way out: the wall to a neighbouring room is knocked through, making a loop.
 ## The spawn, the exit and the cells around them stay as carved.
-func _braid(rng: RandomNumberGenerator) -> void:
+func _braid(rng: MazeRng) -> void:
 	var grid := walls[World.WAKE]
 	for y in range(1, size, 2):
 		for x in range(1, size, 2):
@@ -281,7 +280,7 @@ func _braid(rng: RandomNumberGenerator) -> void:
 
 ## Copy WAKE, then toggle a share of the corridor connectors (one odd + one even coordinate).
 ## Room cells stay open in both worlds, so the centre of every room is always a safe flip spot.
-func _make_nightmare(rng: RandomNumberGenerator) -> void:
+func _make_nightmare(rng: MazeRng) -> void:
 	var nightmare := walls[World.WAKE].duplicate()
 	for y in range(1, size - 1):
 		for x in range(1, size - 1):
@@ -299,7 +298,7 @@ func _make_nightmare(rng: RandomNumberGenerator) -> void:
 ## (main.gd stands every box against a wall, so none blocks a corridor), then anywhere. The seed picks which boxes
 ## hold the keys, so a Daily hides them in the same boxes for everyone. Key 0 is WAKE-coloured, key 1 NIGHTMARE
 ## (either is taken in either world).
-func _place_boxes(rng: RandomNumberGenerator) -> void:
+func _place_boxes(rng: MazeRng) -> void:
 	boxes.clear()
 	sigils.clear()
 	sigil_worlds.clear()
@@ -352,7 +351,7 @@ func _spread_boxes(pool: Array[Vector2i], limit: int, nearest: PackedInt32Array)
 		_update_nearest(nearest, pick)
 
 
-func _place_devil(rng: RandomNumberGenerator) -> void:
+func _place_devil(rng: MazeRng) -> void:
 	var dist := distances(World.NIGHTMARE, spawn)
 	var excluded: Array[Vector2i] = [spawn, exit]
 	excluded.append_array(boxes)

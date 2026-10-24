@@ -15,6 +15,10 @@ const SAVE_VERSION := 2
 static var save_path := "user://save.cfg"
 static var current_floor := 1
 static var run_seed := 0
+## The season whose floors this campaign run plays (plans/14; 0 = none: preseason, the Abyss, every side mode). Its
+## floors are Season.floor_seed's mazes, so a retry is the same maze all season; saved, so a run that crosses the
+## season line finishes on its own mazes.
+static var run_season := 0
 static var best_floor := 1
 static var revives_used := 0
 ## Shards banked since this run started: the death screen's "dying still pays".
@@ -83,6 +87,7 @@ static func load_save() -> void:
 	if cfg.load(save_path) == OK and cfg.get_value("run", "version", 1) == SAVE_VERSION:
 		current_floor = clampi(cfg.get_value("run", "floor", 1), 1, StageRule.MAX_FLOOR)
 		run_seed = cfg.get_value("run", "seed", 0)
+		run_season = cfg.get_value("run", "season", 0)
 		best_floor = cfg.get_value("run", "best_floor", 1)
 		revives_used = cfg.get_value("run", "revives_used", 0)
 		run_over = cfg.get_value("run", "run_over", false)
@@ -116,6 +121,7 @@ static func save() -> void:
 	cfg.set_value("run", "version", SAVE_VERSION)
 	cfg.set_value("run", "floor", current_floor)
 	cfg.set_value("run", "seed", run_seed)
+	cfg.set_value("run", "season", run_season)
 	cfg.set_value("run", "best_floor", best_floor)
 	cfg.set_value("run", "revives_used", revives_used)
 	cfg.set_value("run", "run_over", run_over)
@@ -140,14 +146,16 @@ static func save() -> void:
 
 
 ## A fresh run from the first floor of `act_number` (StageRule.ABYSS_ACT: the Abyss) at the rank the act picker
-## holds: new maze, full revives. Locked acts refuse. Once Act 1 is cleared it opens on a curse offer, and a later
-## act's start owes one omen pick per act skipped (the shortcut start kit) plus one per Altar omen slot. `played` =
-## false for the run a fresh profile is handed at load: nobody's run yet, so the playtest log doesn't count it.
+## holds, full revives: in a season, Acts I-V play the season's mazes (plans/14), else (and in the Abyss) a new maze.
+## Locked acts refuse. Once Act 1 is cleared it opens on a curse offer, and a later act's start owes one omen pick per
+## act skipped (the shortcut start kit) plus one per Altar omen slot. `played` = false for the run a fresh profile is
+## handed at load: nobody's run yet, so the playtest log doesn't count it.
 ## `retry` = straight back into the same act (death screen, R R): it plays that act's kit again, no picks.
 static func start_run(act_number: int, played := true, retry := false) -> bool:
 	if not MetaState.is_act_unlocked(act_number):
 		return false
-	run_seed = randi() | 1
+	run_season = Season.current() if act_number <= StageRule.ACT_COUNT else 0
+	run_seed = Season.seed_of(run_season) if run_season > 0 else randi() | 1
 	current_floor = StageRule.act_start(act_number)
 	start_floor = current_floor
 	best_floor = maxi(best_floor, current_floor)
@@ -207,6 +215,7 @@ static func start_versus(seed_value: int) -> void:
 ## A Daily, a Long Night or a versus round, beside the campaign: its own seed and floor, no revives, nothing owed.
 static func _start_side_run(seed_value: int, floor_number: int, cards: Array) -> void:
 	run_seed = seed_value
+	run_season = 0
 	current_floor = floor_number
 	rank = 0
 	revives_used = REVIVES_PER_ACT
@@ -317,6 +326,9 @@ static func descend() -> void:
 	MetaState.unlock_act(act() + 1)
 	run_cards.append("descend")
 	current_floor = mini(current_floor + 1, StageRule.MAX_FLOOR)
+	if current_floor > StageRule.LAST_FLOOR and run_season > 0:
+		run_season = 0  # the Abyss below the season's 50 floors stays endless and new every run
+		run_seed = randi() | 1
 	best_floor = maxi(best_floor, current_floor)
 	door = ""
 	last_door = ""
@@ -383,9 +395,9 @@ static func has_progress() -> bool:
 	return not run_over and current_floor > start_floor
 
 
-## Same run + same floor = same maze: bug reports replay exactly.
+## Same run + same floor = same maze: bug reports replay exactly. A season run's floors are the season's (plans/14).
 static func floor_seed() -> int:
-	return hash([run_seed, current_floor])
+	return Season.floor_seed(run_season, current_floor) if run_season > 0 else hash([run_seed, current_floor])
 
 
 ## On to the next floor, through the normal door until choose_door() picks another. It owes an omen
@@ -479,6 +491,9 @@ static func mod(key: String, base: float) -> float:
 	var ids: Array[String] = floor_cards + run_cards + MetaState.gear() + Cards.ranks(rank)
 	if is_campaign() and MetaState.mercy_on(current_floor):
 		ids.append(Cards.MERCY["id"])
+	var twist := Season.twist(run_season, current_floor)
+	if is_campaign() and not twist.is_empty():
+		ids.append(twist)
 	return Cards.fold(ids, key, base)
 
 
@@ -524,12 +539,14 @@ static func has_sanctuary() -> bool:
 	return not sanctuary.is_empty() and is_campaign()
 
 
-## TRY AGAIN after a death past the Sanctuary (plans/10 §4): back onto this act's Sanctuary on a new maze, holding what
-## the run held when it first got there (cards, revives, the act's star record). Shards banked since stay banked.
+## TRY AGAIN after a death past the Sanctuary (plans/10 §4): back onto this act's Sanctuary on a new maze (in a season,
+## the season's same mazes: plans/14), holding what the run held when it first got there (cards, revives, the act's star
+## record). Shards banked since stay banked.
 static func restart_at_sanctuary() -> bool:
 	if not has_sanctuary():
 		return false
-	run_seed = randi() | 1
+	if run_season == 0:
+		run_seed = randi() | 1
 	current_floor = StageRule.act_start(act()) + StageRule.SANCTUARY_FLOOR - 1
 	run_cards.assign(sanctuary["cards"])
 	revives_used = sanctuary["revives_used"]
