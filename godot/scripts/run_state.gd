@@ -206,6 +206,13 @@ static func start_race() -> void:
 	_start_side_run(Race.seed_of(race_week), Race.STAGE_FLOOR, [])
 
 
+## The tutorial (Tutorial: a first launch, or the Guide's PLAY THE TUTORIAL): Act 1's first floor on one maze for
+## everyone, no revives, nothing banked or saved.
+static func start_tutorial() -> void:
+	mode = "tutorial"
+	_start_side_run(Tutorial.SEED, 1, [])
+
+
 ## A VERSUS round (plans/12) on the room's seed for it: the same floor on both players' screens, nothing folded in.
 static func start_versus(seed_value: int) -> void:
 	mode = "versus"
@@ -253,6 +260,10 @@ static func is_race() -> bool:
 
 static func is_versus() -> bool:
 	return mode == "versus"
+
+
+static func is_tutorial() -> bool:
+	return mode == "tutorial"
 
 
 ## A floor banks its shards and counters: not in practice or the Long Night, where the same maze again would be a farm

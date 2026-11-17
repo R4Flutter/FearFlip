@@ -716,6 +716,33 @@ func test_a_spent_sprint_leaves_you_winded_until_your_breath_is_back() -> void:
 	assert_true(absf(rested - main.feel.walk_speed * main.feel.sprint_multiplier) < 0.05, "rested: a sprint again (%.2f)" % rested)
 
 
+## Your breath stays low unless you sprint (user, 20 Oct 2026: "when the player isn't sprinting make the breathing
+## sound low"): the calm loop at a walk, panting faded in over breath_fade_time while you sprint, dropped to the calm
+## level the moment you stop (the rest still owed), and the calm loop again once your breath is back.
+func test_breathing_is_low_unless_you_sprint() -> void:
+	var main := _spawn_floor()
+	var low := db_to_linear(main.feel.breath_volume_db)
+	var panting := db_to_linear(main.feel.breath_heavy_volume_db)
+	var settle := func() -> void:
+		for i in 10:
+			main._update_breath(0.1)
+	settle.call()
+	assert_true(is_equal_approx(main.breath_calm.volume_linear, low) and main.breath_heavy.volume_linear == 0.0, "walking: calm, low")
+	main._tick_breath(true, 1.0)
+	main._update_breath(main.feel.breath_fade_time * 0.5)
+	assert_true(is_equal_approx(main.breath_heavy.volume_linear, panting * 0.5), "the panting fades in, never cuts in")
+	settle.call()
+	assert_true(is_equal_approx(main.breath_heavy.volume_linear, panting) and main.breath_calm.volume_linear == 0.0, "sprinting: panting")
+	assert_gt(panting, low * 2.0, "a sprint still sounds it")
+	main._tick_breath(false, 0.1)
+	settle.call()
+	assert_gt(main.rest_left, 0.0, "the rest is still owed")
+	assert_true(is_equal_approx(main.breath_heavy.volume_linear, low), "stopped: the panting drops low")
+	main._tick_breath(false, main.feel.sprint_recover_time)
+	settle.call()
+	assert_true(is_equal_approx(main.breath_calm.volume_linear, low) and main.breath_heavy.volume_linear == 0.0, "breath back: calm")
+
+
 func test_letting_go_mid_sprint_still_costs_the_full_rest() -> void:
 	var main := _spawn_floor()
 	main._tick_breath(true, 0.5)  # a short burst
@@ -845,12 +872,25 @@ func test_each_act_tints_wake_but_nightmare_stays_red() -> void:
 	assert_eq(act3.fog_colors[NIGHTMARE], act1.fog_colors[NIGHTMARE], "NIGHTMARE always reads red")
 
 
-func test_a_floor_shows_its_cards_as_it_starts() -> void:
+func test_a_floor_shows_its_cards_after_its_title() -> void:
 	var main := _spawn_floor(["vault", "thick_fog"], 3)
+	assert_true(is_instance_valid(main.floor_card), "the floor's title card first")
+	assert_false(main.card_choice.visible, "never on top of the title card")
+	main._flash_floor_cards()  # its timer, once the title card has gone
 	assert_true(main.card_choice.visible)
 	assert_eq(main.card_choice._ids, ["vault", "thick_fog"])
 	var calm := _spawn_floor([], 1)
+	calm._flash_floor_cards()
 	assert_false(calm.card_choice.visible, "no cards, nothing to show")
+
+
+func test_the_title_card_names_the_act_and_the_floor() -> void:
+	var main := _spawn_floor([], 3)
+	var words: Array = main.floor_card.find_children("*", "Label", true, false).map(func(label: Label) -> String: return label.text)
+	assert_true(words.has(main.rule.act_name.to_upper()), str(words))
+	assert_true(words.has("FLOOR 3 / %d" % StageRule.FLOORS_PER_ACT), str(words))
+	main._show_message("EMPTY")
+	assert_true(main.floor_card.is_queued_for_deletion(), "news clears it")
 
 
 func test_a_chest_find_waits_to_be_banked_with_the_floor() -> void:
@@ -1040,7 +1080,7 @@ func test_delivered_hud_art_frames_the_screen() -> void:
 	if not ResourceLoader.exists(Art.HUD + "hud_plate.png"):
 		return
 	var main := _spawn_floor()
-	assert_true(main.has_node("HUD/Plate"))
+	assert_true(main.has_node("HUD/Safe/Plate"))
 	assert_false(main.has_node("HUD/MinimapFrame"), "no minimap on screen: the map lives in your pocket")
 	assert_true(main.clock_label.get_theme_font("font").resource_path.ends_with("ui.ttf"), "the HUD speaks Oswald")
 	main._show_message("FLOOR 1")
@@ -1052,7 +1092,7 @@ func test_delivered_hud_art_frames_the_screen() -> void:
 	assert_true(main.get_node("HUD/NightmareOverlay").visible)
 	main._on_flipping_time_warning()
 	assert_true(main.get_node("HUD/WarningOverlay").visible)
-	assert_gt(main.get_node("HUD/Hints").get_child_count(), 5, "keycaps for the controls")
+	assert_gt(main.get_node("HUD/Safe/Hints").get_child_count(), 5, "keycaps for the controls")
 
 
 func test_the_status_plate_speaks_in_icons_and_numbers() -> void:
@@ -1401,7 +1441,7 @@ func _ground_speed(main: Node3D) -> float:
 func test_while_it_hunts_its_eyes_and_its_distance_ride_in_the_corner() -> void:
 	var main := _spawn_floor()
 	main._apply_world(NIGHTMARE)
-	var corner: Control = main.get_node("HUD/DevilCorner")
+	var corner: Control = main.get_node("HUD/Safe/DevilCorner")
 	main._process(0.1)
 	assert_false(corner.visible, "nothing hunts yet: no camera")
 	main._wake_devil()

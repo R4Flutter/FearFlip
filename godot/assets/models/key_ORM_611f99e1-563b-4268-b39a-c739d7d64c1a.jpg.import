@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dl4ct6t54jtr3"
 path.s3tc="res://.godot/imported/key_ORM_611f99e1-563b-4268-b39a-c739d7d64c1a.jpg-e9cf3e017f778b51a8acf223e9971465.s3tc.ctex"
+path.etc2="res://.godot/imported/key_ORM_611f99e1-563b-4268-b39a-c739d7d64c1a.jpg-e9cf3e017f778b51a8acf223e9971465.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/key_ORM_611f99e1-563b-4268-b39a-c739d7d64c1a.jpg"
-dest_files=["res://.godot/imported/key_ORM_611f99e1-563b-4268-b39a-c739d7d64c1a.jpg-e9cf3e017f778b51a8acf223e9971465.s3tc.ctex"]
+dest_files=["res://.godot/imported/key_ORM_611f99e1-563b-4268-b39a-c739d7d64c1a.jpg-e9cf3e017f778b51a8acf223e9971465.s3tc.ctex", "res://.godot/imported/key_ORM_611f99e1-563b-4268-b39a-c739d7d64c1a.jpg-e9cf3e017f778b51a8acf223e9971465.etc2.ctex"]
 
 [params]
 

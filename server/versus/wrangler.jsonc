@@ -4,11 +4,20 @@
 	"name": "fearflip-versus",
 	"main": "src/index.js",
 	"compatibility_date": "2026-10-01",
+	// `npm run dev` listens here (godot/scripts/net.gd DEV_SERVER): 8787, wrangler's usual, is taken on this machine.
+	"dev": { "port": 8790 },
 	"durable_objects": {
-		"bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+		"bindings": [
+			{ "name": "ROOMS", "class_name": "Room" },
+			// The player directory: every player's card, found by name (index.js Directory).
+			{ "name": "DIRECTORY", "class_name": "Directory" }
+		]
 	},
 	// The free plan only runs SQLite-backed Durable Objects: a room stores nothing, but its class must be one.
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["Room"] },
+		{ "tag": "v2", "new_sqlite_classes": ["Directory"] }
+	],
 	"vars": {
 		// Pages that may open a room: each hostname here and anything under it. A socket with no Origin (desktop
 		// builds, tests) gets in too: this only stops other websites from spending the free quota.

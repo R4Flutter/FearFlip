@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ci6kfsib35jvh"
 path.s3tc="res://.godot/imported/character1_Color_d33b9bd9-a5ef-46dd-a17d-653e7e7ba5c7.jpg-cffadcc4428768f4363f074c33b172e5.s3tc.ctex"
+path.etc2="res://.godot/imported/character1_Color_d33b9bd9-a5ef-46dd-a17d-653e7e7ba5c7.jpg-cffadcc4428768f4363f074c33b172e5.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/character/character1_Color_d33b9bd9-a5ef-46dd-a17d-653e7e7ba5c7.jpg"
-dest_files=["res://.godot/imported/character1_Color_d33b9bd9-a5ef-46dd-a17d-653e7e7ba5c7.jpg-cffadcc4428768f4363f074c33b172e5.s3tc.ctex"]
+dest_files=["res://.godot/imported/character1_Color_d33b9bd9-a5ef-46dd-a17d-653e7e7ba5c7.jpg-cffadcc4428768f4363f074c33b172e5.s3tc.ctex", "res://.godot/imported/character1_Color_d33b9bd9-a5ef-46dd-a17d-653e7e7ba5c7.jpg-cffadcc4428768f4363f074c33b172e5.etc2.ctex"]
 
 [params]
 

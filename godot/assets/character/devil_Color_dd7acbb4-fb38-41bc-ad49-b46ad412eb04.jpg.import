@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bl5jrgfv3lbij"
 path.s3tc="res://.godot/imported/devil_Color_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e0b1c895e5fef1608e8cf6f2b97fcd5a.s3tc.ctex"
+path.etc2="res://.godot/imported/devil_Color_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e0b1c895e5fef1608e8cf6f2b97fcd5a.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/character/devil_Color_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg"
-dest_files=["res://.godot/imported/devil_Color_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e0b1c895e5fef1608e8cf6f2b97fcd5a.s3tc.ctex"]
+dest_files=["res://.godot/imported/devil_Color_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e0b1c895e5fef1608e8cf6f2b97fcd5a.s3tc.ctex", "res://.godot/imported/devil_Color_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e0b1c895e5fef1608e8cf6f2b97fcd5a.etc2.ctex"]
 
 [params]
 

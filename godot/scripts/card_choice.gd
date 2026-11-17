@@ -14,8 +14,12 @@ const BACKDROP := ART + "pick_backdrop.png"
 const SIGILS := ART + "omen_sigils.png"
 const SIGIL_CELL := 256
 const CARD_SIZE := Vector2(250, 340)
+## The words' margins inside card_frame.png (left, top, right, bottom): its border, the skull, the ring.
+const FRAME_INSET := Vector4(24, 42, 24, 50)
 const CARD_GAP := 28
-const ART_HEIGHT := 130.0
+const ART_HEIGHT := 104.0
+## A label's lines stand a little further apart than the font's own height (its line spacing).
+const TEXT_LEADING := 1.15
 const SHOW_TIME := 2.0
 const FADE_TIME := 0.4
 const HOVER_SCALE := 1.05
@@ -53,8 +57,12 @@ func _ready() -> void:
 	column.grow_vertical = GROW_DIRECTION_BOTH
 	column.add_theme_constant_override("separation", 22)
 	add_child(column)
-	_title = _label(column, 30, MainMenu.BONE)
+	_title = _label(column, 32, MainMenu.BONE)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var tracked := FontVariation.new()
+	tracked.base_font = _font
+	tracked.spacing_glyph = 4
+	_title.add_theme_font_override("font", tracked)
 	_row = HBoxContainer.new()
 	_row.mouse_filter = MOUSE_FILTER_IGNORE
 	_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -149,13 +157,21 @@ func _card(id: String, index: int) -> Button:
 	var body := VBoxContainer.new()
 	body.mouse_filter = MOUSE_FILTER_IGNORE
 	body.set_anchors_preset(PRESET_FULL_RECT)
-	body.offset_left = 16
-	body.offset_top = 14
-	body.offset_right = -16
-	body.offset_bottom = -14
-	body.add_theme_constant_override("separation", 10)
+	# Inside card_frame.png's window: clear of its border, the skull on top and the ring at the bottom.
+	var inset := FRAME_INSET if frame != null else Vector4(16, 14, 16, 14)
+	body.offset_left = inset.x
+	body.offset_top = inset.y
+	body.offset_right = -inset.z
+	body.offset_bottom = -inset.w
+	body.add_theme_constant_override("separation", 8)
 	button.add_child(body)
-	_label(body, 13, color).text = KIND_TAGS.get(kind, "")
+	var tag := _label(body, 12, color)
+	tag.text = KIND_TAGS.get(kind, "")
+	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var tracked := FontVariation.new()
+	tracked.base_font = _font
+	tracked.spacing_glyph = 3
+	tag.add_theme_font_override("font", tracked)
 	var picture := art(id)
 	if picture != null:
 		var band := TextureRect.new()
@@ -173,15 +189,34 @@ func _card(id: String, index: int) -> Button:
 			additive.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 			band.material = additive
 		body.add_child(band)
-	var title := _label(body, 26, Color.WHITE)
+	var title := _label(body, 22, Color.WHITE)
 	title.text = card.get("name", id)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var text := _label(body, 16, MainMenu.BONE)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	MainMenu.rule(body, 0.0, true)
+	var text := _label(body, 15, MainMenu.BONE)
 	text.text = card.get("text", "")
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	text.size_flags_vertical = SIZE_EXPAND_FILL
+	# A three-line rule ran onto the frame's bottom ring: shrink it until it fits what's left of the window.
+	var width := CARD_SIZE.x - inset.x - inset.z
+	var room := CARD_SIZE.y - inset.y - inset.w - body.get_theme_constant("separation") * (body.get_child_count() - 1)
+	for child: Control in body.get_children():
+		if child == title:  # wrapped words have no height until laid out: measure them
+			room -= _font.get_multiline_string_size(title.text, HORIZONTAL_ALIGNMENT_CENTER, width, 22).y * TEXT_LEADING
+		elif child != text:
+			room -= child.get_combined_minimum_size().y
+	var font_size := 15
+	while font_size > MainMenu.MIN_FONT and _font.get_multiline_string_size(text.text, HORIZONTAL_ALIGNMENT_CENTER, width,
+			font_size).y * TEXT_LEADING > room:
+		font_size -= 1
+	text.add_theme_font_size_override("font_size", font_size)
 	if _pickable:
-		_label(body, 15, MainMenu.DIM).text = "[%d]" % (index + 1)
+		if not TouchControls.active():  # its number key, on a keycap under the card
+			var key := MainMenu.keycap(button, str(index + 1))
+			key.position = Vector2((CARD_SIZE.x - key.custom_minimum_size.x) * 0.5, CARD_SIZE.y + 12.0)
+			key.size = key.custom_minimum_size
 		button.pressed.connect(_pick.bind(index))
 		button.mouse_entered.connect(button.grab_focus)
 		button.focus_entered.connect(_grow.bind(button, true))

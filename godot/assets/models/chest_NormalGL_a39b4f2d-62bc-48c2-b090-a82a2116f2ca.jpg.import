@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://8cu2mg313ji4"
 path.s3tc="res://.godot/imported/chest_NormalGL_a39b4f2d-62bc-48c2-b090-a82a2116f2ca.jpg-14f77a6620d5d75542f3a44062eb026d.s3tc.ctex"
+path.etc2="res://.godot/imported/chest_NormalGL_a39b4f2d-62bc-48c2-b090-a82a2116f2ca.jpg-14f77a6620d5d75542f3a44062eb026d.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/chest_NormalGL_a39b4f2d-62bc-48c2-b090-a82a2116f2ca.jpg"
-dest_files=["res://.godot/imported/chest_NormalGL_a39b4f2d-62bc-48c2-b090-a82a2116f2ca.jpg-14f77a6620d5d75542f3a44062eb026d.s3tc.ctex"]
+dest_files=["res://.godot/imported/chest_NormalGL_a39b4f2d-62bc-48c2-b090-a82a2116f2ca.jpg-14f77a6620d5d75542f3a44062eb026d.s3tc.ctex", "res://.godot/imported/chest_NormalGL_a39b4f2d-62bc-48c2-b090-a82a2116f2ca.jpg-14f77a6620d5d75542f3a44062eb026d.etc2.ctex"]
 
 [params]
 

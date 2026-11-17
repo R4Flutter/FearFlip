@@ -46,6 +46,8 @@ var landmarks: Landmarks
 var crack_reveal := 0
 ## Ink on parchment for the paper map (PaperMap): no panel or readout, ink walls, darker markers.
 var paper := false
+## What the tutorial points at on the sheet with pulsing rings (Tutorial): "you", "boxes", "exit", or "" for nothing.
+var highlight := ""
 var _time := 0.0
 ## Corridor and wall widths in pixels for the current layout (set each draw).
 var _room := 0.0
@@ -116,6 +118,7 @@ func _draw() -> void:
 	if shows_devil():
 		_draw_devil(_to_map(devil_pos, cell), cell)
 	_draw_player(_to_map(player_pos, cell), cell)
+	_draw_highlight(cell)
 
 	var font := ThemeDB.fallback_font
 	draw_string(font, Vector2(side * 0.5 - 4, PAD - 1), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, INK if paper else Color(1, 1, 1, 0.8))
@@ -194,6 +197,26 @@ func _draw_landmark(i: int, at: Vector2, cell: float) -> void:
 			draw_colored_polygon(PackedVector2Array([at + Vector2(0, -r * 1.2), at + Vector2(r, r * 0.8), at + Vector2(-r, r * 0.8)]), _ink(Color(0.85, 0.85, 0.9)))
 		Landmarks.Kind.DEBRIS:
 			draw_rect(Rect2(at - Vector2(r, r) * 0.8, Vector2(r, r) * 1.6), _ink(Color(0.78, 0.56, 0.34)))
+
+
+## The tutorial's pointer: a ring round each thing it names, and a wave rippling out of it.
+func _draw_highlight(cell: float) -> void:
+	var spots: Array[Vector2] = []
+	match highlight:
+		"you":
+			spots.append(_to_map(player_pos, cell))
+		"exit":
+			spots.append(_to_map(Vector2(layout.exit), cell))
+		"boxes":
+			for i in layout.boxes.size():
+				if not (i < box_opened.size() and box_opened[i]):
+					spots.append(_to_map(Vector2(layout.boxes[i]), cell))
+	var wave := fmod(_time * 1.2, 1.0)
+	var r := maxf(cell * 1.7, 12.0)
+	var red := INK_PLAYER if paper else Color(1.0, 0.3, 0.25)
+	for at in spots:
+		draw_arc(at, r, 0.0, TAU, 32, red, 2.5, true)
+		draw_arc(at, r * (1.0 + wave), 0.0, TAU, 32, Color(red, 1.0 - wave), 2.0, true)
 
 
 ## Pulses faster as it closes in.

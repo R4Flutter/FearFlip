@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cnkrvjuisk0sn"
 path.s3tc="res://.godot/imported/devil_NormalGL_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.png-75ca39bd4b342c1ceecafed826c64f79.s3tc.ctex"
+path.etc2="res://.godot/imported/devil_NormalGL_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.png-75ca39bd4b342c1ceecafed826c64f79.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/character/devil_NormalGL_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.png"
-dest_files=["res://.godot/imported/devil_NormalGL_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.png-75ca39bd4b342c1ceecafed826c64f79.s3tc.ctex"]
+dest_files=["res://.godot/imported/devil_NormalGL_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.png-75ca39bd4b342c1ceecafed826c64f79.s3tc.ctex", "res://.godot/imported/devil_NormalGL_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.png-75ca39bd4b342c1ceecafed826c64f79.etc2.ctex"]
 
 [params]
 

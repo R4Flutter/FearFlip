@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://q5t8nvrrlih3"
 path.s3tc="res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Metallic-tripo_.png-1eacd57e1e4fd7bb25469eabd7ad2952.s3tc.ctex"
+path.etc2="res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Metallic-tripo_.png-1eacd57e1e4fd7bb25469eabd7ad2952.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/character/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Metallic-tripo_.png"
-dest_files=["res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Metallic-tripo_.png-1eacd57e1e4fd7bb25469eabd7ad2952.s3tc.ctex"]
+dest_files=["res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Metallic-tripo_.png-1eacd57e1e4fd7bb25469eabd7ad2952.s3tc.ctex", "res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Metallic-tripo_.png-1eacd57e1e4fd7bb25469eabd7ad2952.etc2.ctex"]
 
 [params]
 

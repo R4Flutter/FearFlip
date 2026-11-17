@@ -126,8 +126,8 @@ describe('a room', () => {
 });
 
 describe('the door', () => {
-	it('exports only the Worker and its room: the runtime takes every export for an entrypoint', async () => {
-		expect(Object.keys(await import('../src/index.js')).sort()).toEqual(['Room', 'default']);
+	it('exports only the Worker, its room and the player directory: the runtime takes every export for an entrypoint', async () => {
+		expect(Object.keys(await import('../src/index.js')).sort()).toEqual(['Directory', 'Room', 'default']);
 	});
 
 	it('opens only /room/<5 letters> as a websocket', async () => {

@@ -78,10 +78,14 @@ func _ready() -> void:
 	_dim = _rect(Color(0.05, 0.0, 0.01, 0.0))
 	_stage = Control.new()
 	_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_stage.set_anchors_preset(Control.PRESET_FULL_RECT)  # the design space is the 1280x720 viewport
+	_stage.set_anchors_preset(Control.PRESET_FULL_RECT)  # the 1280x720 design space, centred at _home()
 	add_child(_stage)
 	# Both painted on black and added on: the black vanishes.
-	_cracks = _image(_stage, load(ART + "gameover_cracks.png"), Vector2.ZERO, VIEW)
+	# The burst covers the whole screen (a phone wider than 16:9, a taller tablet): at VIEW's size its edges showed.
+	var screen := get_viewport_rect().size
+	var cover := VIEW * maxf(maxf(screen.x / VIEW.x, screen.y / VIEW.y), 1.0)
+	_cracks = _image(_stage, load(ART + "gameover_cracks.png"), (VIEW - cover) * 0.5, cover)
+	_cracks.pivot_offset = cover * 0.5
 	_cracks.material = _additive
 	_demon = _image(_stage, load(ART + "menu_demon.png"), Vector2(320, -40), Vector2(640, 427))
 	_demon.material = _additive
@@ -140,16 +144,17 @@ func show_death(title: String, rule: String, detail: String, revive_text: String
 		retry_text := "NEW RUN  ·  [R]", business := "", share := "") -> void:
 	_share_text = share
 	_share.visible = not share.is_empty()
-	_share.text = "COPY RESULT   [C]"
+	_share.text = TouchControls.keyless("COPY RESULT   [C]")
 	_menu.position.x = VIEW.x * 0.5 - (210.0 if _share.visible else 90.0)
 	_cause.text = title
 	_rule.text = rule
 	_detail.text = detail
 	_business.text = business
 	_unlock_bar.value = MetaState.unlock_progress()
-	_retry_sub.text = retry_text
+	_retry_sub.text = TouchControls.keyless(retry_text)
 	_revive_sub.text = revive_text
 	_revive.disabled = not can_revive
+	_stage.position = _home()
 	_revive.modulate = Color.WHITE if can_revive else SPENT
 	_heart.texture = _icon(Icon.AD if can_revive and Ads.on_page() else Icon.HEART)  # says it costs an ad
 	_leaving = false
@@ -173,7 +178,6 @@ func _impact() -> void:
 	tween.tween_property(_flash, "color:a", 0.0, 0.45)
 	tween.tween_property(_dim, "color:a", DIM_ALPHA, 0.6).from(0.0)
 	tween.tween_property(_pool, "modulate:a", 1.0, 0.6).from(0.0).set_delay(0.25)
-	_cracks.pivot_offset = VIEW * 0.5
 	tween.tween_property(_cracks, "scale", Vector2.ONE, 0.18).from(Vector2.ONE * 1.3)
 	tween.tween_property(_cracks, "modulate:a", CRACK_ALPHA, 0.9).from(1.0).set_delay(0.1)
 	tween.tween_property(_demon, "modulate:a", DEMON_ALPHA, 1.2).from(0.0).set_delay(0.3)
@@ -288,8 +292,13 @@ func _shake(strength: float, time: float) -> void:
 	var tween := _retarget(_stage).set_parallel(false)
 	for i in STEPS:
 		var jolt := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * strength * (1.0 - float(i) / STEPS)
-		tween.tween_property(_stage, "position", jolt, time / (STEPS + 1))
-	tween.tween_property(_stage, "position", Vector2.ZERO, time / (STEPS + 1))
+		tween.tween_property(_stage, "position", _home() + jolt, time / (STEPS + 1))
+	tween.tween_property(_stage, "position", _home(), time / (STEPS + 1))
+
+
+## Where the design space rests: centred, so a phone wider than 16:9 (or a taller tablet) keeps it in the middle.
+func _home() -> Vector2:
+	return (get_viewport_rect().size - VIEW) * 0.5
 
 
 func _grow(node: Control, on: bool) -> void:
@@ -371,6 +380,9 @@ func _big_button(art: Texture2D, icon: Icon, title: String, sub: String, slot: i
 	line.alignment = BoxContainer.ALIGNMENT_CENTER
 	line.add_theme_constant_override("separation", 12)
 	line.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# The panel's glowing middle sits above the art's centre (spikes hang below): lift the words onto it, as PLAY does.
+	line.offset_top = -MainMenu.PLAY_WORDS_LIFT
+	line.offset_bottom = -MainMenu.PLAY_WORDS_LIFT
 	content.add_child(line)
 	var glyph := _image(line, _icon(icon), Vector2.ZERO, Vector2.ZERO)
 	glyph.name = "Icon"
@@ -395,7 +407,7 @@ func _big_button(art: Texture2D, icon: Icon, title: String, sub: String, slot: i
 
 func _text_link(text: String) -> Button:
 	var button := Button.new()
-	button.text = text
+	button.text = TouchControls.keyless(text)
 	button.flat = true
 	button.icon = _icon(Icon.HOME)
 	button.expand_icon = true
@@ -406,8 +418,9 @@ func _text_link(text: String) -> Button:
 	for state in ["font_hover_color", "font_focus_color", "font_hover_pressed_color"]:
 		button.add_theme_color_override(state, MainMenu.BLOOD)
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	button.position = Vector2(VIEW.x * 0.5 - 90, BUTTON_TOP + BUTTON_SIZE.y + 36)
-	button.size = Vector2(180, 34)
+	var tall := TouchControls.TAP_HEIGHT if TouchControls.active() else 34.0  # a fingertip's height, same centre
+	button.position = Vector2(VIEW.x * 0.5 - 90, BUTTON_TOP + BUTTON_SIZE.y + 36 - (tall - 34.0) * 0.5)
+	button.size = Vector2(180, tall)
 	button.mouse_entered.connect(button.grab_focus)
 	_stage.add_child(button)
 	return button

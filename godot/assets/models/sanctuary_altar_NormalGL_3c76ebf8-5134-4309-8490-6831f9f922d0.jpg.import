@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://vqcdvl1ptoa7"
 path.s3tc="res://.godot/imported/sanctuary_altar_NormalGL_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-5b03fbfbb76ea4fc20e39f9d3d5cd10d.s3tc.ctex"
+path.etc2="res://.godot/imported/sanctuary_altar_NormalGL_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-5b03fbfbb76ea4fc20e39f9d3d5cd10d.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/sanctuary_altar_NormalGL_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg"
-dest_files=["res://.godot/imported/sanctuary_altar_NormalGL_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-5b03fbfbb76ea4fc20e39f9d3d5cd10d.s3tc.ctex"]
+dest_files=["res://.godot/imported/sanctuary_altar_NormalGL_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-5b03fbfbb76ea4fc20e39f9d3d5cd10d.s3tc.ctex", "res://.godot/imported/sanctuary_altar_NormalGL_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-5b03fbfbb76ea4fc20e39f9d3d5cd10d.etc2.ctex"]
 
 [params]
 

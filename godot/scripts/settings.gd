@@ -75,8 +75,8 @@ static func apply() -> void:
 	_volume(&"Master", master)
 	_volume(MUSIC_BUS, music)
 	_volume(SFX_BUS, sfx)
-	if OS.has_feature("web"):
-		return
+	if OS.has_feature("web") or OS.has_feature("mobile"):
+		return  # a phone stays full screen: windowed would bring back its status and navigation bars
 	var mode := DisplayServer.window_get_mode()
 	var full := mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
 	if fullscreen != full:  # only on a change, so a maximized window stays maximized

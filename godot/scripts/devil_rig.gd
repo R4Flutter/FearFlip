@@ -77,6 +77,12 @@ const SHOWCASE_CHEST := 8.0
 const SHOWCASE_KNEE := 10.0
 const SHOWCASE_FIST := Vector3(0.11, 0.0, 0.02)
 const SHOWCASE_ELBOW := 15.0
+## The lobby's breathing idle (user, 15 Nov 2026): one slow breath every SHOWCASE_BREATH s, the chest lifting
+## SHOWCASE_INHALE degrees and the shoulders rising SHOWCASE_SHRUG degrees on the in-breath; the neck takes the chest's
+## lift back out so the face holds its look. flee()'s own standing breath is too faint to see from the lobby camera.
+const SHOWCASE_BREATH := 4.2
+const SHOWCASE_INHALE := 4.0
+const SHOWCASE_SHRUG := 10.0
 ## dread() (VERSUS's room, GrabScene: the Devil's claw on its shoulder): the feet planted as in showcase(), the knees
 ## locked DREAD_BEND degrees, the head bowed DREAD_BOW and trembling DREAD_TREMBLE degrees, or lifted DREAD_CHIN (past
 ## the model's 13-degree rest stoop: the face up and out).
@@ -462,6 +468,17 @@ func showcase(w: float) -> float:
 	_turn(_bones["Spine"], Quaternion(forward, deg_to_rad(SHOWCASE_SWAY) * sin(_idle_time * 0.7)), w)
 	for bone: String in ["Spine1", "Spine2"]:
 		_turn(_bones[bone], Quaternion(_left_axis, -deg_to_rad(SHOWCASE_CHEST) * 0.5), w)
+	# The breath, before the fist goes on the hip so that arm follows it. The loose arm keeps its hang: it rides up with
+	# the shoulder instead of swinging out with the collarbone.
+	var inhale := 0.5 - 0.5 * cos(_idle_time * TAU / SHOWCASE_BREATH)  # 0 breathed out .. 1 breathed in
+	var loose: int = _bones["RightArm"]
+	var hang := skeleton.get_bone_global_pose(loose).basis.get_rotation_quaternion()
+	for bone: String in ["Spine1", "Spine2"]:
+		_turn(_bones[bone], Quaternion(_left_axis, -deg_to_rad(SHOWCASE_INHALE) * inhale * 0.5), w)
+	_turn(_bones["Neck"], Quaternion(_left_axis, deg_to_rad(SHOWCASE_INHALE) * inhale), w)
+	for side: float in [1.0, -1.0]:
+		_turn(_bones["LeftShoulder" if side > 0.0 else "RightShoulder"], Quaternion(forward, side * deg_to_rad(SHOWCASE_SHRUG) * inhale), steady)
+	_turn(loose, hang * skeleton.get_bone_global_pose(loose).basis.get_rotation_quaternion().inverse(), steady)
 	var hips := skeleton.get_bone_global_pose(_bones["Hips"]).origin
 	var on_hip := hips + _left_axis * SHOWCASE_FIST.x + forward * SHOWCASE_FIST.y + Vector3.UP * SHOWCASE_FIST.z
 	# The elbow out, back and down: any higher and the jacket's side pulls into a web under the arm.

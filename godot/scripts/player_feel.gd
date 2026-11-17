@@ -56,11 +56,12 @@ extends Resource
 @export_range(0.0, 2.0, 0.05, "suffix:m/s") var min_step_speed: float = 0.4
 
 @export_group("Breathing")
-## Your slow, nervous breath while you walk the maze (sfx_breath_calm.mp3).
-@export_range(-40.0, 6.0, 0.5, "suffix:dB") var breath_volume_db: float = -24.0
-## Panting while you sprint and while you rest after one (sfx_breath_heavy.mp3).
-@export_range(-40.0, 6.0, 0.5, "suffix:dB") var breath_heavy_volume_db: float = -15.0
-## Seconds to crossfade between the two.
+## Your breath whenever you aren't sprinting, kept low (user, 20 Oct 2026): the slow, nervous loop
+## (sfx_breath_calm.mp3), and the panting at this level while your breath comes back after a sprint.
+@export_range(-40.0, 6.0, 0.5, "suffix:dB") var breath_volume_db: float = -30.0
+## Panting while you sprint (sfx_breath_heavy.mp3); it drops to breath_volume_db the moment you stop.
+@export_range(-40.0, 6.0, 0.5, "suffix:dB") var breath_heavy_volume_db: float = -23.0
+## Seconds each fade between them takes.
 @export_range(0.1, 3.0, 0.1, "suffix:s") var breath_fade_time: float = 0.6
 
 @export_group("Paper Map")

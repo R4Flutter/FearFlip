@@ -82,6 +82,14 @@ const ROOM_RIM := Color(0.95, 0.04, 0.08)
 const ROOM_RIM_ENERGY := 5.0
 const ROOM_MIST := Color(0.5, 0.06, 0.08, 0.26)
 const ROOM_SHADOW := Vector3(1.5, 1.0, 0.6)
+## The room's squad (user, 15 Nov 2026: "profile platters when squad comes", then "second player will be devil not
+## another character"): a ring of light flat on the floor under each player, yours under your body and your friend's
+## under the Devil behind it, who IS your friend (PLATTERS metres across; the Devil's is dim until they are in; each
+## breathes by PLATTER_PULSE).
+const PLATTERS: Array[float] = [1.15, 2.1]
+const PLATTER_COLORS: Array[Color] = [Color(1.0, 0.76, 0.28), Color(0.95, 0.2, 0.15)]
+const PLATTER_EMPTY := Color(0.92, 0.88, 0.82, 0.3)
+const PLATTER_PULSE := 0.18
 
 ## The menu's parallax (-1..1 each way), set every frame.
 var parallax := Vector2.ZERO
@@ -114,6 +122,9 @@ var _room_w := 0.0
 var _grab: GrabScene
 var _devil_loading := false
 var _room_props: Node3D
+## The squad: each slot's platter, and whether your friend (the Devil) is in.
+var _platters: Array[MeshInstance3D] = []
+var _friend_on := false
 
 
 func _ready() -> void:
@@ -138,6 +149,7 @@ func _ready() -> void:
 	var under_devil := _shadow(Vector2(ROOM_SHADOW.x, ROOM_SHADOW.y), ROOM_SHADOW.z, 0.0)
 	under_devil.reparent(_room_props)
 	under_devil.position = Vector3(0.0, 0.003, -GrabScene.DEVIL_BEHIND)
+	_platters = [_platter(Vector3.ZERO, PLATTERS[0]), _platter(Vector3(0.0, 0.0, -GrabScene.DEVIL_BEHIND), PLATTERS[1])]
 	_turntable = Node3D.new()
 	_view.add_child(_turntable)
 	_camera = Camera3D.new()
@@ -165,6 +177,10 @@ func _process(delta: float) -> void:
 	if in_room:
 		_grab.pose(-1.0, delta)
 		_track_feet(_grab.runner_rig)
+		var breath := 1.0 - PLATTER_PULSE * (0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.003))
+		for i in _platters.size():
+			var color := PLATTER_COLORS[i] if i == 0 or _friend_on else PLATTER_EMPTY
+			(_platters[i].material_override as StandardMaterial3D).albedo_color = Color(color, color.a * breath)
 		return
 	_alone += delta
 	if _alone > SPIN_RETURN_AFTER:  # back to face you, the short way round
@@ -219,6 +235,22 @@ func set_room(on: bool) -> void:
 		_blink()
 
 
+## Your friend is in (the Devil's platter lights red) or not (it dims).
+func set_friend(on: bool) -> void:
+	_friend_on = on
+
+
+## True while the room's pair shows (the Devil's model is in and the blink has swapped it in).
+func in_room() -> bool:
+	return _grab != null and _grab.visible
+
+
+## Where your platter's near rim meets the screen (canvas): the menu's name plates hang under it, side by side.
+func plate_point() -> Vector2:
+	var at := _camera.unproject_position(Vector3(0.0, 0.0, PLATTERS[0] * 0.5))
+	return get_global_transform() * (at * size / Vector2(_view.size))
+
+
 ## The room's pair, once the Devil's model is in: it shows at the next blink (now, if the room is still open).
 func _build_room(devil: PackedScene) -> void:
 	if devil == null:
@@ -229,6 +261,27 @@ func _build_room(devil: PackedScene) -> void:
 	_grab.build(_scene, devil, HEIGHT)
 	if _room:
 		_blink()
+
+
+## A ring of light `across` metres wide lying on the floor at `at`: additive, so it glows on the painted floor and never darkens it.
+func _platter(at: Vector3, across: float) -> MeshInstance3D:
+	var ring := _radial()
+	ring.gradient.offsets = PackedFloat32Array([0.0, 0.7, 0.84, 0.9, 1.0])
+	ring.gradient.colors = PackedColorArray([Color(1, 1, 1, 0.12), Color(1, 1, 1, 0.03), Color.WHITE, Color.WHITE, Color(1, 1, 1, 0)])
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	glow.albedo_texture = ring
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE * across
+	var platter := MeshInstance3D.new()
+	platter.mesh = plane
+	platter.material_override = glow
+	platter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	platter.position = at + Vector3.UP * 0.006
+	_room_props.add_child(platter)
+	return platter
 
 
 ## Dark and back over ROOM_BLINK, the showcase swapped for the room's pair (or back) while nothing shows.

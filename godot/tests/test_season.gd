@@ -232,26 +232,173 @@ func test_a_floor_medal_is_the_long_night_pace_ladder() -> void:
 
 
 func test_a_floor_keeps_its_best_medal_this_season() -> void:
-	assert_true(Season.record(1, 7, "silver"))
-	assert_false(Season.record(1, 7, "bronze"), "it never goes down")
-	assert_false(Season.record(1, 7, "silver"))
+	assert_eq(Season.record(1, 7, "silver"), 10, "a first escape at SILVER pays 6 + 4")
+	assert_eq(Season.record(1, 7, "bronze"), 0, "it never goes down")
+	assert_eq(Season.record(1, 7, "silver"), 0)
 	assert_eq(Season.best(7), "silver")
-	assert_true(Season.record(1, 7, "gold"))
+	assert_eq(Season.record(1, 7, "gold"), 6, "only the climb pays")
 	assert_eq(Season.medal_count(), 3, "GOLD counts BRONZE and SILVER too")
-	assert_true(Season.record(1, 8, "bronze"))
+	assert_eq(Season.record(1, 8, "bronze"), 6)
 	assert_eq(Season.medal_count(), 4)
-	assert_false(Season.record(2, 9, "gold"), "only the season open now")
-	assert_false(Season.record(1, StageRule.LAST_FLOOR + 1, "gold"), "the Abyss has no season medals")
-	assert_false(Season.record(0, 3, "gold"), "a run from before the seasons")
+	assert_eq(Season.record(2, 9, "gold"), 0, "only the season open now")
+	assert_eq(Season.record(1, StageRule.LAST_FLOOR + 1, "gold"), 0, "the Abyss has no season medals")
+	assert_eq(Season.record(0, 3, "gold"), 0, "a run from before the seasons")
 	MetaState._loaded = false
 	MetaState.load_profile()
 	assert_eq(Season.best(7), "gold", "kept in the profile")
+	assert_eq(Season.dread, 22, "and its dread")
 	Season.at = Season.opens(2) + HOUR
-	assert_false(Season.record(1, 9, "gold"), "a season-1 run finishing in season 2 changes nothing")
+	assert_eq(Season.record(1, 9, "gold"), 0, "a season-1 run finishing in season 2 changes nothing")
 	assert_true(Season.announce(), "season 2's card, once")
 	assert_false(Season.announce())
 	assert_eq(Season.medal_count(), 0, "every floor's medal starts over")
-	assert_eq(Season.history, [{"season": 1, "medals": 4}])
+	assert_eq(Season.history, [{"season": 1, "medals": 4, "tier": "bronze", "dread": 22}])
+
+
+# --- the private ladder (plans/14 §4) -------------------------------------------------------------------------------
+
+func test_the_ladder_climbs_by_dread_and_stops_at_each_seal() -> void:
+	assert_eq(Season.tier_name(), "BRONZE V")
+	assert_eq(Season.next_words(), "500 TO SILVER")
+	Season.dread = 1650
+	assert_eq(Season.tier_name(), "GOLD I", "PLATINUM's seal holds you at the top of GOLD")
+	assert_eq(Season.next_words(), "SEALED: ESCAPE ACT I'S GATE")
+	assert_eq(Season.record(1, Season.gate_floor(1), "bronze"), 16, "a Gate's first escape: 6 + 10")
+	assert_eq(Season.tier_name(), "PLATINUM IV", "the seal broken, the dread banked past it counts")
+	Season.dread = 2100
+	assert_eq(Season.tier_name(), "PLATINUM I")
+	assert_eq(Season.next_words(), "SEALED: EARN A LONG NIGHT MEDAL")
+	assert_eq(Season.night(["bronze", "silver"]), 18)
+	assert_eq(Season.tier_name(), "DIAMOND IV", "2118 dread")
+	assert_eq(Season.night([]), 0)
+	Season.dread = 5000
+	assert_eq(Season.tier_name(), "DIAMOND I", "NIGHTMARE waits for ACT III's Gate")
+	Season.record(1, Season.gate_floor(3), "bronze")
+	Season.record(1, Season.gate_floor(5), "bronze")
+	assert_eq(Season.tier_name(), "MINOTAUR", "the top of the private ladder: no sub-tiers")
+	assert_eq(Season.next_words(), "")
+	assert_eq(Season.TIERS[-1]["id"], "minotaur", "no Labyrinth Lords until the server checks every road")
+	assert_false(Profile.CARD_KEYS.has("tier"), "nothing about your tier goes to other players yet")
+
+
+func test_only_progress_that_cannot_repeat_pays() -> void:
+	assert_eq(Season.record(1, 1, "bronze"), 6)
+	for i in 5:
+		assert_eq(Season.record(1, 1, "bronze"), 0, "clearing floor 1 again pays nothing")
+	assert_eq(Season.dread, 6)
+	var day := Season.today()
+	assert_eq(Season.daily("gold", false, day), 8)
+	assert_eq(Season.daily("bronze", true, day), 9, "the fifth floor adds 5")
+	for i in Season.VERSUS_RIVAL_ROUNDS:
+		assert_eq(Season.versus(true, "VEX"), Season.VERSUS_WIN)
+	assert_eq(Season.versus(true, "VEX"), 0, "3 rounds a day against one rival")
+	for i in Season.VERSUS_ROUNDS - Season.VERSUS_RIVAL_ROUNDS:
+		assert_eq(Season.versus(true, "R%d" % (i % 2)), Season.VERSUS_WIN)
+	assert_eq(Season.versus(true, "SOMEONE NEW"), 0, "8 rounds a day")
+	Season.at += 86400.0
+	assert_eq(Season.versus(true, "VEX"), Season.VERSUS_WIN, "a new UTC day counts again")
+
+
+func test_the_lantern_needs_real_play_and_its_daily_owns_the_date() -> void:
+	var day := Season.today()
+	assert_false(Season.lit(day))
+	assert_true(Season.light(day, "cells", 30.0))
+	assert_false(Season.light(day, "key"), "once a day")
+	assert_true(Season.lit(day))
+	assert_eq(Season.daily("gold", false, day), 12, "lit: x1.5")
+	assert_eq(Season.record(1, 3, "silver"), 15)
+	Season.at = Season.opens(1) + 15.0 * HOUR - 300.0  # 23:55 UTC the same day (seasons open at 09:00)
+	assert_eq(Season.versus(true, "VEX"), 9)
+	Season.at += 600.0  # 00:05 the next day: the Daily begun before midnight still pays as its own date
+	assert_eq(Season.daily("silver", false, day), 9)
+	assert_eq(Season.record(1, 4, "bronze"), 6, "everything else pays at today's Lantern: out until today's Daily")
+	assert_true(Season.light(Season.today(), "escape"))
+	assert_eq(Season.lantern_streak, 2)
+	Season.dread = Season.TIERS[Season.LOSSES_FROM]["from"] + 50
+	Season.medals[Season.gate_floor(1)] = 1
+	var before := Season.dread
+	assert_eq(Season.versus(false, "VEX"), -Season.VERSUS_LOSS, "a loss is never multiplied")
+	assert_eq(Season.dread, before - Season.VERSUS_LOSS)
+
+
+func test_seven_lit_days_give_a_ward_and_a_gap_starts_over() -> void:
+	Season.refresh(1)
+	for d in Season.WARD_DAYS:
+		assert_false(Season.ward)
+		Season.light(Season.today(), "key")
+		Season.at += 86400.0
+	assert_true(Season.ward, "%d lit days in a row" % Season.WARD_DAYS)
+	Season.at += 86400.0  # a day without its Daily
+	Season.light(Season.today(), "key")
+	assert_eq(Season.lantern_streak, 1)
+	Season.dread = Season.TIERS[Season.LOSSES_FROM]["from"] + 40
+	Season.medals[Season.gate_floor(1)] = 1
+	assert_eq(Season.versus(false, "VEX"), 0, "the Ward takes the loss")
+	assert_false(Season.ward)
+	assert_eq(Season.versus(false, "VEX"), -Season.VERSUS_LOSS)
+
+
+func test_no_tier_is_lost_mid_season_and_losses_start_at_platinum() -> void:
+	Season.dread = 1200
+	assert_eq(Season.versus(false, "VEX"), 0, "below PLATINUM a lost round costs nothing")
+	Season.dread = 1501
+	Season.medals[Season.gate_floor(1)] = 1
+	assert_eq(Season.tier_name(), "PLATINUM V")
+	assert_eq(Season.versus(false, "VEX"), -1, "never under the tier's floor")
+	assert_eq(Season.versus(false, "VEX"), 0)
+	assert_eq(Season.dread, 1500)
+	assert_eq(Season.tier_name(), "PLATINUM V")
+
+
+func test_a_new_season_resets_the_ladder_like_bgmi() -> void:
+	Season.refresh(1)
+	Season.dread = 2700
+	for act in [1, 3]:
+		Season.medals[Season.gate_floor(act)] = 1
+	Season.night_seal = true
+	Season.lantern_day = Season.today()
+	assert_eq(Season.tier_name(), "NIGHTMARE III")
+	Season.at = Season.opens(2) + HOUR
+	Season.refresh(2)
+	assert_eq(Season.dread, Season.RESET_TO[5], "NIGHTMARE starts the next season at PLATINUM III's dread")
+	assert_eq(Season.tier_name(), "GOLD I", "its seals start over too")
+	assert_eq(Season.history[-1], {"season": 1, "medals": 2, "tier": "nightmare", "dread": 2700})
+	Season.at = Season.opens(4) + HOUR
+	Season.refresh(4)
+	assert_eq(Season.dread, Season.RESET_TO[1], "each unplayed season ends where it started: GOLD, then SILVER")
+	assert_eq(Season.history.size(), 1, "and leaves no record")
+
+
+func test_your_season_is_yours_to_share_and_claims_no_place() -> void:
+	Season.record(1, 1, "gold")
+	var line := Season.share_text()
+	assert_true(line.begins_with("FearFlip · My Season 1 · BRONZE V"), line)
+	assert_false(line.to_lower().contains("rank") or line.contains("#"), "no place on any board: " + line)
+
+
+func test_the_lantern_lights_in_the_game_only_with_real_play() -> void:
+	RunState.start_daily(false)
+	var main := _floor_scene()
+	var day := RunState.daily_date
+	assert_false(Season.lit(day), "starting the ranked try lights nothing: quit now and it stays out")
+	main._take_key(0)
+	assert_true(Season.lit(day), "a key taken lights it")
+	assert_true(main._season_status().contains("LANTERN"), main._season_status())
+
+
+func test_practice_lights_the_lantern_by_exploring_and_pays_no_dread() -> void:
+	RunState.start_daily(true)
+	var main := _floor_scene()
+	for i in Season.LANTERN_CELLS - 2:
+		main.visited[Vector2i(-100 - i, -100)] = true  # cells already walked, off the grid
+	var next := Vector2i.ZERO
+	for d in FloorLayout.DIRS:
+		if main.layout.is_open(main.world, main.layout.spawn + d) and not main.visited.has(main.layout.spawn + d):
+			next = main.layout.spawn + d
+	main._enter_cell(next)
+	assert_true(Season.lit(RunState.daily_date), "%d cells explored on one floor" % Season.LANTERN_CELLS)
+	assert_eq(main._season_floor(), "", "practice pays nothing")
+	assert_eq(Season.dread, 0)
 
 
 # --- the dashboard (plans/14 §7) --------------------------------------------------------------------------------
@@ -259,10 +406,11 @@ func test_a_floor_keeps_its_best_medal_this_season() -> void:
 func test_the_dashboard_shows_the_season_and_its_card_once() -> void:
 	Season.record(1, 2, "gold")
 	var menu := _menu()
-	var title := menu._campaign.get_node("Season") as Label
+	var title := menu._campaign.find_child("Season", true, false) as Label
 	assert_eq(title.text, "SEASON 1  ·  THE HOLLOW BELL")
-	var under := (menu._campaign.get_node("SeasonTime") as Label).text
-	assert_true(under.ends_with("LEFT  ·  MEDALS 3/200"), under)
+	assert_eq((menu._campaign.find_child("SeasonTier", true, false) as Label).text, "BRONZE V  ·  484 TO SILVER")
+	assert_eq((menu._campaign.find_child("SeasonLantern", true, false) as Label).text, "TODAY'S DAILY LIGHTS ×1.5")
+	assert_true(menu._profile_card.find_child("Crest", true, false) != null, "your tier on your own card")
 	for theme: Dictionary in Season.THEMES:
 		var longest := "SEASON 16  ·  %s" % theme["name"]
 		var width := title.get_theme_font("font").get_string_size(longest, HORIZONTAL_ALIGNMENT_LEFT, -1, MainMenu.SEASON_TITLE_SIZE).x
@@ -272,16 +420,25 @@ func test_the_dashboard_shows_the_season_and_its_card_once() -> void:
 	var pips := menu._acts.find_child("Act1", true, false).find_child("SeasonMedals", true, false) as Control
 	assert_eq(pips.get_child_count(), StageRule.FLOORS_PER_ACT)
 	assert_eq((pips.get_node("F2") as ColorRect).color, MainMenu.GOLD, "floor 2's gold")
+	menu._open_season()
+	var texts: Array = menu._screen.find_children("*", "Label", true, false).map(func(label: Label) -> String: return label.text)
+	assert_true(texts.has("YOUR RECORD  ·  MEDALS 3 / 200"), str(texts))
+	assert_true(texts.has("BRONZE V"), "your tier heads it")
+	assert_false(texts.any(func(text: String) -> bool: return text.contains("BOARD") or text.contains("LABYRINTH LORD")),
+			"no board and no places on the private ladder")
+	menu._copy_season()
+	assert_eq((menu._screen.find_child("CopySeason", true, false) as Button).text, "COPIED")
 	assert_eq(_menu()._season_card, null, "once per season")
 
 
 func test_before_season_1_the_dashboard_counts_down_to_it() -> void:
 	Season.at = Season.opens(1) - 2.0 * 86400.0
 	var menu := _menu()
-	assert_eq((menu._campaign.get_node("Season") as Label).text, "SEASON 1  ·  THE HOLLOW BELL")
-	assert_eq((menu._campaign.get_node("SeasonTime") as Label).text, "OPENS IN 2D 0H")
+	assert_eq((menu._campaign.find_child("Season", true, false) as Label).text, "SEASON 1  ·  THE HOLLOW BELL")
+	assert_eq((menu._campaign.find_child("SeasonTime", true, false) as Label).text, "OPENS IN 2D 0H")
 	assert_eq(menu._season_card, null)
 	assert_eq(menu._acts.find_child("SeasonMedals", true, false), null)
+	assert_eq(menu._profile_card.find_child("Crest", true, false), null)
 
 
 func _menu() -> MainMenu:
@@ -289,6 +446,14 @@ func _menu() -> MainMenu:
 	(Engine.get_main_loop() as SceneTree).root.add_child(menu)
 	track(menu)
 	return menu
+
+
+## The floor RunState now holds (a Daily here), as the game builds it.
+func _floor_scene() -> Node3D:
+	var main: Node3D = load("res://scenes/main.tscn").instantiate()
+	(Engine.get_main_loop() as SceneTree).root.add_child(main)
+	track(main)
+	return main
 
 
 func _relaunch() -> void:

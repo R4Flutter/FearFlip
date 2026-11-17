@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://l25jwc2uui16"
 path.s3tc="res://.godot/imported/gate_arch_NormalGL_1fcbc9b8-1c9f-42bf-9018-12757b18b847.jpg-f2af09668c0bcbf5533e2e3fa4bea545.s3tc.ctex"
+path.etc2="res://.godot/imported/gate_arch_NormalGL_1fcbc9b8-1c9f-42bf-9018-12757b18b847.jpg-f2af09668c0bcbf5533e2e3fa4bea545.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/gate_arch_NormalGL_1fcbc9b8-1c9f-42bf-9018-12757b18b847.jpg"
-dest_files=["res://.godot/imported/gate_arch_NormalGL_1fcbc9b8-1c9f-42bf-9018-12757b18b847.jpg-f2af09668c0bcbf5533e2e3fa4bea545.s3tc.ctex"]
+dest_files=["res://.godot/imported/gate_arch_NormalGL_1fcbc9b8-1c9f-42bf-9018-12757b18b847.jpg-f2af09668c0bcbf5533e2e3fa4bea545.s3tc.ctex", "res://.godot/imported/gate_arch_NormalGL_1fcbc9b8-1c9f-42bf-9018-12757b18b847.jpg-f2af09668c0bcbf5533e2e3fa4bea545.etc2.ctex"]
 
 [params]
 

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://duij1o8wjfj0w"
 path.s3tc="res://.godot/imported/devil_ORM_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e253100c9de16b5e722ed7be393eeebe.s3tc.ctex"
+path.etc2="res://.godot/imported/devil_ORM_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e253100c9de16b5e722ed7be393eeebe.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/character/devil_ORM_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg"
-dest_files=["res://.godot/imported/devil_ORM_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e253100c9de16b5e722ed7be393eeebe.s3tc.ctex"]
+dest_files=["res://.godot/imported/devil_ORM_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e253100c9de16b5e722ed7be393eeebe.s3tc.ctex", "res://.godot/imported/devil_ORM_dd7acbb4-fb38-41bc-ad49-b46ad412eb04.jpg-e253100c9de16b5e722ed7be393eeebe.etc2.ctex"]
 
 [params]
 

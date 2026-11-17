@@ -53,6 +53,48 @@ func test_a_new_profile_mints_its_id_once() -> void:
 	assert_eq(Profile.id, id)
 
 
+## The player directory's key: an older profile (ID, no key) gets one and is saved at once; kept from then on.
+func test_a_profile_mints_its_directory_key_once() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("profile", "id", "FF-123456")
+	assert_true(Profile.load_state(cfg), "an older profile gets its key (and the caller saves it)")
+	var key := Profile.secret
+	assert_eq(key.length(), 32, key)
+	Profile.save_state(cfg)
+	assert_false(Profile.load_state(cfg), "kept")
+	assert_eq(Profile.secret, key)
+	assert_eq(Profile.id, "FF-123456", "the ID it had")
+
+
+## E/D, escapes per death (user, 20 Oct 2026: a ratio of floors cleared to deaths "like BGMI has K/D"): every floor
+## counts until the first death, as K/D counts every kill; a card from before deaths were on it shows none.
+func test_e_d_is_floors_cleared_per_death() -> void:
+	assert_eq(Profile.ratio_text(Profile.escape_ratio({"floors": 37, "deaths": 20})), "1.85")
+	assert_eq(Profile.ratio_text(Profile.escape_ratio({"floors": 4, "deaths": 0})), "4.00", "no deaths yet")
+	assert_eq(Profile.ratio_text(Profile.escape_ratio({"floors": 0, "deaths": 0})), "0.00")
+	assert_eq(Profile.ratio_text(Profile.escape_ratio({"floors": 9})), "-", "an older card")
+	MetaState.stats = {"floors": 6, "deaths": 4}
+	assert_eq(Profile.read_card(Profile.card())["deaths"], 4, "your card carries your deaths")
+
+
+## A search's answer as the screen lists it: cards shaped as rivals' are (every CARD_KEYS field, whole numbers where
+## JSON hands back floats), anything without an ID dropped, null for no answer at all.
+func test_a_search_answer_reads_like_rival_cards() -> void:
+	var answer: Variant = JSON.parse_string(JSON.stringify({"players": [
+			{"id": "FF-424242", "name": "RUSTY", "level": 3, "title": "survivor", "floors": 30, "deaths": 12},
+			"junk", {"name": "NO ID"}]}))
+	var found: Variant = Profile.found(answer)
+	assert_true(found is Array and found.size() == 1, "only cards with an ID: %s" % [found])
+	var rusty: Dictionary = found[0]
+	assert_eq(typeof(rusty["level"]), TYPE_INT, "whole numbers")
+	assert_eq(rusty["level"], 3)
+	assert_eq(rusty["name"], "RUSTY")
+	assert_eq(rusty["vs_wins"], 0, "a count it lacks reads 0")
+	assert_eq(rusty["frame"], "", "a style it lacks reads as the first (Profile.find)")
+	assert_eq(Profile.found(null), null, "out of reach")
+	assert_eq(Profile.found({"error": "not found"}), null)
+
+
 func test_names_are_cleaned_and_a_portal_name_wins() -> void:
 	assert_eq(Profile.clean_name("  dark<b>Runner!! "), "DARKBRUNNER")
 	assert_eq(Profile.clean_name("x".repeat(40)).length(), Profile.NAME_LENGTH)
@@ -115,7 +157,7 @@ func test_versus_rounds_bank_into_the_career_and_forfeits_dont() -> void:
 
 func test_the_card_crosses_the_wire_and_fits() -> void:
 	Profile.id = "FF-123456"
-	MetaState.stats = {"vs_matches": 12345, "floors": 999999}
+	MetaState.stats = {"vs_matches": 12345, "floors": 999999, "deaths": 999999}
 	Profile.play_time = 1.0e7
 	var msg := Profile.card()
 	assert_true(Versus.valid(msg), "its shape is CARD's")
@@ -170,7 +212,7 @@ func test_the_screen_opens_every_tab_and_gives_the_dashboard_back() -> void:
 	var menu: MainMenu = load("res://scenes/main_menu.tscn").instantiate()
 	(Engine.get_main_loop() as SceneTree).root.add_child(menu)
 	track(menu)
-	assert_true(menu.has_node("Profile") and menu._profile_card.position.y < MainMenu.MENU_TOP,
+	assert_true(menu._safe.has_node("Profile") and menu._profile_card.position.y < MainMenu.MENU_TOP,
 			"your card sits in the top-left corner, over the menu column (BGMI's place)")
 	menu._open_profile()
 	var profile := menu._screen as ProfileScreen
@@ -188,3 +230,53 @@ func test_the_screen_opens_every_tab_and_gives_the_dashboard_back() -> void:
 	menu._close_screen()
 	assert_true(menu._screen == null)
 	assert_true(menu._menu.visible and menu._right.visible, "the dashboard comes back")
+
+
+## RIVALS finds players by name (user, 20 Oct 2026: "people can search players by their username"): a search bar
+## over your rivals, the finds listed with their E/D, one compared side by side and back to the finds, a stale answer
+## ignored, and an empty search showing your rivals again. OVERVIEW leads the campaign with your E/D.
+func test_the_rivals_tab_finds_players_and_compares_them() -> void:
+	Settings.settings_path = "user://test_settings.cfg"
+	RunState._loaded = true
+	MetaState._loaded = true
+	MetaState.stats = {"floors": 37, "deaths": 20}
+	var menu: MainMenu = load("res://scenes/main_menu.tscn").instantiate()
+	(Engine.get_main_loop() as SceneTree).root.add_child(menu)
+	track(menu)
+	menu._open_profile()
+	var profile := menu._screen as ProfileScreen
+	assert_true(_shows(profile._page, "E/D RATIO") and _shows(profile._page, "1.85"), "E/D on OVERVIEW")
+	profile._select(3)
+	assert_true(profile._page.has_node("Search") and profile._page.has_node("Find"), "a search bar")
+	assert_true(profile._page.has_node("Invite"), "over the invite and your rivals")
+	var hint: Array = profile._page.find_children("*", "Label", true, false).filter(
+			func(label: Label) -> bool: return label.text.begins_with("Nobody yet"))
+	assert_true(hint.size() == 1 and hint[0].size.x <= ProfileScreen.PAGE.size.x, "no rivals yet: the hint wraps in the page")
+	profile._search("  ru ")
+	assert_eq(profile._query, "RU", "asked in upper case, as names are kept")
+	var answer: Variant = JSON.parse_string(JSON.stringify({"players": [
+			{"id": "FF-424242", "name": "RUSTY", "level": 3, "title": "survivor", "floors": 30, "deaths": 12},
+			{"id": Profile.id, "name": "RUNNER ME"}]}))
+	profile._show_found(Profile.found(answer), "RU")
+	var row := profile._page.find_child("Found_FF-424242", true, false) as Button
+	assert_true(row != null and _shows(row, "E/D 2.50"), "a find, with its E/D")
+	assert_true(_shows(profile._page.find_child("Found_" + Profile.id, true, false), "YOU"), "you, if your name fits")
+	row.pressed.emit()
+	assert_eq(profile._rival.get("id"), "FF-424242", "compared side by side")
+	assert_true(_shows(profile._page, "E/D RATIO") and _shows(profile._page, "2.50"), "E/D compared too")
+	(profile._page.get_node("AllRivals") as Button).pressed.emit()
+	assert_true(profile._page.find_child("Found_FF-424242", true, false) != null, "back to the finds")
+	profile._show_found([], "RU")
+	assert_true(_shows(profile._page, ProfileScreen.NOBODY), "nobody by that name")
+	profile._show_found(null, "RU")
+	assert_true(_shows(profile._page, ProfileScreen.OUT_OF_REACH), "no answer")
+	profile._show_found(Profile.found(answer), "OLDER")
+	assert_true(_shows(profile._page, ProfileScreen.OUT_OF_REACH), "an answer to an older search is dropped")
+	profile._search("")
+	assert_true(profile._page.has_node("Invite") and profile._query.is_empty(), "your rivals again")
+	menu._close_screen()
+
+
+## A label under `root` reading `text`.
+func _shows(root: Node, text: String) -> bool:
+	return root != null and root.find_children("*", "Label", true, false).any(func(label: Label) -> bool: return label.text == text)

@@ -29,7 +29,7 @@ const SHAPES := {
 	NEXT: [TYPE_INT],  # round: ready for the next one
 	PING: [],
 	CARD: [TYPE_STRING, TYPE_INT, TYPE_STRING, TYPE_STRING, TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT,
-			TYPE_INT, TYPE_INT],  # Profile.CARD_KEYS
+			TYPE_INT, TYPE_INT, TYPE_INT],  # Profile.CARD_KEYS
 }
 ## The relay closes a socket that sends more (server/versus).
 const MAX_BYTES := 256

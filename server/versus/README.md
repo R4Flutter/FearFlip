@@ -11,7 +11,7 @@ nothing is billed.
 ```
 npm install
 npm test      # vitest inside the Workers runtime
-npm run dev   # ws://127.0.0.1:8787: where a dev build's Net.SERVER points
+npm run dev   # ws://127.0.0.1:8790 (wrangler.jsonc "dev"): where a dev build's Net.SERVER points
 ```
 
 ## Deploy (once, by you)
@@ -37,6 +37,20 @@ To let another portal's pages in, add its hostname to `ALLOWED_ORIGINS` in `wran
 
 The room's own text frames: `{"peer":"joined"}` (to both, once the second player arrives), `{"peer":"left"}`,
 `{"error":"full"}`. Text a player sends is never passed on; `{"log":{...}}` lands in Workers Logs (one line per round).
+
+## The player directory
+
+Beside the rooms, one more Durable Object (`Directory`, SQLite) keeps every player's profile card, so anyone can find
+a player by name from the profile's RIVALS tab (`Profile.publish`, `Profile.search` in the game).
+
+| Route | Does |
+|---|---|
+| `POST /player` | `{id, secret, name, card}`: puts the card up under its FearFlip ID (or over its last one). 409 `{"error":"taken"}` when another game's secret put that ID up first: the game mints itself a new ID. 400 for anything that isn't a card |
+| `GET /players?q=` | up to 20 cards whose name starts with `q` (any case), A to Z, or the one card when `q` is a FearFlip ID |
+
+Pages outside `ALLOWED_ORIGINS` get 403, as rooms do. Only the SHA-256 of each game's secret is kept. `npm run deploy`
+creates the directory too (migration `v2`); there's nothing else to set up. Every search or card update is one request
+out of the same free 100,000 a day the rooms use.
 
 ## When to pay (plans/12)
 

@@ -55,9 +55,15 @@ const LOGO_SPLIT := 0.565  # x fraction of logo.png between FEAR and FLIP
 const MENU_TOP := 146.0
 const ROW_SIZE := Vector2(268, 60)  # eight rows (with SETTINGS) fit above QUIT
 const ROW_GAP := 6
+## Room for a row's words between its icon and the frame's right ornament.
+const ROW_TEXT_W := 165.0
+## Smallest size _fit shrinks a label to.
+const MIN_FONT := 8
 const RIGHT_W := 454.0
 ## BGMI's corner (user, 18 Oct 2026): your avatar, name, level and title over the menu column; it opens the profile.
 const PROFILE_CARD := Rect2(24, 16, 268, 114)
+## The card's words, inside lobby_card.png's dark panel (card coordinates).
+const CARD_TEXT := Rect2(110, 31, 128, 54)
 ## The right side's plates span it edge to edge, like the tabs, PLAY and the act cards under them.
 const QUEST_TOP := 72.0
 const QUEST_SIZE := Vector2(RIGHT_W, 82)
@@ -68,6 +74,11 @@ const SHADE := Vector2(0.8, 0.45)
 const RIGHT_SHADE := Vector2(0.6, 0.42)
 const PLAY_TOP := 382.0
 const PLAY_SIZE := Vector2(454, 151)
+## The big button's two lines fit inside ui_play_button.png's glowing panel (~313x63 at PLAY_SIZE) beside the arrow.
+const PLAY_WORDS_W := 250.0
+const PLAY_WORDS_GAP := -9
+## Lifts the words: a label's line box has more room under the caps than over them.
+const PLAY_WORDS_LIFT := 7.0
 const CARD_TOP := 546.0
 const CARD_SIZE := Vector2(146, 150)
 const CARD_GAP := 8.0
@@ -85,6 +96,11 @@ const LOBBY := Rect2(268, 0, 560, 720)
 ## VERSUS's room: the key art sinks under this crimson dark (alpha ROOM_VEIL, over ROOM_VEIL_TIME s) while the Devil
 ## stands behind your body (LobbyStage.set_room).
 const ROOM_DARK := Color(0.06, 0.0, 0.015)
+## The room's name plates (BGMI's squad plates): yours and the Devil's (your friend), each this big, PLATE_GAP px apart,
+## PLATE_DROP px under your platter's near rim.
+const PLATE_SIZE := Vector2(200, 62)
+const PLATE_GAP := 14.0
+const PLATE_DROP := 10.0
 const ROOM_VEIL := 0.72
 const ROOM_VEIL_TIME := 0.8
 const TAP_SLOP := 8.0
@@ -124,12 +140,25 @@ const UNEARNED := Color(0.3, 0.3, 0.32, 0.7)
 
 # The hub screens (plans/06 P5): full-screen lists rebuilt from the profile each time they open. Art is optional:
 # hub_<screen>.png behind a list and beast_<id>.png beside a bestiary entry (ART), card art from CardChoice.ART.
-const SCREEN_SIZE := Vector2(960, 470)
+const SCREEN_SIZE := Vector2(980, 556)
 const SIDE_W := 170.0
 const ENTRY_ART := Vector2(120, 72)
 ## hub_entry.png, once it lands, frames every entry as a 9-slice with corners this wide.
 const ENTRY_SLICE := 24.0
-const HUB_ART_ALPHA := 0.3
+## A page (hub screens, the act picker, the guide, the profile) opens over its art at this strength, under a top bar
+## this tall: BACK, the title, your shards (_page_bar). Pop-ups (the season card) keep the dashboard dimmed behind.
+const PAGE_ART_ALPHA := 0.55
+const PAGE_BAR_H := 76.0
+## The UI kit (user, 24 Oct 2026: "top 1% UI"): one dark ink, brass for structure (rules, brackets, chip edges), gold
+## for what you can act on, blood for danger and the one hero action. Art slots, each with a code stand-in until it
+## lands (assets/new_assets_prompt.md): ui_corner.png (one ornate corner, mirrored to all four), ui_divider.png (the
+## rule under titles), ui_button.png (a 3-slice chip), icon_back.png.
+const INK := Color(0.035, 0.02, 0.035)
+const BRASS := Color(0.78, 0.62, 0.42)
+const CORNER := 44.0
+const CHIP_H := 40.0
+## ui_button.png's ornate ends, in its own pixels (640x160: 120 each side, the 400 between them plain and stretched).
+const CHIP_CAP := 120
 ## Settings sliders move in 5% steps (arrow keys and stick too).
 const SETTING_STEP := 0.05
 const ALTAR_SECTIONS := [
@@ -167,6 +196,12 @@ const HOW_TO := [
 	["THE DESCENT", "Five acts of ten floors. Escape floor 10, the Gate, to open the next act. Dying restarts the act."],
 	["ESC  ·  R R", "Pause. Press R twice to restart the act on a new maze."],
 ]
+## HOW_TO's rows that name keys, as a phone has them (TouchControls).
+const HOW_TO_TOUCH := {
+	0: ["STICK  ·  DRAG", "Walk with the stick, look with a drag anywhere else. Push the stick up past its ring to sprint; the torch button is your flashlight."],
+	2: ["KEYS", "Keys hide in boxes down dead ends; by a box, tap the chest button to open it. Some are empty. Your map shows every box. Find every key, then open the chest."],
+	5: ["PAUSE", "The button top left. Restart the act from there."],
+}
 
 const ATMOS_SHADER := """
 shader_type canvas_item;
@@ -221,10 +256,12 @@ var _room_on := false
 var _flash: ColorRect
 var _atmos: ShaderMaterial
 var _logo: Control
+var _safe: SafeArea
 var _flip_word: TextureRect
 var _menu: VBoxContainer
 var _how_row: Button
 var _quit: Button
+var _embers: CPUParticles2D
 var _right: Control
 var _top_bar: HBoxContainer
 var _profile_card: Button
@@ -250,6 +287,13 @@ var _versus_room: Control
 var _versus_mode: Control
 var _versus_code: LineEdit
 var _versus_starting := false
+## The third tile (JOIN A FRIEND; LEAVE THE ROOM while in one), and true once your friend's HELLO came: the Devil behind
+## you is them, and the host's big button reads PLAY.
+var _versus_join: Control
+var _friend_in := false
+## The room's name plates under the platters (_paint_plates), and what they were last painted from.
+var _plates: Control
+var _plate_key := ""
 ## A short note over the room's state for a moment ("COPIED"), and when it went up (ms).
 var _versus_note := ""
 var _versus_note_at := 0
@@ -289,6 +333,9 @@ func _ready() -> void:
 	Settings.apply()
 	var from_race := RunState.is_race()
 	var from_versus := RunState.is_versus()
+	if RunState.is_tutorial():
+		MetaState.tutorial_done = true  # played through, skipped or left after a death: it never plays on its own again
+		MetaState.save()
 	if not RunState.is_campaign():
 		RunState.leave_daily()  # the menu always holds the campaign (back from a race, its page shows)
 	Net.leave()  # a room lives only through its match
@@ -301,6 +348,8 @@ func _ready() -> void:
 	_frame_active = load(ART + "ui_frame_active.png")
 	_icons = load(ART + "ui_icons.png")
 	_build_stage()
+	_safe = SafeArea.new()  # the columns and corners, clear of a phone's notch; the key art fills the screen
+	add_child(_safe)
 	_build_column()
 	_build_right()
 	if from_race:
@@ -316,10 +365,15 @@ func _ready() -> void:
 	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_fade)
 	_build_audio()
-	_intro()
-	if Season.announce():
-		MetaState.save()
-		_open_season_card()
+	# A first launch goes straight into the tutorial, out of the black (user, 21 Oct 2026); an invite link opens its room.
+	if RunState.is_game() and Tutorial.due() and Portal.invite_room().is_empty():
+		RunState.start_tutorial()
+		_start(true)
+	else:
+		_intro()
+		if Season.announce():
+			MetaState.save()
+			_open_season_card()
 
 
 func _process(delta: float) -> void:
@@ -328,9 +382,23 @@ func _process(delta: float) -> void:
 	_parallax = _parallax.lerp(target, 1.0 - exp(-PARALLAX_FOLLOW * delta))
 	_stage.position = Vector2(-BLEED, -BLEED) + _parallax
 	# The body rides the key art (parallax, intro zoom, drift), so its boots stay on one spot of the painted floor.
-	_lobby.position = _stage.get_transform() * (LOBBY.position + Vector2.ONE * BLEED)
+	# A taller screen (a 16:10 laptop, a 4:3 tablet) keeps the 720-high design in its middle, not against its top.
+	var drop := maxf(size.y - VIEW.y, 0.0) * 0.5
+	_menu.position.y = MENU_TOP + drop
+	_profile_card.position.y = PROFILE_CARD.position.y + drop
+	_right.offset_top = drop
+	_logo.position.y = LOGO_TOP + drop
+	if _quit != null:
+		_quit.position.y = VIEW.y - 40 + drop
+	_embers.position = Vector2(size.x * 0.5, size.y + 20)  # off the bottom edge of any screen, across all of it
+	_embers.emission_rect_extents.x = size.x * 0.55
+	_lobby.position = _stage.get_transform() * (LOBBY.position + Vector2(BLEED, BLEED + drop))
 	_lobby.scale = _stage.scale
 	_lobby.parallax = _parallax / PARALLAX_PX
+	_plates.visible = _room_on and _lobby.in_room() and _can_slide()
+	for plate: Control in _plates.get_children():  # side by side under the pair, wherever the camera has it
+		var slot: int = plate.get_meta("slot")
+		plate.position = _lobby.plate_point() + Vector2((slot - 1) * PLATE_SIZE.x + (slot - 0.5) * PLATE_GAP, PLATE_DROP)
 	var flicker := 1.0 - exp(-FLICKER_FOLLOW * delta)
 	for glow in _glows:
 		glow.modulate.a = lerpf(glow.modulate.a, randf_range(0.45, 1.0), flicker)
@@ -375,6 +443,13 @@ func _play_now() -> void:
 	if not RunState.has_progress():
 		RunState.start_run(MetaState.acts_unlocked)
 	_start()
+
+
+## The Guide's PLAY THE TUTORIAL: the guided floor again (Tutorial). A run in progress waits in its save.
+func _play_tutorial() -> void:
+	if not _leaving:
+		RunState.start_tutorial()
+		_start()
 
 
 ## Picking an act starts a fresh run there (abandoning any run in progress).
@@ -660,8 +735,10 @@ func _build_stage() -> void:
 	_lobby = LobbyStage.new()
 	_place(_lobby, LOBBY.position, LOBBY.size)
 	add_child(_lobby)
+	_plates = _holder(self, "Plates")
 
 	var embers := CPUParticles2D.new()
+	_embers = embers
 	embers.amount = 70
 	embers.lifetime = 7.0
 	embers.preprocess = 7.0
@@ -724,7 +801,7 @@ func _build_column() -> void:
 	_menu = VBoxContainer.new()
 	_menu.position = Vector2(MARGIN, MENU_TOP)
 	_menu.add_theme_constant_override("separation", ROW_GAP)
-	add_child(_menu)
+	_safe.add_child(_menu)
 	if RunState.has_progress():
 		var rule := StageRule.for_floor(RunState.current_floor)
 		var where := "DEPTH %d" % rule.floor_in_act if rule.act == StageRule.ABYSS_ACT \
@@ -750,7 +827,7 @@ func _build_column() -> void:
 			_open_archive)
 	_row("SETTINGS", "SOUND  ·  CONTROLS  ·  COMFORT", Icon.GEAR, _open_settings)
 	if not OS.has_feature("web"):
-		_quit = _text_button(self, "QUIT", 14)
+		_quit = _text_button(_safe, "QUIT", 14)
 		_quit.position = Vector2(MARGIN + 4, VIEW.y - 40)
 		_quit.pressed.connect(get_tree().quit)
 
@@ -800,10 +877,10 @@ func _row(title: String, sub: String, icon: Icon, action: Callable, primary := f
 	glyph.position = Vector2(20, 7)
 	glyph.size = Vector2(46, 46)
 	glyph.pivot_offset = glyph.size * 0.5
-	var big := _label(content, title, 22, BONE)
+	var big := _fit(_label(content, title, 22, BONE), ROW_TEXT_W)
 	big.name = "Title"
 	big.position = Vector2(74, 6)
-	var small := _label(content, sub, 11, DIM)
+	var small := _fit(_label(content, sub, 11, DIM), ROW_TEXT_W)
 	small.name = "Sub"
 	small.position = Vector2(75, 35)
 	row.pressed.connect(action)
@@ -826,7 +903,7 @@ func _build_right() -> void:
 	_right.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	_right.offset_left = -RIGHT_W - MARGIN
 	_right.offset_right = -MARGIN
-	add_child(_right)
+	_safe.add_child(_right)
 
 	_top_bar = HBoxContainer.new()
 	_top_bar.alignment = BoxContainer.ALIGNMENT_END
@@ -858,7 +935,8 @@ func _build_right() -> void:
 	for act_number in range(1, StageRule.ACT_COUNT + 1):
 		_star_tile(act_number)
 	_build_race_page()
-	_build_versus_page()
+	if not Net.server().is_empty():  # a build with no relay (a Store build before the server is up) has no VERSUS
+		_build_versus_page()
 	_build_tabs()
 
 
@@ -881,23 +959,115 @@ func _daily_quest() -> Control:
 			Daily.quests_done.size(), Daily.QUEST_COUNT, Icon.CROWN)
 
 
-## The season (plans/14) in the top bar's free corner, left of the pills: its name in its accent, and under it the time
-## it has left and the medals won so far (before Season 1, when it opens).
+## The season (plans/14) in the top bar's free corner, left of the pills, a button into YOUR SEASON: its name in its
+## accent; your tier and the way up, with the bar through this tier; the Lantern. Before Season 1: when it opens.
 func _season_line() -> void:
 	if not Season.on:
 		return
 	var n := Season.current()
 	var theme := Season.theme(maxi(n, 1))
-	var unix := Season.now()
-	var title := _label(_campaign, "SEASON %d  ·  %s" % [maxi(n, 1), theme["name"]], SEASON_TITLE_SIZE, theme["accent"])
-	title.name = "Season"
-	var sub := _label(_campaign, "%s LEFT  ·  MEDALS %d/%d" % [_span(Season.seconds_left(n, unix)), Season.medal_count(),
-			StageRule.LAST_FLOOR * Race.MEDALS.size()] if n > 0 else "OPENS IN %s" % _span(Season.opens(1) - unix), 11, BONE)
-	sub.name = "SeasonTime"
-	for line: Label in [title, sub]:
-		line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # never into the pills (every title fits: test_season)
-	_place(title, Vector2(0, 14), Vector2(SEASON_LINE_W, 0))
-	_place(sub, Vector2(1, 38), Vector2(SEASON_LINE_W, 0))
+	var plate := Button.new()
+	plate.name = "SeasonPlate"
+	plate.tooltip_text = "Your season"
+	# A quiet ink plate (drawn just outside the words, so they keep their places) that lights gold under the pointer:
+	# the season reads as a button, not loose words in the corner.
+	for state: String in ["normal", "pressed", "disabled", "hover", "focus"]:
+		var look := StyleBoxFlat.new()
+		look.bg_color = Color(INK, 0.55)
+		look.border_color = Color(GOLD, 0.8) if state in ["hover", "focus"] else Color(BRASS, 0.3)
+		look.set_border_width_all(1)
+		look.set_corner_radius_all(2)
+		look.expand_margin_left = 10
+		look.expand_margin_right = 6
+		look.expand_margin_top = 4
+		look.expand_margin_bottom = 2
+		look.draw_center = state != "focus"  # focus draws over the hover box: its edge only
+		plate.add_theme_stylebox_override(state, look)
+	_campaign.add_child(plate)
+	_place(plate, Vector2(0, 8), Vector2(SEASON_LINE_W, 58))
+	plate.pressed.connect(_open_season)
+	_hoverable(plate)
+	var lines: Array[Label] = [_label(plate, "SEASON %d  ·  %s" % [maxi(n, 1), theme["name"]], SEASON_TITLE_SIZE, theme["accent"])]
+	lines[0].name = "Season"
+	if n <= 0:
+		lines.append(_label(plate, "OPENS IN %s" % _span(Season.opens(1) - Season.now()), 11, BONE))
+		lines[1].name = "SeasonTime"
+	else:
+		var way := Season.next_words()
+		lines.append(_label(plate, Season.tier_name() + ("" if way.is_empty() else "  ·  " + way), 11, Season.TIERS[Season.tier()]["color"]))
+		lines[1].name = "SeasonTier"
+		var lit := Season.lit(Season.today())
+		lines.append(_label(plate, ("LANTERN LIT  ·  ×%s TODAY" if lit else "TODAY'S DAILY LIGHTS ×%s") % Season.LANTERN, 10, GOLD if lit else DIM))
+		lines[2].name = "SeasonLantern"
+		ProfileScreen.bar(self, plate, Rect2(1, 37, SEASON_LINE_W * 0.6, 4), float(Season.progress().get("done", 1.0)), 1.0)
+	for i in lines.size():
+		lines[i].text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # never into the pills (every title fits: test_season)
+		_place(lines[i], Vector2(0 if i == 0 else 1, [0.0, 19.0, 42.0][i]), Vector2(SEASON_LINE_W, 0))
+
+
+## Your tier's crest at `at`, `extent` wide: crest_<tier>.png once it lands (Season.ART), else a disc edged in the tier's
+## colour; the sub-tier's numeral over it (MINOTAUR, the top, has none).
+func _crest(parent: Control, at: Vector2, extent: float) -> Control:
+	var tier: Dictionary = Season.TIERS[Season.tier()]
+	var art := Art.tex(Season.ART + "crest_%s.png" % tier["id"])
+	var crest: Control
+	if art == null:
+		crest = ProfileScreen.disc(extent, tier["color"], 2)
+		parent.add_child(crest)
+	else:
+		crest = _image(parent, art, TextureRect.STRETCH_KEEP_ASPECT_CENTERED)
+	crest.name = "Crest"
+	_place(crest, at, Vector2.ONE * extent)
+	if Season.tier() < Season.TIERS.size() - 1:
+		var mark := _label(crest, Season.SUB_NUMERALS[Season.sub_tier()], roundi(extent * 0.36), tier["color"] if art == null else BONE)
+		mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_place(mark, Vector2.ZERO, Vector2.ONE * extent)
+	return crest
+
+
+func _open_season() -> void:
+	_open_screen("YOUR SEASON", _fill_season, _campaign.find_child("SeasonPlate", true, false) as Control, "season")
+
+
+## YOUR SEASON (plans/14): yours alone until the server checks every road, so no board and no places. The season, your
+## tier and the way up, the Lantern, the seals, what pays, your record, seasons before, and a line to copy.
+func _fill_season(list: VBoxContainer) -> void:
+	var n := Season.current()
+	var theme := Season.theme(maxi(n, 1))
+	if n <= 0:
+		_label(list, "SEASON 1  ·  %s  ·  OPENS IN %s" % [theme["name"], _span(Season.opens(1) - Season.now())], 18, theme["accent"])
+		_entry(list, "50 NEW FLOORS, ONE LADDER", "Season 1 opens on %s at 09:00 UTC: the same 50 mazes for everyone for 8 weeks, and every road (the Daily, the 50 floors, the Long Night, VERSUS) pays dread toward your tier." % _month_day(
+				Time.get_date_string_from_unix_time(int(Season.opens(1))).substr(5, 5)), BONE)
+		return
+	_label(list, "SEASON %d  ·  %s  ·  %s LEFT" % [n, theme["name"], _span(Season.seconds_left(n, Season.now()))], 18, theme["accent"])
+	var way := Season.next_words()
+	var mine := _entry(list, Season.tier_name(), "%d dread this season%s. Only you see your ladder until the server checks every road." % [
+			Season.dread, "" if way.is_empty() else "  ·  " + way], Season.TIERS[Season.tier()]["color"])
+	_action(mine, "CopySeason", "COPY", _copy_season)
+	var lit := Season.lit(Season.today())
+	_entry(list, "LANTERN LIT  ·  ×%s TODAY" % Season.LANTERN if lit else "THE LANTERN IS OUT",
+			"Real play on today's Daily lights it, ranked or practice: take a key, escape a floor or explore %d cells. Lit, all you earn until 00:00 UTC counts ×%s. %d lit day%s in a row; every %d gives a Ward, which takes your next VERSUS loss.%s" % [
+			Season.LANTERN_CELLS, Season.LANTERN, Season.lantern_streak, "" if Season.lantern_streak == 1 else "s", Season.WARD_DAYS,
+			"  WARD READY." if Season.ward else ""], GOLD if lit else DIM)
+	_section(list, "SEALS", "The top tiers open only once their seal is broken this season.")
+	for t: Dictionary in Season.TIERS:
+		if t.has("seal"):
+			var broken := Season.seal_broken(t["seal"])
+			_note(_entry(list, "%s  ·  FROM %d" % [t["name"], t["from"]], Season.SEALS[t["seal"]], t["color"] if broken else DIM),
+					"BROKEN" if broken else "SEALED", GOLD if broken else DIM)
+	_section(list, "WHAT PAYS", "Only progress that can't repeat: a ranked Daily floor (its medal), a better season record on any of the 50 floors (a Gate's first escape pays more), each Long Night medal new this week, and a VERSUS round (%d a day count, %d against one rival). From PLATINUM up a lost round costs %d, and you never drop a tier." % [
+			Season.VERSUS_ROUNDS, Season.VERSUS_RIVAL_ROUNDS, Season.VERSUS_LOSS])
+	_entry(list, "YOUR RECORD  ·  MEDALS %d / %d" % [Season.medal_count(), StageRule.LAST_FLOOR * Race.MEDALS.size()],
+			"%d of %d floors escaped this season." % [Season.medals.size(), StageRule.LAST_FLOOR], GOLD)
+	for past: Dictionary in Season.history:
+		_entry(list, "SEASON %d  ·  %s" % [past["season"], str(past.get("tier", "bronze")).to_upper()],
+				"%d dread  ·  %d medals" % [past.get("dread", 0), past["medals"]], DIM)
+
+
+func _copy_season() -> void:
+	Daily.copy(Season.share_text())
+	(_screen.find_child("CopySeason", true, false) as Button).text = "COPIED"
 
 
 ## A season act's ten floors as pips on its card, each in its best medal's colour this season (faint where none yet).
@@ -925,9 +1095,9 @@ func _medal_strip(parent: Control, act: int, top: float, width: float) -> void:
 func _open_season_card() -> void:
 	var n := Season.current()
 	var theme := Season.theme(n)
-	var box := _modal("SEASON %d  ·  %s" % [n, theme["name"]])
+	var box := _modal("SEASON %d  ·  %s" % [n, theme["name"]], "", true)
 	box.custom_minimum_size = Vector2(700, 0)
-	_season_card = box.get_parent()
+	_season_card = box.get_meta("modal")
 	_season_card.name = "SeasonCard"
 	(box.get_child(0) as Label).add_theme_color_override("font_color", theme["accent"])
 	var until := _month_day(Time.get_date_string_from_unix_time(int(Season.opens(n + 1))).substr(5, 5))
@@ -937,10 +1107,12 @@ func _open_season_card() -> void:
 		var words := _label(box, line, 17, BONE, _body)
 		words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_gap(box, 6)
-	var go := _text_button(box, "ENTER THE SEASON", 22)
+	var go := _text_button(box, "ENTER THE SEASON", 20)
 	go.name = "EnterSeason"
-	go.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	go.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	go.custom_minimum_size.x = 280
 	go.pressed.connect(_close_season_card)
+	chip(go, true)
 	_season_card.visible = true
 	_season_card.modulate.a = 0.0
 	_retarget(_season_card).tween_property(_season_card, "modulate:a", 1.0, 0.3)
@@ -976,12 +1148,12 @@ func _altar_sub() -> String:
 
 
 ## Your card in the dashboard's top-left corner, where BGMI keeps it: avatar in its frame, name, level with its bar,
-## title and FearFlip ID (lobby_card.png behind them once it exists). It opens the profile.
+## and title (lobby_card.png behind them once it exists). It opens the profile.
 func _build_profile_card() -> void:
 	_profile_card = Button.new()
 	_profile_card.name = "Profile"
 	_profile_card.tooltip_text = "Your profile"
-	add_child(_profile_card)
+	_safe.add_child(_profile_card)
 	_place(_profile_card, PROFILE_CARD.position, PROFILE_CARD.size)
 	_profile_card.pivot_offset = PROFILE_CARD.size * 0.5
 	var idle: StyleBox = StyleBoxEmpty.new() if Art.tex(ProfileScreen.ART + "lobby_card.png") != null else _panel_style(PANEL_BORDER, 1)
@@ -1003,15 +1175,16 @@ func _paint_profile_card() -> void:
 		_image(_profile_card, art, TextureRect.STRETCH_SCALE, true)
 	var at := Profile.progress(Profile.xp())
 	ProfileScreen.framed_avatar(self, _profile_card, Vector2(8, 11), 92, Profile.wearing("avatar")["id"], Profile.wearing("frame")["id"])
-	var x := 110.0
-	var width := PROFILE_CARD.size.x - x - 12.0
-	var called := _label(_profile_card, Profile.shown_name(), 20, BONE)
-	called.clip_text = true
-	_place(called, Vector2(x, 10), Vector2(width, 0))
-	_label(_profile_card, "LV %d" % at.x, 13, BONE).position = Vector2(x, 42)
-	ProfileScreen.bar(self, _profile_card, Rect2(x + 44, 50, width - 44, 6), at.y, at.z)
-	_label(_profile_card, Profile.wearing("title")["name"], 12, GOLD).position = Vector2(x, 64)
-	_label(_profile_card, Profile.id, 11, DIM).position = Vector2(x, 86)
+	if Season.current() > 0:
+		_crest(_profile_card, Vector2(72, 75), 30)  # your tier at the avatar's corner, where BGMI shows it (yours alone, plans/14)
+	# Everything sits in lobby_card.png's dark panel (CARD_TEXT); the ID is on the profile screen, there's no room here.
+	var x := CARD_TEXT.position.x
+	var width := CARD_TEXT.size.x
+	_fit(_label(_profile_card, Profile.shown_name(), 17, BONE), width).position = Vector2(x, CARD_TEXT.position.y)
+	_label(_profile_card, "LV %d" % at.x, 12, BONE).position = Vector2(x, CARD_TEXT.position.y + 22)
+	ProfileScreen.bar(self, _profile_card, Rect2(x + 40, CARD_TEXT.position.y + 30, width - 40, 6), at.y, at.z)
+	_fit(_label(_profile_card, Profile.wearing("title")["name"], 11, GOLD), width).position = Vector2(x, CARD_TEXT.position.y + 38)
+	Profile.publish()  # the player directory's copy of your card, as it now reads
 
 
 ## The one currency, earned only by playing: no "+", shards are never sold.
@@ -1057,9 +1230,9 @@ func _quest(y: float, title: String, hint: String, done: int, goal: int, icon: I
 	_campaign.add_child(panel)
 	_plate(panel, _frame)
 	_place(_image(panel, _icon(icon), TextureRect.STRETCH_KEEP_ASPECT_CENTERED), Vector2(22, 15), Vector2(52, 52))
-	_label(panel, title, 17, BONE).position = Vector2(86, 11)
-	_label(panel, hint, 11, DIM).position = Vector2(87, 34)
 	var chest_x := QUEST_SIZE.x - 72.0
+	_fit(_label(panel, title, 17, BONE), chest_x - 94).position = Vector2(86, 11)
+	_fit(_label(panel, hint, 11, DIM), chest_x - 95).position = Vector2(87, 34)
 	done = mini(done, goal)
 	var bar := ProgressBar.new()
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1109,6 +1282,8 @@ func _big_button(parent: Control, id: String, title: String, sub: String) -> But
 	line.alignment = BoxContainer.ALIGNMENT_CENTER
 	line.add_theme_constant_override("separation", 16)
 	line.set_anchors_preset(Control.PRESET_FULL_RECT)
+	line.offset_top = -PLAY_WORDS_LIFT
+	line.offset_bottom = -PLAY_WORDS_LIFT
 	content.add_child(line)
 	var arrow := Control.new()
 	arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1122,10 +1297,11 @@ func _big_button(parent: Control, id: String, title: String, sub: String) -> But
 	var words := VBoxContainer.new()
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	words.add_theme_constant_override("separation", -8)
+	words.add_theme_constant_override("separation", PLAY_WORDS_GAP)
 	line.add_child(words)
-	_label(words, title, 54, Color.WHITE)
-	_label(words, sub, 13, BONE, _tracked(_body, 3)).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fit(_label(words, title, 42, Color.WHITE), PLAY_WORDS_W)
+	var under := _fit(_label(words, sub, 12, BONE, _tracked(_body, 3)), PLAY_WORDS_W)
+	under.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	# A heartbeat: two quick swells, then rest.
 	var beat := content.create_tween().set_loops().set_trans(Tween.TRANS_SINE)
@@ -1168,9 +1344,12 @@ func _build_race_page() -> void:
 			"ONE MAZE FOR EVERYONE  ·  NEW MAZE IN %s" % _span(Race.seconds_left(week, Time.get_unix_time_from_system())), "")
 	_race_tile(page, QUEST_TOP + step, Icon.TARGET, "YOUR BEST", "YOUR GHOST RUNS IT WITH YOU" if Race.best > 0.0
 			else "ESCAPE ONCE TO SET A TIME", Race.format(Race.best) if Race.best > 0.0 else "--:--")
-	_race_board = _race_tile(page, QUEST_TOP + 2 * step, Icon.CHART, "THE BOARD", "TOP 3 & TOP 1%, 5%, 10% WIN TROPHIES"
-			if Portal.ready() or not Race.server.is_empty() else "ON CRAZYGAMES  ·  NOT IN THIS VERSION", "")
-	Race.sync(_on_race_board)
+	if Portal.ready() or not Race.server.is_empty():
+		_race_board = _race_tile(page, QUEST_TOP + 2 * step, Icon.CHART, "THE BOARD", "TOP 3 & TOP 1%, 5%, 10% WIN TROPHIES", "")
+		Race.sync(_on_race_board)
+	else:  # no board in this build (desktop): this week's medals in its place, never a "not in this version"
+		_race_tile(page, QUEST_TOP + 2 * step, Icon.STAR, "THIS WEEK'S MEDALS", "BEAT %s FOR THE DEVIL'S OWN"
+				% Race.format(times["devil"]), "%d / %d" % [Race.medals.size(), Race.MEDALS.size()])
 	_race_play = _big_button(page, "RacePlay", "RACE", "THE LONG NIGHT  ·  %d KEYS" % Race.KEYS)
 	_race_play.pressed.connect(_play_race)
 	var count := Race.MEDALS.size()
@@ -1190,8 +1369,10 @@ func _race_tile(parent: Control, y: float, icon: Icon, title: String, hint: Stri
 	parent.add_child(panel)
 	_plate(panel, _frame)
 	_place(_image(panel, _icon(icon), TextureRect.STRETCH_KEEP_ASPECT_CENTERED), Vector2(22, 15), Vector2(52, 52))
-	_label(panel, title, 17, BONE).position = Vector2(86, 11)
-	var under := _label(panel, hint, 11, DIM)
+	var head := _fit(_label(panel, title, 17, BONE), QUEST_SIZE.x - 130)
+	head.name = "Title"
+	head.position = Vector2(86, 11)
+	var under := _fit(_label(panel, hint, 11, DIM), QUEST_SIZE.x - 130)
 	under.name = "Hint"
 	under.position = Vector2(87, 34)
 	var big := _label(panel, value, 24, GOLD)
@@ -1254,16 +1435,19 @@ func _medal_tile(parent: Control, rect: Rect2, id: String, target: String) -> vo
 # --- The VERSUS page (plans/12) ----------------------------------------------------------------------------------
 
 ## A 1v1 room beside the Long Night: the room (its code to share and how it stands; click it to copy), EASY or HARD
-## (click to switch, before anyone joins), a friend's code to type; CREATE (LEAVE while in a room); the two roles.
+## (click to switch, before anyone joins), a friend's code to type (LEAVE THE ROOM while in one); the big button, as
+## BGMI's lobby has it (user, 15 Nov 2026): CREATE, INVITE while you wait, PLAY once your friend is in (the host starts
+## the match; the friend's reads READY); the two roles.
 func _build_versus_page() -> void:
 	var page := _page_holder("Versus")
 	page.visible = false
 	var step := QUEST_SIZE.y + 10
 	_versus_room = _race_tile(page, QUEST_TOP, Icon.DEMON, "VERSUS  ·  1v1", "", "")
 	_tile_button(_versus_room, "CopyCode", _copy_code)
-	_versus_mode = _race_tile(page, QUEST_TOP + step, Icon.TARGET, "MODE  ·  CLICK", "", "")
+	_versus_mode = _race_tile(page, QUEST_TOP + step, Icon.TARGET, TouchControls.keyless("MODE  ·  CLICK"), "", "")
 	_tile_button(_versus_mode, "SwitchMode", _switch_mode)
 	var join := _race_tile(page, QUEST_TOP + 2 * step, Icon.MAIL, "JOIN A FRIEND", "TYPE IT, THEN ENTER", "")
+	_versus_join = join
 	_versus_code = LineEdit.new()
 	_versus_code.name = "Code"
 	_versus_code.placeholder_text = "CODE"
@@ -1283,6 +1467,7 @@ func _build_versus_page() -> void:
 		_versus_code.text = text.to_upper()
 		_versus_code.caret_column = caret)
 	_versus_code.text_submitted.connect(_join_typed)
+	_tile_button(join, "Leave", _leave_room)
 	_versus_play = _big_button(page, "VersusPlay", "CREATE", "")
 	_versus_play.pressed.connect(_versus_pressed)
 	var extent := Vector2((RIGHT_W - CARD_GAP) * 0.5, CARD_SIZE.y)
@@ -1320,14 +1505,16 @@ func _role_card(parent: Control, rect: Rect2, icon: Icon, title: String, text: S
 	_place(words, Vector2(0, 82), Vector2(rect.size.x, 0))
 
 
-## The room's state on the page: its code, who is in (or why the link closed), the mode, CREATE or LEAVE.
+## The room's state on the page: its code, who is in (or why the link closed), the mode, what the big button does now
+## (_versus_pressed), the way out, and the squad on the lobby floor (_paint_plates).
 func _paint_versus() -> void:
 	if _versus_room == null:
 		return
 	# A hint beside the big code stays short; a long one (idle, or why the link closed) gets the tile to itself.
-	var in_room := not Net.code.is_empty()
+	var in_room := _in_room()
+	var friend := in_room and _friend_in
 	var hint := _versus_room.get_node("Hint") as Label
-	(_versus_room.get_node("Value") as Label).text = Net.code if in_room and Net.problem.is_empty() else ""
+	(_versus_room.get_node("Value") as Label).text = Net.code if in_room else ""
 	if not Net.problem.is_empty():
 		hint.text = Net.problem
 	elif _versus_starting:
@@ -1335,7 +1522,7 @@ func _paint_versus() -> void:
 	elif in_room and Net.peer_here:
 		hint.text = "%s IS IN" % Versus.peer().left(12)
 	elif in_room and Net.connected():
-		hint.text = "WAITING  ·  CLICK TO COPY" if Versus.host else "JOINING..."
+		hint.text = TouchControls.keyless("WAITING  ·  CLICK TO COPY") if Versus.host else "JOINING..."
 	elif in_room:
 		hint.text = "CONNECTING..."
 	else:
@@ -1343,28 +1530,153 @@ func _paint_versus() -> void:
 	if Net.problem.is_empty() and not _versus_note.is_empty() and Time.get_ticks_msec() - _versus_note_at < 2000:
 		hint.text = _versus_note
 	var mode := "HARD" if Versus.hard else "EASY"
-	(_versus_mode.get_node("Value") as Label).text = mode
-	(_versus_mode.get_node("Hint") as Label).text = "NO MAP  ·  NO DEVIL CAM" if Versus.hard else "RUNNER HAS MAP + DEVIL CAM"
+	var guest := in_room and not Versus.host  # the host's pick comes with the deal
+	(_versus_mode.get_node("Value") as Label).text = "" if guest else mode
+	(_versus_mode.get_node("Hint") as Label).text = "THE HOST PICKS IT" if guest else ("NO MAP  ·  NO DEVIL CAM"
+			if Versus.hard else "RUNNER HAS MAP + DEVIL CAM")
+	(_versus_join.get_node("Title") as Label).text = "LEAVE THE ROOM" if in_room else "JOIN A FRIEND"
+	(_versus_join.get_node("Hint") as Label).text = "IT CLOSES BEHIND YOU" if in_room else "TYPE IT, THEN ENTER"
+	(_versus_join.get_node("Leave") as Button).visible = in_room
+	_versus_code.visible = not in_room
 	var words := _versus_play.find_children("*", "Label", true, false)
-	(words[0] as Label).text = "LEAVE" if in_room else "CREATE"
-	(words[1] as Label).text = "THE ROOM  ·  %s" % Net.code if in_room else "A ROOM FOR YOU AND A FRIEND  ·  %s" % mode
-	_set_room(in_room and Net.problem.is_empty())
+	var says: Array[String] = ["CREATE", "PRIVATE ROOM  ·  %s" % mode]
+	if guest:
+		says = ["READY", "THE HOST STARTS THE MATCH" if friend else "JOINING  ·  %s" % Net.code]
+	elif friend:
+		says = ["PLAY", "VS %s  ·  %s" % [Versus.peer().left(12), mode]]
+	elif in_room:
+		says = ["INVITE", "SEND THE CODE  ·  %s" % Net.code]
+	(words[0] as Label).text = says[0]
+	(words[1] as Label).text = says[1]
+	(_versus_play.get_node("Content") as CanvasItem).modulate.a = 0.55 if guest else 1.0  # not theirs to press
+	_set_room(in_room)
+	_paint_plates()
 
 
-## CREATE: a new room and its code to share (CrazyGames shows its Invite button meanwhile); LEAVE while in one.
+## In a room whose link holds (one that closed reads as none: CREATE makes another).
+func _in_room() -> bool:
+	return not Net.code.is_empty() and Net.problem.is_empty()
+
+
+## The big button: CREATE a room (CrazyGames shows its Invite button meanwhile), INVITE (its code to send) while you
+## wait in it, PLAY once your friend is in: the host deals the match, and its first round opens with the grab.
 func _versus_pressed() -> void:
 	if _leaving or _versus_starting:
 		return
-	if Net.code.is_empty():
+	if not _in_room():
 		_open_room(Net.new_code(), true)
+	elif not Versus.host:
+		_say_versus("ONLY THE HOST STARTS")
+	elif not _friend_in:
+		_copy_code()
+	elif Net.peer_here and Net.connected():
+		Versus.match_seed = Versus.new_seed()
+		Versus.round_number = 1
+		Net.send(Versus.deal(GrabScene.LENGTH))
+		_begin_versus()
+
+
+## The third tile while in a room: out of it (the Devil lets go, the platters go dark).
+func _leave_room() -> void:
+	if _leaving or _versus_starting:
+		return
+	Net.leave()
+	_friend_in = false
+	Portal.hide_invite()
+	_paint_versus()
+
+
+## A short note over the room's state.
+func _say_versus(note: String) -> void:
+	_versus_note = note
+	_versus_note_at = Time.get_ticks_msec()
+	_paint_versus()
+
+
+## The squad on the lobby floor (user, 15 Nov 2026: "players can see other people's profiles"; "second player will be
+## devil"): your friend is the Devil behind you, its platter red once they are in, and two name plates under the pair
+## open their player's profile (yours; theirs compared with you). The Devil's invites until someone comes. Built again
+## only when what they show changes.
+func _paint_plates() -> void:
+	var friend := _room_on and _friend_in
+	_lobby.set_friend(friend)
+	var mine := Profile.card()
+	var key := str([Versus.host, friend, Versus.peer_name, Versus.peer_card, mine, Profile.shown_name()]) if _room_on else ""
+	if key == _plate_key:
+		return
+	_plate_key = key
+	for child in _plates.get_children():
+		_plates.remove_child(child)  # out now: the next plate takes its name
+		child.queue_free()
+	if not _room_on:
+		return
+	_name_plate(0, Profile.shown_name(), Profile.read_card(mine), Versus.host).pressed.connect(_open_profile)
+	if not friend:
+		_name_plate(1, "INVITE A DEVIL" if Versus.host else "JOINING...", {}, false).pressed.connect(_copy_code)
+		return
+	var plate := _name_plate(1, Versus.peer(), Versus.peer_card, not Versus.host)
+	if Versus.peer_card.is_empty():  # an older game sends no card: a name, and nothing to open
+		plate.disabled = true
 	else:
-		Net.leave()
-		Portal.hide_invite()
-		_paint_versus()
+		plate.pressed.connect(_open_profile.bind(Versus.peer_card.merged({"name": Versus.peer_name})))
+
+
+## One name plate for slot `slot` (0 you, 1 your friend): the avatar in its frame, the name, level and title off
+## `card` (Profile.read_card; {} = nobody yet: a + and what a press does), HOST on the one who starts the match.
+func _name_plate(slot: int, title: String, card: Dictionary, leads: bool) -> Button:
+	var edge: Color = DIM if card.is_empty() and slot == 1 else [GOLD, BLOOD][slot]
+	var plate := Button.new()
+	plate.name = "Plate%d" % slot
+	plate.set_meta("slot", slot)
+	_plates.add_child(plate)
+	plate.size = PLATE_SIZE
+	plate.pivot_offset = PLATE_SIZE * 0.5
+	var idle := _panel_style(edge, 2, Color(0.05, 0.03, 0.06, 0.92))
+	idle.shadow_color = Color(edge, 0.3)
+	idle.shadow_size = 12
+	var lit := idle.duplicate() as StyleBoxFlat
+	lit.border_color = Color.WHITE
+	lit.shadow_color = Color(edge, 0.6)
+	for state: String in ["normal", "pressed", "disabled"]:
+		plate.add_theme_stylebox_override(state, idle)
+	plate.add_theme_stylebox_override("hover", lit)
+	_hoverable(plate)
+	plate.add_theme_stylebox_override("focus", lit)
+	plate.button_down.connect(_press.bind(plate, true))
+	plate.button_up.connect(_press.bind(plate, false))
+	var text_x := 64.0
+	var text_w := PLATE_SIZE.x - text_x - 10.0
+	var under := "COPY THE ROOM CODE" if Versus.host else "ROOM %s" % Net.code
+	if card.is_empty() and slot == 1:
+		var plus := ProfileScreen.disc(46.0, edge, 2)
+		plus.position = Vector2(8, 8)
+		plate.add_child(plus)
+		var cross := _label(plus, "+", 30, edge)
+		cross.set_anchors_preset(Control.PRESET_FULL_RECT)
+		cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cross.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	else:
+		ProfileScreen.framed_avatar(self, plate, Vector2(6, 6), 50, card.get("avatar", ""), card.get("frame", ""))
+		under = "LV %d  ·  %s" % [card["level"], Profile.find("title", card["title"])["name"]] if not card.is_empty() else ""
+	var role := "HOST" if leads else ("DEVIL" if slot == 1 else "")
+	if not role.is_empty():  # the corner tag: who starts the match, else who it is that stands behind you
+		var tag := _label(plate, role, 10, GOLD if leads else edge, _tracked(_body, 2))
+		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_place(tag, Vector2(0, 5), Vector2(PLATE_SIZE.x - 10, 0))
+		text_w -= 40.0
+	_fit(_label(plate, title, 16, BONE), text_w).position = Vector2(text_x, 9)
+	_fit(_label(plate, under, 11, edge), PLATE_SIZE.x - text_x - 10.0).position = Vector2(text_x, 36)
+	plate.modulate.a = 0.0  # it rises into place
+	plate.scale = Vector2.ONE * 0.8
+	var rise := plate.create_tween().set_parallel().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	rise.tween_property(plate, "modulate:a", 1.0, 0.25).set_delay(0.3 + 0.12 * slot)
+	rise.tween_property(plate, "scale", Vector2.ONE, 0.35).set_delay(0.3 + 0.12 * slot)
+	return plate
 
 
 func _open_room(code: String, made: bool) -> void:
 	Versus.reset()
+	_friend_in = false
 	Versus.host = made
 	if Net.join(code) and made:
 		Portal.show_invite(code)
@@ -1424,7 +1736,7 @@ func _take_invite() -> void:
 		return
 	_invite_taken = true
 	var code := Net.clean_code(Portal.invite_room())
-	if not code.is_empty():
+	if not code.is_empty() and _versus_room != null:
 		_show_page(2, false)
 		_open_room(code, false)
 
@@ -1438,7 +1750,8 @@ func _fetch_name() -> void:
 		_paint_profile_card()
 
 
-## While in a room: say hello once both are in, then the maker deals the match (START) and both load round 1.
+## While in a room: say hello once both are in (the Devil behind you is your friend now); the host's PLAY deals the match
+## (START, _versus_pressed) and both load round 1. If one leaves, whoever stays holds the room for the next one in.
 func _tick_versus_room() -> void:
 	if Net.code.is_empty() or _versus_starting:
 		return
@@ -1458,12 +1771,13 @@ func _tick_versus_room() -> void:
 					return
 				Versus.peer_name = msg[2]
 				Profile.meet(Versus.peer_card, Versus.peer_name)
-				if Versus.host:  # a room's first match opens with the grab, as long as the host deals it
-					Versus.match_seed = Versus.new_seed()
-					Versus.round_number = 1
-					Net.send(Versus.deal(GrabScene.LENGTH))
-					_begin_versus()
-					return
+				_friend_in = true
+				_lobby.thunder()  # they take the Devil on a flash of lightning, and you flinch
+			Versus.PEER_LEFT:
+				Versus.peer_name = ""
+				Versus.peer_card = {}
+				_friend_in = false
+				Versus.host = true
 			Versus.START:
 				if not Versus.host:
 					Versus.take_start(msg)
@@ -1502,7 +1816,7 @@ func _build_tabs() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 0)
 	_tab_bar.add_child(row)
-	for i in 3:
+	for i in _pages.size():
 		var tab := Button.new()
 		tab.name = ["CampaignTab", "LongNightTab", "VersusTab"][i]
 		# One word each, three equal segments: the pages say the rest (weekly, 1v1).
@@ -1610,6 +1924,15 @@ func _input(event: InputEvent) -> void:
 		_pages[_page].modulate.a = 1.0 - absf(dx) / PAGE_SLIDE * 0.5
 
 
+## Android's Back: Esc's job on a screen or a modal; on the dashboard itself it leaves the game, as Back does.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if _can_slide():
+			get_tree().quit()
+		else:
+			TouchControls.escape()
+
+
 func _can_slide() -> bool:
 	return not _leaving and _screen == null and not _how_to.visible and not _acts.visible
 
@@ -1675,34 +1998,30 @@ func _stars(parent: Control, earned: Array) -> void:
 
 
 func _build_how_to() -> void:
-	var box := _modal("HOW TO SURVIVE")
-	box.custom_minimum_size = Vector2(760, 0)
-	_how_to = box.get_parent()
+	var box := _modal("HOW TO SURVIVE", "hub_guide.png")
+	box.custom_minimum_size = Vector2(860, 0)
+	box.add_theme_constant_override("separation", 10)
+	_how_to = box.get_meta("modal")
 	_how_box = box
-	_gap(box, 6)
-	for line: Array in HOW_TO:
-		var entry := HBoxContainer.new()
-		entry.add_theme_constant_override("separation", 24)
-		box.add_child(entry)
-		var key := _label(entry, line[0], 14, BLOOD)
-		# One body-line tall and centred, so the key sits on the first line of a wrapped rule.
-		key.custom_minimum_size = Vector2(220, 22)
-		key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		key.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		var text := _label(entry, line[1], 17, BONE, _body)
-		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_gap(box, 8)
-	_how_back = _text_button(box, "BACK   [ESC]", 20)
-	_how_back.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	for i in HOW_TO.size():
+		var line: Array = HOW_TO_TOUCH.get(i, HOW_TO[i]) if TouchControls.active() else HOW_TO[i]
+		_entry(box, line[0], line[1], GOLD)
+	_gap(box, 4)
+	var tutorial := _text_button(box, "PLAY THE TUTORIAL", 18)
+	tutorial.name = "PlayTutorial"
+	tutorial.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	tutorial.custom_minimum_size.x = 240
+	tutorial.pressed.connect(_play_tutorial)
+	chip(tutorial, true)
+	_how_back = _how_to.get_meta("back")
 	_how_back.pressed.connect(_close_how_to)
 
 
 ## Every act as a card, and the Abyss beside them. With a run in progress, a warning names the floor that picking an
 ## act abandons. Once floor 50 has fallen, the Nightmare Rank the next run plays sits under the cards.
 func _build_acts() -> void:
-	var box := _modal("CHOOSE YOUR ACT")
-	_acts = box.get_parent()
+	var box := _modal("CHOOSE YOUR ACT", "hub_acts.png")
+	_acts = box.get_meta("modal")
 	if RunState.has_progress():
 		var floor_in_act := StageRule.for_floor(RunState.current_floor).floor_in_act
 		_label(box, "Starting an act abandons your run on floor %d." % floor_in_act, 16, BLOOD, _body)
@@ -1713,9 +2032,7 @@ func _build_acts() -> void:
 		_act_card(cards, act)
 	if MetaState.ranks_open > 0:
 		_build_ranks(box)
-	var back := _text_button(box, "BACK   [ESC]", 20)
-	back.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	back.pressed.connect(_close_acts)
+	(_acts.get_meta("back") as Button).pressed.connect(_close_acts)
 
 
 ## One act: its art (a tinted panel until act_N.png lands), numeral, name and floors. Locked acts are
@@ -1825,25 +2142,416 @@ func _act_face(content: Control, act: int, extent: Vector2) -> TextureRect:
 	return art
 
 
-## A full-screen dim with a titled, centred column, hidden until opened. Returns the column; its parent
-## is the modal itself.
-func _modal(title: String) -> VBoxContainer:
+## A page, hidden until opened: opaque ink (the dashboard never shows through) under menu/<art> (else the lobby's key
+## art), darkened down the middle where the words go, the top bar (_page_bar), and a column centred below it. With
+## `popup`, a framed card over the dimmed dashboard instead, its title the column's first child. Returns the column;
+## the modal is its "modal" meta, and a page's BACK button the modal's "back" meta.
+func _modal(title: String, art := "", popup := false) -> VBoxContainer:
 	var modal := Control.new()
 	modal.set_anchors_preset(Control.PRESET_FULL_RECT)
 	modal.visible = false
 	add_child(modal)
-	var dim := ColorRect.new()
-	dim.color = Color(0.0, 0.0, 0.0, 0.94)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	modal.add_child(dim)
 	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 16)
+	box.set_meta("modal", modal)
+	if popup:
+		var dim := ColorRect.new()
+		dim.color = Color(0.0, 0.0, 0.0, 0.82)
+		dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+		modal.add_child(dim)
+		var card := PanelContainer.new()
+		card.name = "Card"
+		card.add_theme_stylebox_override("panel", card_style())
+		card.set_anchors_preset(Control.PRESET_CENTER)
+		card.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		card.grow_vertical = Control.GROW_DIRECTION_BOTH
+		modal.add_child(card)
+		card.add_child(box)
+		_label(box, title, 30, BONE, _tracked(_body, 2))
+		rule(box)
+		corners(modal, card)
+		return box
+	var base := ColorRect.new()
+	base.color = INK
+	base.set_anchors_preset(Control.PRESET_FULL_RECT)
+	modal.add_child(base)
+	var path := ART + art
+	if art.is_empty() or not ResourceLoader.exists(path):
+		path = ART + "lobby_bg.png"
+	if ResourceLoader.exists(path):
+		_image(modal, load(path), TextureRect.STRETCH_KEEP_ASPECT_COVERED, true).modulate.a = PAGE_ART_ALPHA
+	var band := _gradient(Color(INK, 0.35), Color(INK, 0.35), Vector2(1, 0))
+	band.gradient.add_point(0.22, Color(INK, 0.86))
+	band.gradient.add_point(0.78, Color(INK, 0.86))
+	_image(modal, band, TextureRect.STRETCH_SCALE, true)
+	var body := Control.new()  # everything under the bar; the column is centred in it
+	body.name = "Body"
+	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	body.offset_top = PAGE_BAR_H
+	modal.add_child(body)
 	box.set_anchors_preset(Control.PRESET_CENTER)
 	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	box.grow_vertical = Control.GROW_DIRECTION_BOTH
-	box.add_theme_constant_override("separation", 16)
-	modal.add_child(box)
-	_label(box, title, 32, BONE)
+	body.add_child(box)
+	modal.set_meta("back", _page_bar(modal, title))
 	return box
+
+
+## A page's top bar (BGMI's and Diablo's place for it): BACK with its key, the title, and your shards on the right, over
+## a brass hairline and a shade that keeps it readable on any art. Returns BACK for the page to wire (Esc does the same
+## through _unhandled_input). `safe` false: `page` already keeps clear of a notch (the profile is a SafeArea).
+func _page_bar(page: Control, title: String, safe := true) -> Button:
+	var shade := TextureRect.new()
+	shade.name = "BarShade"
+	shade.texture = _gradient(Color(INK, 0.95), Color(INK, 0.0), Vector2(0, 1))
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
+	shade.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	shade.offset_bottom = PAGE_BAR_H + 40.0
+	page.add_child(shade)
+	var line := ColorRect.new()
+	line.name = "BarLine"
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.color = Color(BRASS, 0.35)
+	line.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	line.offset_top = PAGE_BAR_H - 1.0
+	line.offset_bottom = PAGE_BAR_H
+	page.add_child(line)
+	var holder: Control = page
+	if safe:
+		holder = SafeArea.new()
+		holder.name = "Bar"
+		page.add_child(holder)
+	var bar := HBoxContainer.new()
+	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	bar.offset_left = MARGIN
+	bar.offset_right = -MARGIN
+	bar.offset_top = (PAGE_BAR_H - CHIP_H) * 0.5
+	bar.offset_bottom = bar.offset_top + CHIP_H
+	bar.add_theme_constant_override("separation", 14)
+	holder.add_child(bar)
+	var back := Button.new()
+	back.name = "Back"
+	back.text = "BACK"
+	back.icon = back_icon()
+	back.add_theme_constant_override("icon_max_width", 18)
+	back.add_theme_constant_override("h_separation", 8)
+	back.add_theme_font_override("font", _tracked(_body, 2))
+	back.add_theme_font_size_override("font_size", 16)
+	back.custom_minimum_size = Vector2(118, CHIP_H)
+	bar.add_child(back)
+	_hoverable(back)
+	chip(back)  # after _hoverable: its gold edge is the keyboard focus too
+	if not TouchControls.active():
+		keycap(bar, "ESC")
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 6
+	bar.add_child(gap)
+	var heading := _label(bar, title, 30, BONE, _tracked(_body, 3))
+	heading.name = "Title"
+	heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.clip_text = true
+	var pill := PanelContainer.new()
+	pill.name = "Shards"
+	var style := _panel_style(PANEL_BORDER, 1)
+	style.content_margin_left = 8
+	style.content_margin_right = 12
+	pill.add_theme_stylebox_override("panel", style)
+	bar.add_child(pill)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	pill.add_child(row)
+	_image(row, _icon(Icon.GEM), TextureRect.STRETCH_KEEP_ASPECT_CENTERED).custom_minimum_size = Vector2(28, 28)
+	_label(row, str(MetaState.shards), 18, BONE).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	return back
+
+
+# --- The UI kit (static: the floor's pause menu, ending and overlays dress themselves with it too) ----------------
+
+## A framed card's panel: deep ink, a brass hairline, a long soft shadow. Popups, the pause menu, the ending.
+## A setting's slider (the Settings screen's, the pause card's): a blood track and the rules' diamond, lit gold under
+## the pointer.
+static func style_slider(slider: HSlider) -> void:
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(DIM, 0.3)
+	track.set_content_margin_all(2)
+	var fill := track.duplicate() as StyleBoxFlat
+	fill.bg_color = BLOOD.darkened(0.35)
+	var lit := track.duplicate() as StyleBoxFlat
+	lit.bg_color = BLOOD
+	slider.add_theme_stylebox_override("slider", track)
+	slider.add_theme_stylebox_override("grabber_area", fill)
+	slider.add_theme_stylebox_override("grabber_area_highlight", lit)
+	slider.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	slider.add_theme_icon_override("grabber", diamond(BONE, 18))
+	slider.add_theme_icon_override("grabber_highlight", diamond(GOLD, 18))
+	slider.mouse_entered.connect(slider.grab_focus)  # one highlight for mouse and keys, like _hoverable
+
+
+static func card_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.045, 0.028, 0.042, 0.96)
+	style.border_color = Color(BRASS, 0.5)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.shadow_color = Color(0, 0, 0, 0.6)
+	style.shadow_size = 24
+	style.content_margin_left = 40
+	style.content_margin_right = 40
+	style.content_margin_top = 30
+	style.content_margin_bottom = 30
+	return style
+
+
+## Ornate corners on `target`, drawn in `parent` (the modal or overlay the target sits in) and kept on its corners as it
+## moves: ui_corner.png (a top-left corner) mirrored to all four, else brass L-brackets.
+static func corners(parent: Control, target: Control, extent := CORNER) -> void:
+	var art := Art.tex(ART + "ui_corner.png")
+	var pieces: Array[Control] = []
+	for i in 4:
+		var flip := Vector2(-1.0 if i % 2 == 1 else 1.0, -1.0 if i >= 2 else 1.0)
+		var piece: Control
+		if art != null:
+			var rect := TextureRect.new()
+			rect.texture = art
+			rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			rect.stretch_mode = TextureRect.STRETCH_SCALE
+			rect.flip_h = flip.x < 0.0
+			rect.flip_v = flip.y < 0.0
+			piece = rect
+		else:
+			piece = Control.new()
+			var arm := extent * 0.5
+			for bar: Rect2 in [Rect2(0, 0, arm, 2), Rect2(0, 0, 2, arm)]:
+				var stroke := ColorRect.new()
+				stroke.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				stroke.color = BRASS
+				stroke.position = Vector2(extent - bar.end.x if flip.x < 0.0 else bar.position.x,
+						extent - bar.end.y if flip.y < 0.0 else bar.position.y)
+				stroke.size = bar.size
+				piece.add_child(stroke)
+		piece.name = "Corner%d" % i
+		piece.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		piece.size = Vector2.ONE * extent
+		parent.add_child(piece)
+		pieces.append(piece)
+	var place := func() -> void:
+		var rect := target.get_global_rect()
+		var out := extent * (0.3 if art != null else 0.18)  # an ornate corner overhangs the edge; brackets sit just outside
+		for i in 4:
+			pieces[i].global_position = Vector2(rect.position.x - out if i % 2 == 0 else rect.end.x - extent + out,
+					rect.position.y - out if i < 2 else rect.end.y - extent + out)
+	target.item_rect_changed.connect(place)
+	if parent != target:
+		parent.item_rect_changed.connect(place)
+	place.call()
+
+
+## A Button dressed as a chip: ui_button.png once it lands, else ink with a brass edge (`primary`: a deep blood fill,
+## the one action a screen wants). Hover and keyboard focus look the same: a gold edge, a little light. The art is a
+## 3-slice drawn at one scale under the words (_plate's way): its ends keep their shape however wide the chip, and it
+## brightens, darkens or greys with the button's state.
+static func chip(button: Button, primary := false) -> void:
+	button.flat = false  # a flat button draws no box at all
+	var art := Art.tex(ART + "ui_button.png")
+	var edge := BLOOD if primary else BRASS
+	var fill := Color(BLOOD.darkened(0.55), 0.92) if primary else Color(0.06, 0.04, 0.06, 0.85)
+	var states := {"normal": [fill, Color(edge, 0.7), Color.WHITE], "hover": [fill.lightened(0.12), GOLD, Color(1.25, 1.2, 1.1)],
+			"pressed": [fill.darkened(0.3), GOLD, Color(0.85, 0.85, 0.85)], "disabled": [Color(0.04, 0.03, 0.04, 0.6),
+			Color(DIM, 0.25), Color(0.55, 0.55, 0.55, 0.7)]}
+	states["focus"] = states["hover"]
+	states["hover_pressed"] = states["hover"]  # a toggle that's ON, under the pointer
+	for state: String in states:
+		var look: Array = states[state]
+		var style: StyleBox = StyleBoxEmpty.new()  # with art, the plate below draws the button
+		if art == null:
+			var flat := StyleBoxFlat.new()
+			flat.bg_color = look[0]
+			flat.border_color = look[1]
+			flat.set_border_width_all(1)
+			flat.set_corner_radius_all(2)
+			style = flat
+		style.content_margin_left = 16
+		style.content_margin_right = 16
+		style.content_margin_top = 6
+		style.content_margin_bottom = 6
+		button.add_theme_stylebox_override(state, style)
+	if art != null:
+		var plate := NinePatchRect.new()
+		plate.name = "Plate"
+		plate.texture = art
+		plate.patch_margin_left = CHIP_CAP
+		plate.patch_margin_right = CHIP_CAP
+		plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		plate.show_behind_parent = true  # under the button's words
+		button.add_child(plate)
+		var tint := Color(1.0, 0.72, 0.68) if primary else Color.WHITE
+		var fit := func() -> void:
+			var k := button.size.y / art.get_height()
+			if k > 0.0:
+				plate.scale = Vector2.ONE * k
+				plate.size = button.size / k
+		var paint := func() -> void:
+			var mode := button.get_draw_mode()
+			var state := "hover" if button.has_focus() or mode == BaseButton.DRAW_HOVER or mode == BaseButton.DRAW_HOVER_PRESSED else "normal"
+			if mode == BaseButton.DRAW_PRESSED:
+				state = "pressed"
+			elif mode == BaseButton.DRAW_DISABLED:
+				state = "disabled"
+			plate.modulate = (states[state][2] as Color) * tint
+		button.resized.connect(fit)
+		button.draw.connect(paint)
+		fit.call()
+	button.add_theme_color_override("font_color", BONE)
+	button.add_theme_color_override("font_pressed_color", BONE)
+	for state: String in ["font_hover_color", "font_focus_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(state, GOLD)
+	button.add_theme_color_override("font_disabled_color", Color(DIM, 0.6))
+	button.custom_minimum_size.y = maxf(button.custom_minimum_size.y, TouchControls.TAP_HEIGHT if TouchControls.active() else CHIP_H)
+
+
+## The rule under a title: ui_divider.png once it lands, else a brass hairline fading out to the right with a blood
+## diamond at its start (`centred`: fading out both ways from a diamond in the middle, under centred words). Added to
+## `parent` (a container lays it out); returns it.
+static func rule(parent: Control, width := 0.0, centred := false) -> Control:
+	var holder := Control.new()
+	holder.name = "Rule"
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.custom_minimum_size = Vector2(width, 14)
+	parent.add_child(holder)
+	# The painted divider is drawn at its own shape, so only under centred words; a section's rule stays a hairline.
+	var art := Art.tex(ART + "ui_divider.png") if centred else null
+	if art != null:
+		holder.custom_minimum_size.y = 26
+		var picture := TextureRect.new()
+		picture.texture = art
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		holder.add_child(picture)
+		return holder
+	var fade := GradientTexture2D.new()
+	fade.width = 64
+	fade.height = 2
+	fade.gradient = Gradient.new()
+	fade.gradient.set_color(0, Color(BRASS, 0.0 if centred else 0.75))
+	fade.gradient.set_color(1, Color(BRASS, 0.0))
+	if centred:
+		fade.gradient.add_point(0.5, Color(BRASS, 0.75))
+	var line := TextureRect.new()
+	line.texture = fade
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	line.stretch_mode = TextureRect.STRETCH_SCALE
+	line.set_anchors_preset(Control.PRESET_HCENTER_WIDE)
+	line.offset_left = 0 if centred else 10
+	line.offset_top = -1
+	line.offset_bottom = 1
+	holder.add_child(line)
+	var gem := ColorRect.new()  # a diamond on the line's left end (or its middle), centred on it however tall the row
+	gem.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gem.color = BLOOD
+	gem.set_anchors_preset(Control.PRESET_CENTER if centred else Control.PRESET_CENTER_LEFT)
+	gem.offset_left = -3.5 if centred else 1.0
+	gem.offset_right = 3.5 if centred else 8.0
+	gem.offset_top = -3.5
+	gem.offset_bottom = 3.5
+	gem.pivot_offset = Vector2(3.5, 3.5)
+	gem.rotation = PI * 0.25
+	holder.add_child(gem)
+	return holder
+
+
+## A list's scrollbar, thin: a dark track and a brass thumb that lights gold under the pointer.
+static func scroll_bar(scroll: ScrollContainer) -> void:
+	var bar := scroll.get_v_scroll_bar()
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0, 0, 0, 0.35)
+	track.set_corner_radius_all(2)
+	track.content_margin_left = 3
+	track.content_margin_right = 3
+	var thumb := track.duplicate() as StyleBoxFlat
+	thumb.bg_color = Color(BRASS, 0.55)
+	var lit := thumb.duplicate() as StyleBoxFlat
+	lit.bg_color = GOLD
+	for style: String in ["scroll", "scroll_focus"]:
+		bar.add_theme_stylebox_override(style, track)
+	bar.add_theme_stylebox_override("grabber", thumb)
+	for style: String in ["grabber_highlight", "grabber_pressed"]:
+		bar.add_theme_stylebox_override(style, lit)
+
+
+## A key on a keycap (hud/keycap.png, its wide one for longer keys), else a ringed ink chip: the key a button answers to.
+static func keycap(parent: Node, key: String) -> Control:
+	var wide := key.length() > 1
+	var art := Art.tex(Art.HUD + ("keycap_wide.png" if wide else "keycap.png"))
+	var holder: Control
+	if art != null:
+		var picture := TextureRect.new()
+		picture.texture = art
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_SCALE
+		holder = picture
+	else:
+		var panel := Panel.new()
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.08, 0.06, 0.08, 0.9)
+		style.border_color = Color(BONE, 0.35)
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(4)
+		panel.add_theme_stylebox_override("panel", style)
+		holder = panel
+	holder.name = "Key" + key.to_pascal_case()
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.custom_minimum_size = Vector2(maxf(34.0, 12.0 * key.length() + 26.0), 30)
+	holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var label := Label.new()
+	label.text = key
+	label.add_theme_font_override("font", DeathScreen.ui_font())
+	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_color_override("font_color", BONE)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.add_child(label)
+	parent.add_child(holder)
+	return holder
+
+
+## BACK's arrow: icon_back.png once it lands, else a small bone chevron drawn into an image.
+static func back_icon() -> Texture2D:
+	var art := Art.tex(ART + "icon_back.png")
+	if art != null:
+		return art
+	const SIDE := 24
+	var image := Image.create(SIDE, SIDE, false, Image.FORMAT_RGBA8)
+	for y in SIDE:
+		for x in SIDE:
+			# A chevron "<": distance to the two strokes from the tip (5, 12) to (16, 3) and (16, 21).
+			var p := Vector2(x + 0.5, y + 0.5)
+			var d := minf(_segment(p, Vector2(6, 12), Vector2(16, 3)), _segment(p, Vector2(6, 12), Vector2(16, 21)))
+			image.set_pixel(x, y, Color(BONE, clampf(2.4 - d, 0.0, 1.0)))
+	return ImageTexture.create_from_image(image)
+
+
+## A soft-edged diamond `side` px across in `color`, drawn into an image (slider grabbers).
+static func diamond(color: Color, side: int) -> Texture2D:
+	var image := Image.create(side, side, false, Image.FORMAT_RGBA8)
+	var half := side * 0.5
+	for y in side:
+		for x in side:
+			var d := absf(x + 0.5 - half) + absf(y + 0.5 - half)  # 0 at the centre, `half` on the edge
+			image.set_pixel(x, y, Color(color, clampf(half - 1.0 - d, 0.0, 1.0)))
+	return ImageTexture.create_from_image(image)
+
+
+static func _segment(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var t := clampf((p - a).dot(b - a) / (b - a).length_squared(), 0.0, 1.0)
+	return p.distance_to(a + (b - a) * t)
 
 
 # --- The hub (plans/06 P5) --------------------------------------------------------------------
@@ -1874,7 +2582,8 @@ func _open_settings() -> void:
 
 ## The profile (ProfileScreen) is a hub screen too, but the dashboard steps aside for it instead of a dim, leaving your
 ## body standing between your card and your career. Esc or BACK brings the dashboard back (_close_screen).
-func _open_profile() -> void:
+## With `rival` (a card with its name: a room's name plate), it opens on them compared with you.
+func _open_profile(rival := {}) -> void:
 	if _screen != null or _leaving:
 		return
 	var profile := ProfileScreen.new()
@@ -1882,6 +2591,8 @@ func _open_profile() -> void:
 	_screen = profile
 	_screen_row = _profile_card
 	add_child(profile)
+	if not rival.is_empty():
+		profile._compare(rival)
 	move_child(profile, _fade.get_index())  # under the fade, should a VERSUS room start meanwhile
 	_show_chrome(false)
 	_fence(profile)
@@ -1909,26 +2620,26 @@ func _open_screen(title: String, fill: Callable, row: Control, art: String) -> v
 	var reopening := _screen != null
 	if reopening:
 		_screen.queue_free()
-	var box := _modal(title)
-	_screen = box.get_parent()
+	var box := _modal(title, "hub_%s.png" % art)
+	_screen = box.get_meta("modal")
 	_screen_row = row
-	var art_path := ART + "hub_%s.png" % art
-	if ResourceLoader.exists(art_path):
-		var backdrop := _image(_screen, load(art_path), TextureRect.STRETCH_KEEP_ASPECT_COVERED, true)
-		backdrop.modulate.a = HUB_ART_ALPHA
-		_screen.move_child(backdrop, 1)  # over the dim, under the list
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = SCREEN_SIZE
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
+	scroll_bar(scroll)
 	box.add_child(scroll)
+	var pad := MarginContainer.new()  # the entries keep clear of the scrollbar
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.add_theme_constant_override("margin_right", 14)
+	pad.add_theme_constant_override("margin_bottom", 12)
+	scroll.add_child(pad)
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_theme_constant_override("separation", 8)
-	scroll.add_child(list)
+	list.add_theme_constant_override("separation", 10)
+	pad.add_child(list)
 	fill.call(list)
-	var back := _text_button(box, "BACK   [ESC]", 20)
-	back.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var back: Button = _screen.get_meta("back")
 	back.pressed.connect(_close_screen)
 	_screen.visible = true
 	_fence(_screen)
@@ -2095,7 +2806,8 @@ func _fill_mirror(list: VBoxContainer) -> void:
 	_section(list, "ACT MASTERY", STAR_RULES)
 	for act in range(1, StageRule.ACT_COUNT + 1):
 		var side := _entry(list, "ACT %s  ·  %s" % [ROMAN[act - 1], StageRule.ACT_NAMES[act - 1].to_upper()],
-				"" if MetaState.is_act_unlocked(act) else "Locked.", ACT_TINTS[act - 1].lightened(0.35))
+				"%d of 3 stars." % MetaState.stars_of(act).count(true) if MetaState.is_act_unlocked(act) else "Locked.",
+				ACT_TINTS[act - 1].lightened(0.35))
 		var stars := HBoxContainer.new()
 		stars.alignment = BoxContainer.ALIGNMENT_END
 		side.add_child(stars)
@@ -2154,7 +2866,7 @@ func _fill_settings(list: VBoxContainer) -> void:
 	_section(list, "DISPLAY", "The maze is meant to be dark.")
 	_slider_setting(list, "BRIGHTNESS", "Raise it until you can read the far walls, no further.", Settings.brightness,
 			Settings.BRIGHTNESS_RANGE, func(at: float) -> void: Settings.brightness = at)
-	if not OS.has_feature("web"):  # in a browser, the page's own fullscreen button does it
+	if not OS.has_feature("web") and not OS.has_feature("mobile"):  # a browser has its own button; a phone is always full
 		_toggle_setting(list, "FULLSCREEN", "", Settings.fullscreen, func(on: bool) -> void: Settings.fullscreen = on)
 	_section(list, "COMFORT", "For motion sickness and light sensitivity.")
 	_toggle_setting(list, "REDUCE FLASHING", "Dims the full-screen flashes. No lightning on the menu.",
@@ -2176,18 +2888,7 @@ func _slider_setting(list: Control, title: String, text: String, value: float, l
 	slider.step = SETTING_STEP
 	slider.value = value
 	slider.scrollable = false  # the wheel scrolls the list, not the setting under it
-	var track := StyleBoxFlat.new()
-	track.bg_color = Color(DIM, 0.3)
-	track.set_content_margin_all(2)
-	var fill := track.duplicate() as StyleBoxFlat
-	fill.bg_color = BLOOD.darkened(0.35)
-	var lit := track.duplicate() as StyleBoxFlat
-	lit.bg_color = BLOOD
-	slider.add_theme_stylebox_override("slider", track)
-	slider.add_theme_stylebox_override("grabber_area", fill)
-	slider.add_theme_stylebox_override("grabber_area_highlight", lit)
-	slider.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	slider.mouse_entered.connect(slider.grab_focus)  # one highlight for mouse and keys, like _hoverable
+	style_slider(slider)
 	slider.value_changed.connect(func(at: float) -> void:
 		shown.text = _percent(at)
 		set_to.call(at)
@@ -2200,11 +2901,13 @@ func _slider_setting(list: Control, title: String, text: String, value: float, l
 func _toggle_setting(list: Control, title: String, text: String, on: bool, set_to: Callable) -> void:
 	var side := _entry(list, title, text, BONE)
 	side.custom_minimum_size.x = SIDE_W
-	var button := _text_button(side, "ON" if on else "OFF", 17)
+	var button := _text_button(side, "ON" if on else "OFF", 15)
 	button.name = title.to_pascal_case()
-	button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	button.custom_minimum_size.x = 84
 	button.toggle_mode = true
 	button.button_pressed = on
+	chip(button)  # pressed = ON: its gold edge
 	button.toggled.connect(func(pressed: bool) -> void:
 		button.text = "ON" if pressed else "OFF"
 		set_to.call(pressed)
@@ -2221,10 +2924,16 @@ func _percent(value: float) -> String:
 	return "%d%%" % roundi(value * 100.0)
 
 
+## A section's head: its title in light brass, tracked wide, with the rule running on beside it; the hint under it.
 func _section(list: Control, title: String, hint: String) -> void:
-	_gap(list, 8)
-	_label(list, title, 20, BLOOD)
-	_label(list, hint, 14, DIM, _body).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_gap(list, 12)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 14)
+	list.add_child(head)
+	_label(head, title, 17, BRASS.lightened(0.25), _tracked(_body, 3))
+	rule(head).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if not hint.is_empty():
+		_label(list, hint, 14, DIM, _body).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 ## One framed line of a hub list: optional art (once it exists), the title in `tint`, the text, and a right-hand
@@ -2240,10 +2949,11 @@ func _entry(list: Control, title: String, text: String, tint: Color, art: Textur
 		_image(row, art, TextureRect.STRETCH_KEEP_ASPECT_COVERED).custom_minimum_size = ENTRY_ART
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.add_theme_constant_override("separation", 2)
 	row.add_child(words)
 	_label(words, title, 18, tint)
 	if not text.is_empty():
-		_label(words, text, 15, BONE, _body).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_label(words, text, 15, BONE.darkened(0.08), _body).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var side := VBoxContainer.new()
 	side.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_child(side)
@@ -2259,8 +2969,20 @@ func _entry_style(tint: Color) -> StyleBox:
 		frame.set_content_margin_all(14)
 		frame.modulate_color = tint.lerp(Color.WHITE, 0.5)
 		return frame
-	var style := _panel_style(tint.darkened(0.45), 1)
-	style.set_content_margin_all(12)
+	# Dark glass with a hairline in the entry's colour, thicker down its left edge, and a soft drop.
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.055, 0.035, 0.05, 0.9)
+	style.border_color = Color(tint.darkened(0.25), 0.6)
+	style.set_border_width_all(1)
+	style.border_width_left = 3
+	style.set_corner_radius_all(2)
+	style.shadow_color = Color(0, 0, 0, 0.35)
+	style.shadow_size = 6
+	style.shadow_offset = Vector2(0, 2)
+	style.content_margin_left = 18
+	style.content_margin_right = 16
+	style.content_margin_top = 12
+	style.content_margin_bottom = 12
 	return style
 
 
@@ -2272,11 +2994,12 @@ func _note(side: VBoxContainer, text: String, color: Color) -> void:
 ## A button in an entry's side column, named after what it acts on (focus survives a rebuild).
 func _action(side: VBoxContainer, id: String, text: String, action: Callable) -> Button:
 	side.custom_minimum_size.x = SIDE_W
-	var button := _text_button(side, text, 17)
+	var button := _text_button(side, text, 15)
 	button.name = id
-	button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	button.add_theme_color_override("font_disabled_color", DIM)
+	button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	button.custom_minimum_size.x = 110
 	button.pressed.connect(action)
+	chip(button)
 	return button
 
 
@@ -2330,12 +3053,31 @@ func _label(parent: Node, text: String, font_size: int, color: Color, font: Font
 	return label
 
 
+## Keeps a label inside `width` px of its frame: its font steps down from the size it was made with until the text
+## fits, and again whenever the text changes (names, item names, board lines can be any length).
+func _fit(label: Label, width: float) -> Label:
+	var full := label.get_theme_font_size("font_size")
+	var shrink := func() -> void:
+		var font := label.get_theme_font("font")
+		var font_size := full
+		while font_size > MIN_FONT and font.get_multiline_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+				font_size).x > width:
+			font_size -= 1
+		if font_size != label.get_theme_font_size("font_size"):
+			label.add_theme_font_size_override("font_size", font_size)
+	label.minimum_size_changed.connect(shrink)
+	shrink.call()
+	return label
+
+
 func _text_button(parent: Node, text: String, font_size: int) -> Button:
 	var button := Button.new()
-	button.text = text
+	button.text = TouchControls.keyless(text)
 	button.flat = true
 	button.add_theme_font_override("font", _display)
 	button.add_theme_font_size_override("font_size", font_size)
+	if TouchControls.active():
+		button.custom_minimum_size.y = TouchControls.TAP_HEIGHT
 	for state in ["font_color", "font_pressed_color"]:
 		button.add_theme_color_override(state, BONE)
 	for state in ["font_hover_color", "font_focus_color", "font_hover_pressed_color"]:
@@ -2396,6 +3138,7 @@ func _holder(parent: Node, holder_name: String) -> Control:
 
 
 func _place(node: Control, at: Vector2, extent: Vector2) -> void:
+	node.update_minimum_size()  # a label wrapped after _label added it still holds its one-line width as its minimum
 	node.position = at
 	node.size = extent
 

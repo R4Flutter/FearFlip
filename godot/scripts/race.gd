@@ -370,23 +370,7 @@ static func _who(n: int, token: String) -> String:
 
 ## One request to the server: its JSON answer (a refusal included), or null when it can't be reached or failed.
 static func _call(path: String, body: Variant = null) -> Variant:
-	var tree := Engine.get_main_loop() as SceneTree
-	await tree.process_frame  # never mid-setup: a scene's _ready may have asked
-	var http := HTTPRequest.new()
-	http.timeout = 20.0
-	tree.root.add_child(http)
-	var result: Array = [HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray()]
-	var sent_ok := OK
-	if body == null:  # a plain GET: no headers, so the browser needs no CORS preflight for it
-		sent_ok = http.request(server + path)
-	else:
-		sent_ok = http.request(server + path, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(body))
-	if sent_ok == OK:
-		result = await http.request_completed
-	http.queue_free()
-	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] >= 500:
-		return null
-	return JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())
+	return await Net.fetch_json(server + path, body)
 
 
 static func _first_unix() -> int:

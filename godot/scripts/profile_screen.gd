@@ -1,5 +1,5 @@
 class_name ProfileScreen
-extends Control
+extends SafeArea  # its card and panels hug the edges: clear of a phone's notch
 ## The profile (user, 18 Oct 2026: "like BGMI has"): your card on the left (avatar in its frame, name, FearFlip ID,
 ## level, title and the gear you wear), your body in the middle (the lobby's own, left standing in view: drag it to
 ## turn it round), and your career on the right under OVERVIEW (VERSUS and campaign numbers, your best badges), BADGES
@@ -10,8 +10,8 @@ extends Control
 const ART := "res://assets/images/profile/"
 const TABS: Array[String] = ["OVERVIEW", "BADGES", "STYLE", "RIVALS"]
 ## Your card (left) and your career (right); the body stands between them.
-const CARD := Rect2(24, 72, 300, 452)
-const SIDE := Rect2(776, 72, 480, 600)
+const CARD := Rect2(24, 92, 300, 452)
+const SIDE := Rect2(776, 92, 480, 600)
 const PAD := 12.0
 const TABS_H := 34.0
 const PAGE := Rect2(12, 54, 456, 534)
@@ -20,7 +20,16 @@ const TILE := Vector2(146, 64)
 const BADGE := Vector2(108, 116)  # a two-line name and its progress under the disc
 const CHOICE := Vector2(146, 146)
 const GAP := 8.0
+## An overview section: its heading and two rows of tiles.
+const SECTION_H := 178.0
 const ROW_H := 72.0
+## RIVALS' player search: the FIND button (its height is the bar's), and what shows while there are no finds to list.
+const SEARCH := Vector2(96, 40)
+const LOOKING := "LOOKING..."
+const NOBODY := "NOBODY GOES BY THAT NAME YET"
+const OUT_OF_REACH := "THE PLAYER SEARCH IS OUT OF REACH"
+const NO_SERVER := "PLAYER SEARCH HAS NO SERVER IN THIS BUILD YET"
+const ED_TIP := "Escapes per death: the floors you cleared for every death"
 ## Bronze, silver, gold.
 const TIER_TINTS: Array[Color] = [Color(0.85, 0.52, 0.3), Color(0.82, 0.86, 0.92), Color(1.0, 0.76, 0.28)]
 const LOCKED := Color(0.5, 0.5, 0.54, 0.5)
@@ -41,23 +50,24 @@ var _card: Control
 var _page: Control
 ## The rival RIVALS compares you with ({} shows the list).
 var _rival := {}
+## The last player search: what was asked ("" lists your rivals), what it found, and what to say instead of a list
+## ("" once the finds are in).
+var _query := ""
+var _found: Array[Dictionary] = []
+var _status := ""
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	menu._label(self, "PROFILE", 30, MainMenu.BONE).position = Vector2(CARD.position.x, 18)
-	_card = _plate(CARD, "card_bg.png")
-	var side := _plate(SIDE, "panel_bg.png")
+	super()
+	menu._page_bar(self, "PROFILE", false).pressed.connect(menu._close_screen)
+	_card = _plate(CARD)
+	# The tabs keep to the right edge on a wider screen (a 20:9 phone), as the dashboard's right side does.
+	var side := _plate(Rect2(SIDE.position + Vector2(maxf(size.x - MainMenu.VIEW.x, 0.0), 0.0), SIDE.size))
 	_build_tabs(side)
 	_page = Control.new()
 	_page.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	side.add_child(_page)
 	menu._place(_page, PAGE.position, PAGE.size)
-	var back := menu._text_button(self, "BACK   [ESC]", 20)
-	back.name = "Back"
-	back.position = Vector2(CARD.position.x - 4, 668)
-	back.pressed.connect(menu._close_screen)
 	_refresh()
 
 
@@ -126,7 +136,7 @@ func _fill_card() -> void:
 	bar(menu, _card, Rect2(16, 166, CARD.size.x - 32, 8), at.y, at.z)
 
 	# The gear you wear stands in for an outfit: one body, three lights (the Altar's torch, light and flash).
-	menu._label(_card, "LOADOUT", 16, MainMenu.BLOOD).position = Vector2(16, 188)
+	menu._label(_card, "LOADOUT", 16, MainMenu.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(16, 188)
 	for i in Unlocks.EQUIP_KINDS.size():
 		var kind := Unlocks.EQUIP_KINDS[i]
 		var item := Unlocks.item(MetaState.wearing(kind))
@@ -138,7 +148,8 @@ func _fill_card() -> void:
 		menu._label(_card, item["name"], 15, MainMenu.BONE).position = Vector2(76, y + 20)
 	var altar := menu._text_button(_card, "CHANGE AT THE ALTAR", 14)
 	altar.name = "Altar"
-	altar.position = Vector2(12, 400)
+	MainMenu.chip(altar)
+	menu._place(altar, Vector2(16, 396), Vector2(CARD.size.x - 32, MainMenu.CHIP_H))
 	altar.pressed.connect(func() -> void:
 		menu._close_screen()
 		menu._open_altar())
@@ -146,31 +157,10 @@ func _fill_card() -> void:
 
 ## Your own name (no portal username): typed in place, kept when you leave the field.
 func _name_edit(rect: Rect2) -> void:
-	var edit := LineEdit.new()
+	var edit := _line_edit(_card, Profile.chosen_name, Profile.NAMELESS, Profile.NAME_LENGTH, 20)
 	edit.name = "Name"
-	edit.text = Profile.chosen_name
-	edit.placeholder_text = Profile.NAMELESS
-	edit.max_length = Profile.NAME_LENGTH
 	edit.tooltip_text = "Your name, as your rivals see it"
-	edit.add_theme_font_override("font", menu._display)
-	edit.add_theme_font_size_override("font_size", 20)
-	edit.add_theme_color_override("font_color", MainMenu.BONE)
-	edit.add_theme_color_override("font_placeholder_color", MainMenu.DIM)
-	edit.add_theme_color_override("caret_color", MainMenu.GOLD)
-	var line := StyleBoxFlat.new()
-	line.bg_color = Color.TRANSPARENT
-	line.border_color = Color(MainMenu.BONE, 0.25)
-	line.border_width_bottom = 1
-	edit.add_theme_stylebox_override("normal", line)
-	var focus := line.duplicate() as StyleBoxFlat
-	focus.border_color = MainMenu.GOLD
-	edit.add_theme_stylebox_override("focus", focus)
-	_card.add_child(edit)
 	menu._place(edit, rect.position, rect.size)
-	edit.text_changed.connect(func(text: String) -> void:
-		var caret := edit.caret_column
-		edit.text = text.to_upper()
-		edit.caret_column = caret)
 	edit.text_submitted.connect(func(_text: String) -> void: edit.release_focus())
 	edit.focus_exited.connect(func() -> void:
 		Profile.rename(edit.text)
@@ -206,13 +196,18 @@ func _level_badge(parent: Control, at: Vector2) -> void:
 
 func _build_tabs(side: Control) -> void:
 	var bar := PanelContainer.new()
-	bar.add_theme_stylebox_override("panel", menu._panel_style(MainMenu.PANEL_BORDER, 1))
+	var strip := StyleBoxFlat.new()
+	strip.bg_color = Color(0, 0, 0, 0.35)
+	strip.border_color = Color(MainMenu.BRASS, 0.3)
+	strip.border_width_bottom = 1
+	strip.set_content_margin_all(2)
+	bar.add_theme_stylebox_override("panel", strip)
 	side.add_child(bar)
 	menu._place(bar, Vector2(PAD, PAD), Vector2(PAGE.size.x, TABS_H))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 0)
 	bar.add_child(row)
-	for i in TABS.size():
+	for i in TABS.size() - (0 if _online() else 1):  # RIVALS (search, invite) needs the relay
 		var tab := Button.new()
 		tab.name = TABS[i].capitalize() + "Tab"
 		tab.text = TABS[i]
@@ -230,10 +225,10 @@ func _paint_tabs() -> void:
 	for i in _tabs.size():
 		var on := i == _tab
 		var line := StyleBoxFlat.new()
-		line.bg_color = Color(MainMenu.GOLD, 0.16) if on else Color.TRANSPARENT
+		line.bg_color = Color(MainMenu.GOLD, 0.12) if on else Color.TRANSPARENT
 		line.border_color = MainMenu.GOLD
 		line.border_width_bottom = 2 if on else 0
-		line.set_corner_radius_all(6)
+		line.set_corner_radius_all(1)
 		var hover := line.duplicate() as StyleBoxFlat
 		if not on:
 			hover.bg_color = Color(MainMenu.BONE, 0.07)
@@ -247,19 +242,30 @@ func _paint_tabs() -> void:
 
 
 func _fill_overview() -> void:
-	var matches := MetaState.stat("vs_matches")
-	_heading(_page, 0, "VERSUS", "%d ROUNDS PLAYED" % MetaState.stat("vs_rounds"))
-	_tiles(_page, 28, [["MATCHES", str(matches)], ["WINS", str(MetaState.stat("vs_wins"))],
-			["WIN RATE", Profile.rate(MetaState.stat("vs_wins"), matches)], ["ESCAPES", str(MetaState.stat("vs_escapes"))],
-			["DEVIL WINS", str(MetaState.stat("vs_devil_wins"))], ["RIVALS MET", str(Profile.rivals.size())]])
-	_heading(_page, 178, "CAMPAIGN", "")
-	_tiles(_page, 206, [["BEST FLOOR", str(RunState.best_floor)], ["FLOORS CLEARED", str(MetaState.stat("floors"))],
-			["KEYS FOUND", str(MetaState.stat("sigils"))], ["CLOSE CALLS", str(MetaState.stat("close_calls"))],
-			["S GRADES", str(MetaState.stat("grade_s"))], ["DEATHS", str(MetaState.stat("deaths"))]])
+	var y := 0.0
+	if _online():  # no VERSUS in a build without the relay: the campaign leads
+		var matches := MetaState.stat("vs_matches")
+		_heading(_page, y, "VERSUS", "%d ROUNDS PLAYED" % MetaState.stat("vs_rounds"))
+		_tiles(_page, y + 28, [["MATCHES", str(matches)], ["WINS", str(MetaState.stat("vs_wins"))],
+				["WIN RATE", Profile.rate(MetaState.stat("vs_wins"), matches)], ["ESCAPES", str(MetaState.stat("vs_escapes"))],
+				["DEVIL WINS", str(MetaState.stat("vs_devil_wins"))], ["RIVALS MET", str(Profile.rivals.size())]])
+		y += SECTION_H
+	# E/D leads, beside the two numbers it's made of (as K/D sits by kills and deaths); S grades go up into the heading.
+	var floors := MetaState.stat("floors")
+	var deaths := MetaState.stat("deaths")
+	_heading(_page, y, "CAMPAIGN", "%d S GRADES" % MetaState.stat("grade_s"))
+	_tiles(_page, y + 28, [["E/D RATIO", Profile.ratio_text(Profile.escape_ratio({"floors": floors, "deaths": deaths})), ED_TIP],
+			["FLOORS CLEARED", str(floors)], ["DEATHS", str(deaths)], ["BEST FLOOR", str(RunState.best_floor)],
+			["KEYS FOUND", str(MetaState.stat("sigils"))], ["CLOSE CALLS", str(MetaState.stat("close_calls"))]])
 	var best := Profile.showcase()
-	_heading(_page, 356, "SHOWCASE", "YOUR BEST BADGES" if not best.is_empty() else "EARN A BADGE AND IT SHOWS HERE")
+	_heading(_page, y + SECTION_H, "SHOWCASE", "YOUR BEST BADGES" if not best.is_empty() else "EARN A BADGE AND IT SHOWS HERE")
 	for i in best.size():
-		_badge(_page, Vector2(TILE.x, BADGE.y), best[i]).position = Vector2(i * (TILE.x + GAP), 386)
+		_badge(_page, Vector2(TILE.x, BADGE.y), best[i]).position = Vector2(i * (TILE.x + GAP), y + SECTION_H + 30)
+
+
+## VERSUS, rivals and the player search all live on the relay; a build without one leaves them out.
+static func _online() -> bool:
+	return not Net.server().is_empty()
 
 
 func _fill_badges() -> void:
@@ -328,39 +334,110 @@ func _wear(kind: String, entry_id: String) -> void:
 
 
 func _fill_rivals() -> void:
+	_search_bar()
+	if not _query.is_empty():
+		_fill_found()
+		return
+	var top := SEARCH.y + GAP
 	var invite := _framed_button(_page, "Invite", Vector2(PAGE.size.x, 60), MainMenu.GOLD)
+	invite.position.y = top
 	invite.pressed.connect(_invite)
 	menu._label(invite, "INVITE A FRIEND", 22, MainMenu.GOLD).position = Vector2(16, 6)
 	menu._label(invite, "A VERSUS ROOM FOR THE TWO OF YOU: SEND THEM ITS CODE", 11, MainMenu.BONE).position = Vector2(17, 36)
-	_heading(_page, 76, "RIVALS  ·  %d" % Profile.rivals.size(), "THE LAST %d YOU FACED" % Profile.MAX_RIVALS)
+	_heading(_page, top + 76, "RIVALS  ·  %d" % Profile.rivals.size(), "THE LAST %d YOU FACED" % Profile.MAX_RIVALS)
 	if Profile.rivals.is_empty():
 		var hint := menu._label(_page, "Nobody yet. Play VERSUS with a friend: whoever you face shows up here, with your record against them.",
 				15, MainMenu.BONE, menu._body)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		menu._place(hint, Vector2(0, 110), Vector2(PAGE.size.x, 0))
+		menu._place(hint, Vector2(0, top + 110), Vector2(PAGE.size.x, 0))
 		return
-	var list := VBoxContainer.new()
-	list.add_theme_constant_override("separation", int(GAP))
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scroll(106).add_child(list)
+	var list := _list(top + 106)
 	for rival: Dictionary in Profile.rivals:
-		var row := _framed_button(list, "Rival_%s" % rival["id"], Vector2(PAGE.size.x - 12, ROW_H), MainMenu.PANEL_BORDER)
-		row.pressed.connect(func() -> void:
-			_rival = rival
-			_show_tab(3))
-		framed_avatar(menu, row, Vector2(8, 8), 56, rival["avatar"], rival["frame"])
-		menu._label(row, _rival_name(rival), 16, MainMenu.BONE).position = Vector2(76, 10)
-		menu._label(row, "LV %d  ·  %s" % [rival["level"], Profile.find("title", rival["title"])["name"]], 11,
-				MainMenu.DIM).position = Vector2(77, 38)
 		var record := "W %d  L %d" % [rival.get("won", 0), rival.get("lost", 0)]
 		if rival.get("drawn", 0) > 0:
 			record += "  D %d" % rival["drawn"]
-		var score := menu._label(row, record, 16, MainMenu.GOLD if rival.get("won", 0) > rival.get("lost", 0) else MainMenu.BONE)
-		score.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		menu._place(score, Vector2(0, 10), Vector2(row.custom_minimum_size.x - 14, 0))
-		var compare := menu._label(row, "COMPARE", 11, MainMenu.DIM)
-		compare.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		menu._place(compare, Vector2(0, 40), Vector2(row.custom_minimum_size.x - 14, 0))
+		var row := _player_row(list, "Rival_%s" % rival["id"], rival, record, rival.get("won", 0) > rival.get("lost", 0), "COMPARE")
+		row.pressed.connect(func() -> void:
+			_rival = rival
+			_show_tab(3))
+
+
+## FIND A PLAYER over your rivals (user, 20 Oct 2026: "people can search players by their username"): a name, how it
+## starts, or a FearFlip ID, looked up in the player directory on Enter or FIND.
+func _search_bar() -> void:
+	var edit := _line_edit(_page, _query, "FIND A PLAYER  ·  NAME OR FF-ID", Versus.MAX_NAME, 18)
+	edit.name = "Search"
+	menu._place(edit, Vector2.ZERO, Vector2(PAGE.size.x - SEARCH.x - GAP, SEARCH.y))
+	edit.text_submitted.connect(_search)
+	var go := _framed_button(_page, "Find", SEARCH, MainMenu.GOLD)
+	go.position.x = PAGE.size.x - SEARCH.x
+	go.pressed.connect(func() -> void: _search(edit.text))
+	var word := menu._label(go, "FIND", 16, MainMenu.GOLD)
+	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	word.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	menu._place(word, Vector2.ZERO, SEARCH)
+
+
+## A search from the bar; its finds come to _show_found. An empty one lists your rivals again.
+func _search(text: String) -> void:
+	_query = text.strip_edges().to_upper()
+	_found.clear()
+	_status = ""
+	_rival = {}
+	if not _query.is_empty():
+		_status = LOOKING if not Net.http_server().is_empty() else NO_SERVER
+	if _status == LOOKING:
+		Profile.search(_query, _show_found.bind(_query))
+	_show_tab(3)
+	_focus_found()
+
+
+## The finds for `asked`, listed while RIVALS still shows that search (an answer to an older one is dropped).
+func _show_found(found: Variant, asked: String) -> void:
+	if asked != _query:
+		return
+	_found.assign(found if found is Array else [])
+	_status = OUT_OF_REACH if found == null else (NOBODY if _found.is_empty() else "")
+	if _tab == 3 and _rival.is_empty():
+		_show_tab(3)
+		_focus_found()
+
+
+## The last search's finds, each with its E/D (pressed: compared with you), or why there are none.
+func _fill_found() -> void:
+	var top := SEARCH.y + GAP
+	_heading(_page, top, "FOUND  ·  %d" % _found.size() if _status.is_empty() else "FIND A PLAYER", "")
+	var rivals := menu._text_button(_page, "YOUR RIVALS", 13)
+	rivals.name = "YourRivals"
+	rivals.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	menu._place(rivals, Vector2(PAGE.size.x - 160, top - 4), Vector2(160, 30))
+	rivals.pressed.connect(_search.bind(""))
+	if not _status.is_empty():
+		var line := menu._label(_page, _status, 15, MainMenu.BONE, menu._body)
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		menu._place(line, Vector2(0, top + 36), Vector2(PAGE.size.x, 0))
+		return
+	var list := _list(top + 32)
+	for card: Dictionary in _found:
+		var me: bool = card["id"] == Profile.id
+		var row := _player_row(list, "Found_%s" % card["id"], card, "E/D " + Profile.ratio_text(Profile.escape_ratio(card)),
+				false, "YOU" if me else "COMPARE")
+		row.pressed.connect(_select.bind(0) if me else _compare.bind(card))
+
+
+## A find compared with you; if you've met them in VERSUS, your record against them comes along.
+func _compare(card: Dictionary) -> void:
+	_rival = card
+	for rival in Profile.rivals:
+		if rival["id"] == card["id"]:
+			_rival = rival.merged(card, true)
+	_show_tab(3)
+
+
+## The first find in focus, else FIND (after the page was built again).
+func _focus_found() -> void:
+	var first := _page.find_child("Found_*", true, false) as Control
+	(first if first != null else _page.get_node("Find") as Control).grab_focus()
 
 
 ## You and a rival side by side, the better of each pair in gold, your record against them above.
@@ -379,17 +456,18 @@ func _fill_compare() -> void:
 	var versus := menu._label(_page, "VS", 22, MainMenu.BLOOD)
 	versus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu._place(versus, Vector2(0, 16), Vector2(width, 0))
-	var record := menu._label(_page, "YOUR RECORD AGAINST THEM  ·  W %d  L %d  D %d" % [rival.get("won", 0), rival.get("lost", 0),
-			rival.get("drawn", 0)], 12, MainMenu.BONE)
+	var met := "YOUR RECORD AGAINST THEM  ·  W %d  L %d  D %d" % [rival.get("won", 0), rival.get("lost", 0), rival.get("drawn", 0)]
+	var record := menu._label(_page, met if rival.has("met") else "YOU HAVEN'T MET IN VERSUS YET", 12, MainMenu.BONE)
 	record.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu._place(record, Vector2(0, 80), Vector2(width, 0))
 	var rows := [["LEVEL", "level"], ["MATCHES", "vs_matches"], ["WINS", "vs_wins"], ["WIN RATE", ""], ["ESCAPES", "vs_escapes"],
-			["DEVIL WINS", "vs_devil_wins"], ["BEST FLOOR", "best_floor"], ["FLOORS CLEARED", "floors"], ["TIME PLAYED", "minutes"]]
+			["DEVIL WINS", "vs_devil_wins"], ["BEST FLOOR", "best_floor"], ["FLOORS CLEARED", "floors"], ["E/D RATIO", ""],
+			["TIME PLAYED", "minutes"]]
 	for i in rows.size():
 		var y := 112.0 + i * 38.0
 		var caption: String = rows[i][0]
-		var mine := _win_rate(me) if caption == "WIN RATE" else int(me[rows[i][1]])
-		var theirs := _win_rate(rival) if caption == "WIN RATE" else int(rival.get(rows[i][1], 0))
+		var mine := _value(caption, me, rows[i][1])
+		var theirs := _value(caption, rival, rows[i][1])
 		var strip := Panel.new()
 		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		strip.add_theme_stylebox_override("panel", menu._panel_style(Color(MainMenu.PANEL_BORDER, 0.5), 1))
@@ -402,7 +480,7 @@ func _fill_compare() -> void:
 		var right := menu._label(strip, _shown(caption, theirs), 16, MainMenu.GOLD if theirs > mine else MainMenu.BONE)
 		right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		menu._place(right, Vector2(0, 3), Vector2(width - 12, 0))
-	var back := menu._text_button(_page, "ALL RIVALS", 15)
+	var back := menu._text_button(_page, "ALL RIVALS" if _query.is_empty() else "BACK", 15)
 	back.name = "AllRivals"
 	back.position = Vector2(-4, PAGE.size.y - 30)
 	back.pressed.connect(_select.bind(3))
@@ -420,11 +498,23 @@ func _win_rate(card: Dictionary) -> int:
 	return roundi(100.0 * int(card.get("vs_wins", 0)) / matches) if matches > 0 else -1
 
 
+## A compared row's number, below 0 when it isn't known: the win rate in whole percent, E/D in hundredths, else the
+## count.
+func _value(caption: String, card: Dictionary, key: String) -> int:
+	if caption == "WIN RATE":
+		return _win_rate(card)
+	if caption == "E/D RATIO":
+		return roundi(100.0 * Profile.escape_ratio(card))
+	return int(card.get(key, 0))
+
+
 func _shown(caption: String, value: int) -> String:
 	if value < 0:
 		return "-"
 	if caption == "WIN RATE":
 		return "%d%%" % value
+	if caption == "E/D RATIO":
+		return "%.2f" % (value / 100.0)
 	if caption == "TIME PLAYED":
 		return menu._span(value * 60.0)
 	return str(value)
@@ -440,44 +530,50 @@ func _invite() -> void:
 
 # --- Pieces -------------------------------------------------------------------------------------------------------
 
-## A side's plate: its picture at its own shape once it exists, else the menu's dark panel. Returns the holder that
-## takes the side's contents.
-func _plate(rect: Rect2, art: String) -> Control:
+## A side's plate: the UI kit's framed card (a little see-through, so the lobby glows behind it) with its corners. The
+## delivered card_bg/panel_bg frames are drawn too ornate for panels full of numbers: stretched to fit, their spikes and
+## drapes ran over the words (user, 24 Oct 2026: no weird UI), so the ornament lives on the corners now.
+func _plate(rect: Rect2) -> Control:
 	var plate := Panel.new()
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var texture := Art.tex(ART + art)
-	plate.add_theme_stylebox_override("panel", StyleBoxEmpty.new() if texture != null else menu._panel_style(MainMenu.PANEL_BORDER, 1))
+	var style := MainMenu.card_style()
+	style.bg_color.a = 0.86
+	plate.add_theme_stylebox_override("panel", style)
 	add_child(plate)
 	menu._place(plate, rect.position, rect.size)
-	if texture != null:
-		menu._image(plate, texture, TextureRect.STRETCH_SCALE, true)
+	MainMenu.corners(self, plate)
 	return menu._holder(plate, "Contents")
 
 
 func _heading(parent: Control, y: float, title: String, hint: String) -> void:
-	menu._label(parent, title, 18, MainMenu.BLOOD).position = Vector2(0, y)
+	menu._label(parent, title, 16, MainMenu.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(0, y)
 	var right := menu._label(parent, hint, 11, MainMenu.DIM)
 	right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	menu._place(right, Vector2(0, y + 7), Vector2(PAGE.size.x, 0))
 
 
-## Numbers in rows of three, [caption, value] each: the value large over its caption, on stat_tile.png once it exists.
+## Numbers in rows of three, [caption, value] each (a third entry: what pointing at it says): the value large over its
+## caption, on stat_tile.png once it exists.
 func _tiles(parent: Control, y: float, numbers: Array) -> void:
 	var art := Art.tex(ART + "stat_tile.png")
 	for i in numbers.size():
 		var tile := Panel.new()
 		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if numbers[i].size() > 2:
+			tile.tooltip_text = numbers[i][2]
+			tile.mouse_filter = Control.MOUSE_FILTER_PASS
 		tile.add_theme_stylebox_override("panel", StyleBoxEmpty.new() if art != null else menu._panel_style(MainMenu.PANEL_BORDER, 1))
 		parent.add_child(tile)
 		menu._place(tile, Vector2((i % 3) * (TILE.x + GAP), y + floori(i / 3.0) * (TILE.y + GAP)), TILE)
 		if art != null:
 			menu._image(tile, art, TextureRect.STRETCH_SCALE, true)
-		var value := menu._label(tile, numbers[i][1], 24, MainMenu.BONE)
+		# Both inside stat_tile.png's dark panel (y 17-46 of the tile), clear of its ornate border.
+		var value := menu._label(tile, numbers[i][1], 20, MainMenu.BONE)
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		menu._place(value, Vector2(0, 4), Vector2(TILE.x, 0))
-		var caption := menu._label(tile, numbers[i][0], 11, MainMenu.DIM)
+		menu._place(value, Vector2(0, 11), Vector2(TILE.x, 0))
+		var caption := menu._fit(menu._label(tile, numbers[i][0], 10, MainMenu.DIM), TILE.x - 36)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		menu._place(caption, Vector2(0, 42), Vector2(TILE.x, 0))
+		menu._place(caption, Vector2(0, 33), Vector2(TILE.x, 0))
 
 
 ## A badge `extent` in size: badge_<family>.png (else its glyph) on a disc ringed in its tier's colour, its name, and
@@ -541,10 +637,62 @@ func _framed_button(parent: Control, id: String, extent: Vector2, edge: Color) -
 	return button
 
 
+## A player in a list (a rival, or a find): their face, name, level and title, and `score` on the right (gold when
+## `lead`) over `action`.
+func _player_row(list: Control, node_name: String, card: Dictionary, score: String, lead: bool, action: String) -> Button:
+	var row := _framed_button(list, node_name, Vector2(PAGE.size.x - 12, ROW_H), MainMenu.PANEL_BORDER)
+	framed_avatar(menu, row, Vector2(8, 8), 56, card["avatar"], card["frame"])
+	menu._label(row, _rival_name(card), 16, MainMenu.BONE).position = Vector2(76, 10)
+	menu._label(row, "LV %d  ·  %s" % [card["level"], Profile.find("title", card["title"])["name"]], 11,
+			MainMenu.DIM).position = Vector2(77, 38)
+	for line: Array in [[score, 16, MainMenu.GOLD if lead else MainMenu.BONE, 10.0], [action, 11, MainMenu.DIM, 40.0]]:
+		var label := menu._label(row, line[0], line[1], line[2])
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		menu._place(label, Vector2(0, line[3]), Vector2(row.custom_minimum_size.x - 14, 0))
+	return row
+
+
+## A line to type on, underlined faintly and gold while you type, in upper case as names are kept.
+func _line_edit(parent: Control, text: String, placeholder: String, longest: int, font_size: int) -> LineEdit:
+	var edit := LineEdit.new()
+	edit.text = text
+	edit.placeholder_text = placeholder
+	edit.max_length = longest
+	edit.add_theme_font_override("font", menu._display)
+	edit.add_theme_font_size_override("font_size", font_size)
+	edit.add_theme_color_override("font_color", MainMenu.BONE)
+	edit.add_theme_color_override("font_placeholder_color", MainMenu.DIM)
+	edit.add_theme_color_override("caret_color", MainMenu.GOLD)
+	var line := StyleBoxFlat.new()
+	line.bg_color = Color.TRANSPARENT
+	line.border_color = Color(MainMenu.BONE, 0.25)
+	line.border_width_bottom = 1
+	edit.add_theme_stylebox_override("normal", line)
+	var focus := line.duplicate() as StyleBoxFlat
+	focus.border_color = MainMenu.GOLD
+	edit.add_theme_stylebox_override("focus", focus)
+	parent.add_child(edit)
+	edit.text_changed.connect(func(typed: String) -> void:
+		var caret := edit.caret_column
+		edit.text = typed.to_upper()
+		edit.caret_column = caret)
+	return edit
+
+
+## A scrolling column of rows, from `y` down.
+func _list(y: float) -> VBoxContainer:
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", int(GAP))
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll(y).add_child(list)
+	return list
+
+
 func _scroll(y: float) -> ScrollContainer:
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
+	MainMenu.scroll_bar(scroll)
 	_page.add_child(scroll)
 	menu._place(scroll, Vector2(0, y), Vector2(PAGE.size.x, PAGE.size.y - y))
 	return scroll

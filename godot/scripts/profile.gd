@@ -49,11 +49,16 @@ const STYLE := {
 		{"id": "the_escaped", "name": "THE ESCAPED", "stat": "clears_act_5", "goal": 1, "need": "CLEAR ACT V"},
 	],
 }
-## VERSUS's CARD after its type, by name: what a rival sees of you.
+## VERSUS's CARD after its type, by name: what a rival sees of you, and anyone who finds you in the player directory.
 const CARD_KEYS: Array[String] = ["id", "level", "title", "frame", "avatar", "vs_matches", "vs_wins", "vs_escapes",
-		"vs_devil_wins", "best_floor", "floors", "minutes"]
+		"vs_devil_wins", "best_floor", "floors", "minutes", "deaths"]
 
 static var id := ""
+## Your key to your card in the player directory (server/versus Directory): 16 random bytes in hex, minted once. The
+## directory keeps an ID for the game whose key put it up first.
+static var secret := ""
+## The card last put up there (its JSON), so the same card isn't sent twice.
+static var _published := ""
 ## Your own pick (guests and off the web); a portal username wins over it.
 static var chosen_name := ""
 ## The CrazyGames username once the menu fetched it ("" for a guest or off the web).
@@ -67,30 +72,34 @@ static var play_time := 0.0
 static var rivals: Array[Dictionary] = []
 
 
-## Read with the rest of profile.cfg (MetaState.load_profile). True for a new profile that just got its ID: the caller
-## saves at once, so the ID never changes before the first save.
+## Read with the rest of profile.cfg (MetaState.load_profile). True for a profile that just got its ID or its directory
+## key: the caller saves at once, so neither changes before the first save.
 static func load_state(cfg: ConfigFile) -> bool:
 	id = cfg.get_value("profile", "id", "")
+	secret = cfg.get_value("profile", "secret", "")
 	chosen_name = clean_name(cfg.get_value("profile", "name", ""))
 	worn = cfg.get_value("profile", "worn", {})
 	play_time = cfg.get_value("profile", "play_time", 0.0)
 	rivals.assign(cfg.get_value("profile", "rivals", []))
-	if not id.is_empty():
-		return false
-	id = new_id()
-	return true
+	var minted := id.is_empty() or secret.is_empty()
+	if id.is_empty():
+		id = new_id()
+	if secret.is_empty():
+		secret = Crypto.new().generate_random_bytes(16).hex_encode()
+	return minted
 
 
 static func save_state(cfg: ConfigFile) -> void:
 	cfg.set_value("profile", "id", id)
+	cfg.set_value("profile", "secret", secret)
 	cfg.set_value("profile", "name", chosen_name)
 	cfg.set_value("profile", "worn", worn)
 	cfg.set_value("profile", "play_time", play_time)
 	cfg.set_value("profile", "rivals", rivals)
 
 
-## "FF-" and six digits, minted once per profile.
-# ponytail: random and never checked against anyone else's (no account server); a clash only merges two rivals' records.
+## "FF-" and six digits, minted once per profile. Random: the player directory turns away an ID another game put up
+## first, and publish() mints a new one then.
 static func new_id() -> String:
 	return "FF-%06d" % randi_range(0, 999999)
 
@@ -198,6 +207,18 @@ static func rate(part: int, whole: int) -> String:
 	return "%d%%" % roundi(100.0 * part / whole) if whole > 0 else "-"
 
 
+## E/D, escapes per death: the campaign's K/D (user, 20 Oct 2026: "like BGMI has K/D"), floors cleared for every
+## death, each floor counting in full until the first death as K/D counts each kill. -1 for a card from before deaths
+## were on it.
+static func escape_ratio(fields: Dictionary) -> float:
+	return float(fields.get("floors", 0)) / maxi(int(fields["deaths"]), 1) if fields.has("deaths") else -1.0
+
+
+## "1.85", or "-" for none.
+static func ratio_text(ratio: float) -> String:
+	return "%.2f" % ratio if ratio >= 0.0 else "-"
+
+
 # --- Badges -------------------------------------------------------------------------------------------------------
 
 ## Badges are the challenges (Unlocks.CHALLENGES), earned once their count gets there.
@@ -265,7 +286,8 @@ static func note_round(ran: bool, result: int) -> Array[String]:
 static func card() -> Array:
 	return [Versus.CARD, id, level(), wearing("title")["id"], wearing("frame")["id"], wearing("avatar")["id"],
 			MetaState.stat("vs_matches"), MetaState.stat("vs_wins"), MetaState.stat("vs_escapes"),
-			MetaState.stat("vs_devil_wins"), RunState.best_floor, MetaState.stat("floors"), floori(play_time / 60.0)]
+			MetaState.stat("vs_devil_wins"), RunState.best_floor, MetaState.stat("floors"), floori(play_time / 60.0),
+			MetaState.stat("deaths")]
 
 
 ## A CARD's fields by name (CARD_KEYS).
@@ -295,3 +317,54 @@ static func meet(fields: Dictionary, rival_name: String) -> void:
 	kept.resize(mini(kept.size(), MAX_RIVALS))
 	rivals = kept
 	MetaState.save()
+
+
+# --- The player directory -----------------------------------------------------------------------------------------
+
+## Your card up in the player directory (server/versus Directory) as the dashboard paints it, for anyone to find by
+## name (MainMenu._paint_profile_card). Sent only when it changed; offline, the next paint tries again. An ID the
+## directory says is another game's (both minted the same one) is swapped for a new one, which the next paint puts up.
+static func publish() -> void:
+	var fields := read_card(card())
+	fields.erase("id")
+	var body := {"id": id, "secret": secret, "name": wire_name(), "card": fields}
+	var sending := JSON.stringify(body)
+	if Net.http_server().is_empty() or sending == _published:
+		return
+	_published = sending
+	var answer: Variant = await Net.fetch_json(Net.http_server() + "/player", body)
+	if answer is Dictionary and answer.get("ok", false):
+		return
+	_published = ""
+	if answer is Dictionary and answer.get("error", "") == "taken":
+		id = new_id()
+		MetaState.save()
+
+
+## The players whose name starts with `text`, or the one with that FearFlip ID: `done` gets their cards (found()), or
+## null when the directory can't be reached.
+static func search(text: String, done: Callable) -> void:
+	var answer: Variant = await Net.fetch_json(Net.http_server() + "/players?q=" + text.uri_encode())
+	if done.is_valid():
+		done.call(found(answer))
+
+
+## A search's answer as cards shaped like rivals': every CARD_KEYS field as the wire types it (JSON hands numbers back
+## as floats), the name, and no card without an ID. null when it isn't an answer.
+static func found(answer: Variant) -> Variant:
+	if not answer is Dictionary or not answer.get("players") is Array:
+		return null
+	var shape: Array = Versus.SHAPES[Versus.CARD]
+	var cards: Array[Dictionary] = []
+	for entry: Variant in answer["players"]:
+		if not entry is Dictionary or not entry.get("id") is String:
+			continue
+		var fields := {"name": str(entry.get("name", ""))}
+		for i in CARD_KEYS.size():
+			var value: Variant = entry.get(CARD_KEYS[i])
+			if shape[i] == TYPE_STRING:
+				fields[CARD_KEYS[i]] = value if value is String else ""
+			else:
+				fields[CARD_KEYS[i]] = int(value) if value is float or value is int else 0
+		cards.append(fields)
+	return cards

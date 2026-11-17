@@ -361,3 +361,27 @@ func _mouse(at: Vector2, down: bool) -> InputEventMouseButton:
 
 func _texts(root: Node) -> Array:
 	return root.find_children("*", "Label", true, false).map(func(label: Label) -> String: return label.text)
+
+
+## VERSUS's room (user, 15 Nov 2026): a friend coming in starts nothing by itself; the host's big button turns to PLAY,
+## the Devil's plate is theirs, and if they go the room waits for the next one.
+func test_room_waits_for_the_host_to_press_play() -> void:
+	var menu := _spawn_menu(1)
+	Versus.reset()
+	Versus.host = true
+	Net.code = "K7QMX"
+	Net.problem = ""
+	Net.peer_here = true
+	Net._inbox.append([Versus.HELLO, Versus.PROTOCOL, "RustyCake"])
+	menu._tick_versus_room()
+	var word := menu._versus_play.find_children("*", "Label", true, false)[0] as Label
+	assert_false(menu._versus_starting, "the old room dealt the match on HELLO")
+	assert_eq(word.text, "PLAY")
+	assert_true(menu._plates.has_node("Plate1"))
+	Net.peer_here = false
+	Net._inbox.append([Versus.PEER_LEFT])
+	menu._tick_versus_room()
+	assert_eq(word.text, "INVITE")
+	assert_false(menu._friend_in)
+	Net.leave()
+	Versus.reset()

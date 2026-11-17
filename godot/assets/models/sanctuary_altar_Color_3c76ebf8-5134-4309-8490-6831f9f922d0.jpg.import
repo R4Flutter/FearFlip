@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ckmblo3cpuxrs"
 path.s3tc="res://.godot/imported/sanctuary_altar_Color_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-816e63facd1abcaef8203df25e72f9e5.s3tc.ctex"
+path.etc2="res://.godot/imported/sanctuary_altar_Color_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-816e63facd1abcaef8203df25e72f9e5.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/sanctuary_altar_Color_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg"
-dest_files=["res://.godot/imported/sanctuary_altar_Color_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-816e63facd1abcaef8203df25e72f9e5.s3tc.ctex"]
+dest_files=["res://.godot/imported/sanctuary_altar_Color_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-816e63facd1abcaef8203df25e72f9e5.s3tc.ctex", "res://.godot/imported/sanctuary_altar_Color_3c76ebf8-5134-4309-8490-6831f9f922d0.jpg-816e63facd1abcaef8203df25e72f9e5.etc2.ctex"]
 
 [params]
 

@@ -79,6 +79,7 @@ const FLASH_STUN_TILES := 6
 ## An act's ending (Lore) the first time its Gate falls; the art is optional (prompt in assets/images/menu/PROMPTS.md).
 const ENDING_ART := "res://assets/images/menu/ending_bg.png"
 const ENDING_WIDTH := 720.0
+const ENDING_LETTERBOX := 56.0
 ## Fear Shards on the HUD: a counter under the keys; every "+3" pops in a line below it (stacking when
 ## several land at once), drifts up and fades.
 const SHARD_COLOR := Color(0.78, 0.62, 1.0)
@@ -125,6 +126,10 @@ const RESTART_ARM_TIME := 2.5
 ## Optional art (plans/06 P1 prompts in assets/images/menu/PROMPTS.md); without it the words stand alone.
 const ACT_CLEARED_ART := "res://assets/images/menu/act_cleared_burst.png"
 const GOLD := Color(1.0, 0.78, 0.3)
+## The centre messages in warm bone, and the quieter words (the pause hint, a key's job) in ash: the UI kit's palette
+## (user, 24 Oct 2026: top-tier UI), not the old mint green and steel blue.
+const MESSAGE_COLOR := Color(0.97, 0.91, 0.8)
+const QUIET_COLOR := Color(0.74, 0.69, 0.64, 0.9)
 const OMEN_COLOR := Color(0.75, 0.6, 1.0, 0.9)
 const PICK_TITLES := {
 	"curse": "TEMPT A CURSE?  ·  MORE SHARDS ON EVERY FLOOR OF THIS RUN",
@@ -248,6 +253,23 @@ const FLIP_BLOCKED := Color(1.0, 0.3, 0.25)
 const NIGHTMARE_OVERLAY_ALPHA := Vector2(0.35, 0.9)
 const HINTS := [["WASD", "MOVE"], ["SHIFT", "SPRINT"], ["F", "FLASHLIGHT"], ["M", "MAP"],
 		["ESC", "PAUSE"], ["R R", "RESTART ACT"]]
+## hud/hint_icons.png (3x2 sheet of 256 px cells): the icon that replaces each hint's word.
+const HINT_CELLS := {"MOVE": 0, "SPRINT": 1, "CHARGE": 1, "FLASHLIGHT": 2, "MAP": 3, "PAUSE": 4, "MENU": 4,
+		"RESTART ACT": 5, "RUN IT AGAIN": 5}
+const HINT_ICON := Vector2(46, 34)
+## Picture titles over a centre message (hud/title_<id>.png); until one exists its words open the message.
+const TITLE_WORDS := {"floor_cleared": "FLOOR CLEARED", "act_cleared": "ACT CLEARED", "keys_found": "ALL KEYS FOUND"}
+const TITLE_SIZE := Vector2(520, 170)
+## The floor's title card (_show_floor_card): its width, top, how long it holds, and each stroke of its rule.
+const FLOOR_CARD_W := 900.0
+const FLOOR_CARD_TOP := 120.0
+const FLOOR_CARD_HOLD := 2.4
+const FLOOR_RULE_W := 190.0
+## The pause card's setting sliders (_pause_settings), beside their words, inside the buttons' width.
+const PAUSE_SLIDER_W := 200.0
+const MESSAGE_TOP := 90.0
+## A pop's picture (Close Call badge, grade medallion) beside its number.
+const POP_BADGE := 34.0
 
 const PLAYER_MODEL = preload("res://assets/character/character2withrig.glb")
 const DEVIL_MODEL = preload("res://assets/character/skleton_added_devil.glb")
@@ -369,6 +391,8 @@ var race_breach: Array = []
 var race_ghost: RaceGhost
 ## A VERSUS round's glue (plans/12), on both players' machines; null on every other floor.
 var versus: VersusMatch
+## The tutorial's coach on its HUD (RunState.start_tutorial); null on every other floor.
+var tutorial: Tutorial
 var rival_ghost: RaceGhost
 var _tape_clock := 0.0
 var _replay_time := 0.0
@@ -484,6 +508,8 @@ var gait_speed := 0.0
 var map_w := 0.0
 ## Shown while a closed box is in reach (_box_in_reach).
 var open_prompt: TextureRect
+## The stick, the look drag and the buttons on a phone (TouchControls.active()); null elsewhere.
+var touch_controls: TouchControls
 var exit_open := false
 var env: Environment
 var world_lights: Array[OmniLight3D] = []
@@ -514,7 +540,13 @@ var stamina_bar: ProgressBar
 var flip_label: Label
 var chest_icon: TextureRect
 var state_label: Label
+var title_art: TextureRect
+var floor_card: Control
+## The rule cards this floor was built with, flashed after its title card (_flash_floor_cards).
+var shown_cards: Array = []
 var warning_label: Label
+## What the Flipping Time countdown says before its seconds ("" once title_flipping_time.png says it).
+var warning_words := "FLIPPING TIME  "
 var flash_rect: ColorRect
 var calm_player: AudioStreamPlayer
 var intense_player: AudioStreamPlayer
@@ -560,6 +592,8 @@ func _ready() -> void:
 			RunState.start_daily(true)
 		elif RunState.run_over and RunState.is_race():
 			RunState.start_race()
+		elif RunState.run_over and RunState.is_tutorial():
+			RunState.start_tutorial()
 		elif RunState.run_over:
 			RunState.start_run(RunState.act())
 		if not RunState.picks.is_empty():
@@ -601,7 +635,7 @@ func _ready() -> void:
 	landmarks = Landmarks.new(layout, seed_value, landmark_free)
 	tour_m = _tour_tiles() * CELL_SIZE
 	time_left = rule.time_budget(tour_m, feel.walk_speed, RunState.mod("clock", 1.0)) + RunState.mod("time_bonus", 0.0)
-	if RunState.is_race():
+	if RunState.is_race() or RunState.is_tutorial():
 		time_left = INF  # its clock counts up instead: no time limit, the Devil is the threat
 	brain = DevilBrain.new()
 	director = Director.new(seed_value)
@@ -635,9 +669,10 @@ func _ready() -> void:
 	if RunState.is_versus():
 		_start_versus()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	_flash_message(_floor_title())
-	if not RunState.floor_cards.is_empty():
-		card_choice.flash("", RunState.floor_cards)
+	_show_floor_card(_floor_title())
+	shown_cards = RunState.floor_cards.duplicate()
+	if not shown_cards.is_empty():  # once the title card goes, never on top of it
+		get_tree().create_timer(FLOOR_CARD_HOLD + 0.6, false).timeout.connect(_flash_floor_cards)
 	if devil_enabled and RunState.mod("devil_awake", 0.0) > 0.0:
 		_wake_devil()  # at its spawn: far away by construction (FloorLayout.MIN_DEVIL_DISTANCE)
 
@@ -697,6 +732,8 @@ func _floor_title() -> String:
 	if RunState.is_daily():
 		return "%s  ·  FLOOR %d / %d\n%s" % [_daily_name(), RunState.daily_floor, Daily.FLOORS,
 				"PRACTICE  ·  NOTHING IS BANKED" if RunState.mode == "practice" else "ONE TRY  ·  MAKE IT COUNT"]
+	if RunState.is_tutorial():
+		return "TUTORIAL  ·  YOUR FIRST NIGHT\nNO TIME LIMIT  ·  NOTHING TO LOSE"
 	var lines: Array[String] = ["%s  ·  %s" % [rule.act_name.to_upper(), _where(rule)]]
 	if rule.is_sanctuary:
 		lines.append("SANCTUARY  ·  NOTHING HUNTS YOU HERE")
@@ -713,6 +750,8 @@ func _where(of: StageRule) -> String:
 	return "FLOOR %d / %d" % [of.floor_in_act, StageRule.FLOORS_PER_ACT]
 
 func _process(delta: float) -> void:
+	if touch_controls != null:  # off under the pause menu, the cut, the pick and the death screen: their taps are theirs
+		touch_controls.visible = game_state == "playing" and not get_tree().paused and not pause_menu.visible
 	if player == null or get_tree().paused:
 		return  # no floor yet (the pick screen), or paused
 	if game_state == "waking":
@@ -841,7 +880,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("restart") and versus == null and not game_state in ["dying", "won", "choosing", "unlocking"]:
 		if game_state == "playing" and not restart_armed:
 			restart_armed = true
-			_flash_message("PRESS R AGAIN: RUN IT AGAIN FROM THE START" if RunState.is_race() else "PRESS R AGAIN: RESTART ACT %d ON A NEW MAZE" % rule.act)
+			_flash_message("PRESS R AGAIN: RUN IT AGAIN FROM THE START" if RunState.is_race() or RunState.is_tutorial() else "PRESS R AGAIN: RESTART ACT %d ON A NEW MAZE" % rule.act)
 			get_tree().create_timer(RESTART_ARM_TIME).timeout.connect(_disarm_restart)
 			return
 		get_tree().paused = false
@@ -912,11 +951,18 @@ func _toggle_pause() -> void:
 	if paused:
 		(pause_menu.find_child("Resume", true, false) as Control).grab_focus()
 
+## The pause menu's RESTART on a phone, R twice's job: the act again on a new maze (the race from its start).
+func _restart_from_pause() -> void:
+	get_tree().paused = false
+	_restart_game()
+
 ## Alt-tab, or a browser tab switched away, pauses the floor: never left running blind.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_inside_tree() and player != null and game_state == "playing" \
 			and not get_tree().paused and versus == null:
 		_toggle_pause()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		TouchControls.escape()
 
 ## The second R never came: back to normal.
 func _disarm_restart() -> void:
@@ -1270,6 +1316,7 @@ func _take_key(i: int) -> void:
 		versus.report(Versus.Event.KEY, i, sigils_collected)
 	_count("sigils")
 	_earn(MetaState.SIGIL_SHARDS)
+	_light_lantern("key")
 	sigil_player.pitch_scale = 1.0
 	sigil_player.play()
 	if sigils_collected == layout.sigils.size():
@@ -1287,7 +1334,7 @@ func _open_exit() -> void:
 	_noise(player_cell, 1 << 20)  # it hears the last key from anywhere
 	director.menace = maxf(director.menace, Director.PEAK_AT)
 	_set_exit_look()
-	_show_message("ALL KEYS FOUND — GET TO THE CHEST")
+	_show_message("GET TO THE CHEST", "keys_found")
 	get_tree().create_timer(2.5).timeout.connect(func() -> void:
 		if game_state == "playing":
 			_show_message(""))
@@ -1878,23 +1925,32 @@ func _start_retreat(distance := CIRCLE_RETREAT_DISTANCE) -> void:
 
 # --- Fear Shards (plans/06 P2) ------------------------------------------------------
 
-## Shards for something you did: counted now, popped on the HUD, banked by _bank().
-func _earn(amount: int, why := "") -> void:
+## Shards for something you did: counted now, popped on the HUD, banked by _bank(). A `badge` picture, once its art
+## exists, stands in for the words.
+func _earn(amount: int, why := "", badge: Texture2D = null) -> void:
 	if not RunState.banks():
 		return  # the same maze again would be a farm (the Long Night pays its medals instead)
 	amount = roundi(amount * shard_factor)
 	floor_shards += amount
-	_pop(("+%d  %s" % [amount, why]).strip_edges())
+	_pop(("+%d  %s" % [amount, why]).strip_edges() if badge == null else "+%d" % amount, badge)
 
 ## A "+3" under the status plate (and its shard counter) that drifts up and fades; pops landing together stack
-## downwards.
-func _pop(text: String) -> void:
+## downwards. A `badge` sits just left of the number.
+func _pop(text: String, badge: Texture2D = null) -> void:
 	var pop := _hud_label(get_node("HUD"), "Pop", 22, Control.PRESET_TOP_RIGHT, HORIZONTAL_ALIGNMENT_RIGHT)
 	pop.text = text
 	pop.add_theme_color_override("font_color", SHARD_COLOR)
 	pop.offset_left = -PLATE_MARGIN.x - PLATE_SIZE.x
 	pop.offset_right = -PLATE_MARGIN.x - PLATE_INSET.z
 	pop.offset_top = PLATE_MARGIN.y + PLATE_SIZE.y
+	if badge != null:
+		var icon := _plate_icon(badge, Vector2.ONE * POP_BADGE)
+		icon.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+		icon.offset_right = -DeathScreen.ui_font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x - 6.0
+		icon.offset_left = icon.offset_right - POP_BADGE
+		icon.offset_top = -POP_BADGE * 0.5
+		icon.offset_bottom = POP_BADGE * 0.5
+		pop.add_child(icon)
 	live_pops += 1
 	pop.position.y += maxf(SHARD_POP_GAP, pop.get_minimum_size().y) * (live_pops - 1) + SHARD_POP_RISE
 	var tween := pop.create_tween().set_parallel()
@@ -1907,7 +1963,7 @@ func _pop(text: String) -> void:
 ## A near miss: it pays, time slows for a beat (on a real-time timer, so slow motion can't stretch it)
 ## and the heart jumps.
 func _close_call(what: String) -> void:
-	_earn(MetaState.CLOSE_CALL_SHARDS, what)
+	_earn(MetaState.CLOSE_CALL_SHARDS, what, Art.tex(Art.HUD + "badge_close_call.png"))
 	_count("close_calls")
 	_count("devil_escapes")
 	Engine.time_scale = CLOSE_CALL_TIME_SCALE
@@ -1988,6 +2044,8 @@ func _enter_cell(cell: Vector2i) -> void:
 	if not visited.has(cell):
 		visited[cell] = true
 		circles.on_new_cell()
+		if visited.size() == Season.LANTERN_CELLS:
+			_light_lantern("cells")
 	brain.record(cell)
 	if bonus_chests.has(cell):
 		_open_detour_chest(cell)
@@ -2350,11 +2408,18 @@ func _build_lamps(scene: PackedScene, cells: Array[Vector2i]) -> void:
 	var lamp_mesh := _first_mesh(scene)
 	var lamps := _multimesh(lamp_mesh, null, cells, CEILING_HEIGHT - 0.09 - lamp_mesh.get_aabb().end.y)
 	lamps.name = "Lamps"
+	# Up against the ceiling their shadows don't show, and a multimesh spans the maze: every lamp would be drawn again
+	# in the flashlight's shadow pass.
+	lamps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(lamps)
 	var bulb := SphereMesh.new()
 	bulb.radius = LAMP_BULB_RADIUS
 	bulb.height = LAMP_BULB_RADIUS * 2.0
-	add_child(_multimesh(bulb, light_material, cells, CEILING_HEIGHT - LAMP_BULB_DROP))
+	bulb.radial_segments = 12  # a 6 cm bulb: the default sphere is 4,224 triangles, times every lamp (a phone's budget)
+	bulb.rings = 6
+	var bulbs := _multimesh(bulb, light_material, cells, CEILING_HEIGHT - LAMP_BULB_DROP)
+	bulbs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bulbs)
 
 func _first_mesh(scene: PackedScene) -> Mesh:
 	var model := scene.instantiate()
@@ -2687,6 +2752,8 @@ func _build_landmarks() -> void:
 				var sphere := SphereMesh.new()
 				sphere.radius = LAMP_BULB_RADIUS * 1.6
 				sphere.height = sphere.radius * 2.0
+				sphere.radial_segments = 12  # as the ceiling bulbs (_build_lamps)
+				sphere.rings = 6
 				bulb.mesh = sphere
 				bulb.material_override = glow
 				bulb.position = at + Vector3(0, CEILING_HEIGHT - LAMP_BULB_DROP, 0)
@@ -2734,6 +2801,8 @@ func _build_landmarks() -> void:
 				var drop := SphereMesh.new()
 				drop.radius = 0.03
 				drop.height = 0.08
+				drop.radial_segments = 8
+				drop.rings = 4
 				flame.mesh = drop
 				flame.material_override = _glow_material(LANDMARK_CANDLE)
 				flame.position = spot + Vector3(-corner.x, 0, -corner.y) * 0.35 + Vector3(0, 0.12, 0)
@@ -2982,8 +3051,12 @@ func _build_hud() -> void:
 	paper_map = PaperMap.new(_new_map(), feel.base_fov)
 	paper_map.name = "PaperMap"
 	hud.add_child(paper_map)
-	_build_status(hud)
-	_build_devil_corner(hud)
+	# The corners, the stick and the buttons stay clear of a phone's notch; full-screen overlays stay on the layer.
+	var safe := SafeArea.new()
+	safe.name = "Safe"
+	hud.add_child(safe)
+	_build_status(safe)
+	_build_devil_corner(safe)
 	stamina_bar = ProgressBar.new()  # bottom centre, only while you're short of breath
 	stamina_bar.name = "Stamina"
 	stamina_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3003,7 +3076,7 @@ func _build_hud() -> void:
 	stamina_bar.add_theme_stylebox_override("background", track)
 	stamina_bar.add_theme_stylebox_override("fill", fill)
 	stamina_bar.visible = false
-	hud.add_child(stamina_bar)
+	safe.add_child(stamina_bar)
 	# Just under the centre while a closed box is in reach (_update_hud): the delivered icon, else the menu's chest.
 	open_prompt = _hud_image(hud, "OpenPrompt", _hud_art("icon_open.png", Art.cell(MainMenu.ART + "ui_icons.png", MainMenu.Icon.CHEST, MainMenu.ICON_CELL)))
 	open_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -3026,11 +3099,22 @@ func _build_hud() -> void:
 		banner.offset_bottom = 260
 		banner.visible = false
 
+	title_art = _hud_image(hud, "Title", null)  # a message's picture title (_show_message), the words below it
+	title_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	title_art.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	title_art.offset_left = -TITLE_SIZE.x * 0.5
+	title_art.offset_right = TITLE_SIZE.x * 0.5
+	title_art.offset_top = 36
+	title_art.offset_bottom = 36 + TITLE_SIZE.y
+	title_art.visible = false
+
 	state_label = _hud_label(hud, "Message", 30, Control.PRESET_CENTER_TOP, HORIZONTAL_ALIGNMENT_CENTER)
 	state_label.offset_left = -560
 	state_label.offset_right = 560
-	state_label.offset_top = 90
-	state_label.add_theme_color_override("font_color", Color(0.6, 1.0, 0.7))
+	state_label.offset_top = MESSAGE_TOP
+	state_label.add_theme_color_override("font_color", MESSAGE_COLOR)
+	state_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	state_label.add_theme_constant_override("outline_size", 8)
 
 	warning_label = _hud_label(hud, "FlippingTime", 44, Control.PRESET_CENTER, HORIZONTAL_ALIGNMENT_CENTER)
 	warning_label.offset_left = -400
@@ -3038,30 +3122,57 @@ func _build_hud() -> void:
 	warning_label.offset_top = -120
 	warning_label.add_theme_color_override("font_color", Color(1.0, 0.2, 0.15))
 	warning_label.visible = false
+	var flip_title := Art.tex(Art.HUD + "title_flipping_time.png")
+	if flip_title != null:  # the words become a picture over the countdown, pulsing with it
+		var art := _plate_icon(flip_title, Vector2(440, 137))
+		art.position = Vector2(400 - 220, -137)
+		art.size = art.custom_minimum_size
+		warning_label.add_child(art)
+		warning_label.offset_top = 50  # the picture clears a titled centre message above it
+		warning_words = ""
 
-	_build_hints(hud)
+	if TouchControls.active():  # no keys to name on a phone: the stick and buttons instead
+		touch_controls = TouchControls.new()
+		touch_controls.name = "TouchControls"
+		touch_controls.open_icon = open_prompt.texture
+		touch_controls.runner = not RunState.is_versus() or Versus.i_run()
+		touch_controls.looked.connect(func(drag: Vector2) -> void:
+			_apply_look(-drag.x * TouchControls.LOOK_SPEED, -drag.y * TouchControls.LOOK_SPEED))
+		safe.add_child(touch_controls)
+		devil_corner.position.x += 84.0  # clear of the pause button
+	else:
+		_build_hints(safe)
+	if RunState.is_tutorial():
+		tutorial = Tutorial.new()
+		safe.add_child(tutorial)
+		tutorial.begin(self)
 
 	# The run's build: its omens, curse and descents (plans/06 P4).
 	omens_label = RichTextLabel.new()
 	omens_label.name = "Omens"
 	omens_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	omens_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	omens_label.offset_left = 24
+	omens_label.offset_left = 330 if touch_controls != null else 24  # right of the stick
 	omens_label.offset_top = -80
 	omens_label.offset_bottom = -46
 	omens_label.add_theme_font_override("normal_font", DeathScreen.ui_font())
 	omens_label.add_theme_font_size_override("normal_font_size", 16)
 	omens_label.add_theme_color_override("default_color", OMEN_COLOR)
-	hud.add_child(omens_label)
+	safe.add_child(omens_label)
+	var curse_icon := Art.tex(Art.HUD + "icon_curse.png")  # stands in for the word CURSED
 	for i in RunState.run_cards.size():
 		var id := RunState.run_cards[i]
 		if i > 0:
 			omens_label.add_text("   ")
+		var cursed := Cards.kind(id) == "curse"
 		var sigil := CardChoice.art(id) if Cards.kind(id) == "omen" else null
 		if sigil != null:
 			omens_label.add_image(sigil, 24, 24, OMEN_COLOR)
 			omens_label.add_text(" ")
-		omens_label.add_text(("CURSED: " if Cards.kind(id) == "curse" else "") + Cards.find(id)["name"])
+		elif cursed and curse_icon != null:
+			omens_label.add_image(curse_icon, 26, 26)
+			omens_label.add_text(" ")
+		omens_label.add_text(("CURSED: " if cursed and curse_icon == null else "") + Cards.find(id)["name"])
 
 	var dread := Art.tex(Art.HUD + "nightmare_overlay.png")
 	if dread != null:
@@ -3097,7 +3208,7 @@ func _build_hud() -> void:
 func _build_pause_menu(overlays: CanvasLayer) -> void:
 	var veil := ColorRect.new()
 	veil.name = "PauseMenu"
-	veil.color = Color(0.0, 0.0, 0.0, 0.65)
+	veil.color = Color(0.0, 0.0, 0.0, 0.72)
 	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	veil.visible = false
 	overlays.add_child(veil)
@@ -3108,36 +3219,120 @@ func _build_pause_menu(overlays: CanvasLayer) -> void:
 	column.grow_vertical = Control.GROW_DIRECTION_BOTH
 	column.add_theme_constant_override("separation", 14)
 	veil.add_child(column)
-	var title := Label.new()
-	title.text = "THE MATCH GOES ON" if RunState.is_versus() else "PAUSED"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_override("font", DeathScreen.ui_font())
-	title.add_theme_font_size_override("font_size", 44)
-	title.add_theme_color_override("font_color", MainMenu.BONE)
-	column.add_child(title)
+	var paused_art := Art.tex(Art.HUD + "title_paused.png") if not RunState.is_versus() else null
+	if paused_art != null:
+		column.add_child(_plate_icon(paused_art, Vector2(400, 136)))
+	else:
+		var title := Label.new()
+		title.text = "THE MATCH GOES ON" if RunState.is_versus() else "PAUSED"
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		title.add_theme_font_override("font", DeathScreen.ui_font())
+		title.add_theme_font_size_override("font_size", 44)
+		title.add_theme_color_override("font_color", MainMenu.BONE)
+		column.add_child(title)
 	var quit := "LEAVE THE MATCH   [Q]" if RunState.is_versus() else "QUIT TO MENU   [Q]"
-	for entry: Array in [["Resume", "RESUME   [ESC]", _toggle_pause], ["Quit", quit, _to_menu]]:
+	if RunState.is_tutorial():
+		quit = "SKIP THE TUTORIAL   [Q]"
+	var entries := [["Resume", "RESUME   [ESC]", _toggle_pause], ["Quit", quit, _to_menu]]
+	if TouchControls.active() and not RunState.is_versus():  # R twice's job, with no R key to press
+		entries.insert(1, ["Restart", "RUN IT AGAIN" if RunState.is_race() or RunState.is_tutorial() else "RESTART ACT %d" % rule.act, _restart_from_pause])
+	# The choices on a framed card (the UI kit's), RESUME the one lit in blood: what nearly everyone pauses for.
+	var card := PanelContainer.new()
+	card.name = "Card"
+	var style := MainMenu.card_style()
+	style.content_margin_left = 28
+	style.content_margin_right = 28
+	style.content_margin_top = 24
+	style.content_margin_bottom = 20
+	card.add_theme_stylebox_override("panel", style)
+	card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	column.add_child(card)
+	var choices := VBoxContainer.new()
+	choices.add_theme_constant_override("separation", 12)
+	card.add_child(choices)
+	for entry: Array in entries:
 		var button := Button.new()
 		button.name = entry[0]
-		button.text = entry[1]
-		button.flat = true
+		button.text = TouchControls.keyless(entry[1])
+		button.custom_minimum_size.x = 340
 		button.add_theme_font_override("font", DeathScreen.ui_font())
-		button.add_theme_font_size_override("font_size", 24)
-		button.add_theme_color_override("font_color", MainMenu.BONE)
-		button.add_theme_color_override("font_focus_color", GOLD)
-		button.add_theme_color_override("font_hover_color", GOLD)
-		button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		button.add_theme_font_size_override("font_size", 21)
+		MainMenu.chip(button, entry[0] == "Resume")
+		button.mouse_entered.connect(button.grab_focus)  # one highlight for the pointer and the keys
 		button.pressed.connect(entry[2])
-		column.add_child(button)
+		choices.add_child(button)
+	_pause_settings(choices)
+	MainMenu.corners(veil, card)
+	column = choices  # the hint closes the card
 	var hint := Label.new()
-	hint.text = "R TWICE RUNS IT AGAIN FROM THE START" if RunState.is_race() else "R TWICE RESTARTS THE ACT ON A NEW MAZE"
+	hint.text = "R TWICE RUNS IT AGAIN FROM THE START" if RunState.is_race() or RunState.is_tutorial() else "R TWICE RESTARTS THE ACT ON A NEW MAZE"
 	if RunState.is_versus():
 		hint.text = "LEAVING ENDS THE MATCH FOR YOU BOTH"
+	hint.visible = RunState.is_versus() or not TouchControls.active()  # a phone has RESTART above instead
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_override("font", DeathScreen.ui_font())
-	hint.add_theme_font_size_override("font_size", 15)
-	hint.add_theme_color_override("font_color", Color(0.55, 0.7, 0.82, 0.85))
+	hint.add_theme_font_size_override("font_size", 14)
+	hint.add_theme_color_override("font_color", QUIET_COLOR)
 	column.add_child(hint)
+
+## Sound, look and the window on the pause card: nobody should quit a run to turn the music down (the title screen's
+## SETTINGS has the rest). Each change is saved and applied at once.
+func _pause_settings(column: VBoxContainer) -> void:
+	MainMenu.rule(column, 0.0, true)
+	var grid := GridContainer.new()
+	grid.name = "Settings"
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 18)
+	grid.add_theme_constant_override("v_separation", 6)
+	column.add_child(grid)
+	var unit := Vector2(0, 1)
+	for row: Array in [["VOLUME", Settings.master, unit, func(at: float) -> void: Settings.master = at],
+			["MUSIC", Settings.music, unit, func(at: float) -> void: Settings.music = at],
+			["EFFECTS", Settings.sfx, unit, func(at: float) -> void: Settings.sfx = at],
+			["LOOK SPEED", Settings.sensitivity, Settings.SENSITIVITY_RANGE, func(at: float) -> void: Settings.sensitivity = at]]:
+		grid.add_child(_pause_word(row[0]))
+		var slider := HSlider.new()
+		slider.name = String(row[0]).to_pascal_case()
+		slider.min_value = row[2].x
+		slider.max_value = row[2].y
+		slider.step = MainMenu.SETTING_STEP
+		slider.value = row[1]
+		slider.custom_minimum_size = Vector2(PAUSE_SLIDER_W, 26)
+		slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		MainMenu.style_slider(slider)
+		var set_to: Callable = row[3]
+		slider.value_changed.connect(func(at: float) -> void:
+			set_to.call(at)
+			Settings.save()
+			Settings.apply())
+		grid.add_child(slider)
+	if not OS.has_feature("web") and not OS.has_feature("mobile"):  # as the title screen: a browser and a phone own it
+		grid.add_child(_pause_word("FULLSCREEN"))
+		var full := Button.new()
+		full.name = "Fullscreen"
+		full.toggle_mode = true
+		full.button_pressed = Settings.fullscreen
+		full.text = "ON" if Settings.fullscreen else "OFF"
+		full.custom_minimum_size = Vector2(84, 30)
+		full.size_flags_horizontal = Control.SIZE_SHRINK_END
+		full.add_theme_font_override("font", DeathScreen.ui_font())
+		full.add_theme_font_size_override("font_size", 15)
+		MainMenu.chip(full)
+		full.mouse_entered.connect(full.grab_focus)
+		full.toggled.connect(func(on: bool) -> void:
+			full.text = "ON" if on else "OFF"
+			Settings.fullscreen = on
+			Settings.save()
+			Settings.apply())
+		grid.add_child(full)
+
+func _pause_word(text: String) -> Label:
+	var word := Label.new()
+	word.text = text
+	word.add_theme_font_override("font", DeathScreen.ui_font())
+	word.add_theme_font_size_override("font_size", 15)
+	word.add_theme_color_override("font_color", MainMenu.BONE)
+	return word
 
 ## The key bar. VERSUS (plans/12) never pauses or restarts; the runner reads a map only in Easy; the Devil has its legs.
 func _key_hints() -> Array:
@@ -3148,7 +3343,7 @@ func _key_hints() -> Array:
 	var keys := [["WASD", "MOVE"], ["SHIFT", "SPRINT"], ["F", "FLASHLIGHT"], ["M", "MAP"], ["ESC", "MENU"]]
 	return keys.filter(func(hint: Array) -> bool: return hint[0] != "M" or not Versus.hard)
 
-func _hud_label(hud: CanvasLayer, node_name: String, font_size: int, preset: Control.LayoutPreset, align: HorizontalAlignment) -> Label:
+func _hud_label(hud: Node, node_name: String, font_size: int, preset: Control.LayoutPreset, align: HorizontalAlignment) -> Label:
 	var label := Label.new()
 	label.name = node_name
 	label.set_anchors_preset(preset)
@@ -3171,7 +3366,7 @@ func _new_map() -> Control:
 	map.crack_reveal = roundi(RunState.mod("crack_reveal", 0.0))
 	return map
 
-func _hud_image(hud: CanvasLayer, node_name: String, texture: Texture2D) -> TextureRect:
+func _hud_image(hud: Node, node_name: String, texture: Texture2D) -> TextureRect:
 	var rect := TextureRect.new()
 	rect.name = node_name
 	rect.texture = texture
@@ -3194,7 +3389,7 @@ func _hud_overlay(hud: CanvasLayer, node_name: String, texture: Texture2D) -> Te
 ## The status plate (top right), icons instead of words: the floor count and its rule cards; the world and the
 ## clock, the flip; the keys (then the chest they open) and the shards. Each icon is the delivered images/hud/ art
 ## (assets/MISSING_ASSETS.md), else one of the menu's icons standing in.
-func _build_status(hud: CanvasLayer) -> void:
+func _build_status(hud: Node) -> void:
 	var plate_art := Art.tex(Art.HUD + "hud_plate.png")
 	if plate_art != null:
 		var plate := _hud_image(hud, "Plate", plate_art)
@@ -3218,6 +3413,8 @@ func _build_status(hud: CanvasLayer) -> void:
 		floor_label.text = "#%d" % RunState.race_week
 	elif RunState.is_versus():
 		floor_label.text = "%d/2" % Versus.round_number  # the match's round
+	elif RunState.is_tutorial():
+		floor_label.text = "0/%d" % StageRule.FLOORS_PER_ACT  # before the first floor
 	elif rule.act == StageRule.ABYSS_ACT:
 		floor_label.text = str(rule.floor_in_act)  # the depth
 	var stairs := _hud_art("icon_floor.png", Art.cell(menu_icons, MainMenu.Icon.MAZE, MainMenu.ICON_CELL))
@@ -3299,7 +3496,7 @@ func _plate_row(rows: VBoxContainer, left: Array, right: Array) -> void:
 		row.add_child(item)
 
 ## The controls along the bottom: each key on a keycap (once the art exists), then what it does.
-func _build_hints(hud: CanvasLayer) -> void:
+func _build_hints(hud: Node) -> void:
 	var row := HBoxContainer.new()
 	row.name = "Hints"
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3332,11 +3529,16 @@ func _build_hints(hud: CanvasLayer) -> void:
 			row.add_child(art)
 		else:
 			row.add_child(label)
+		var word: String = "RUN IT AGAIN" if key == "R R" and (RunState.is_race() or RunState.is_tutorial()) else hint[1]
+		var icon := Art.cell(Art.HUD + "hint_icons.png", HINT_CELLS[word], 256) if HINT_CELLS.has(word) else null
+		if icon != null:  # the icon instead of the word (user: HUD = icons + numbers)
+			row.add_child(_plate_icon(icon, HINT_ICON))
+			continue
 		var action := Label.new()
-		action.text = ("RUN IT AGAIN" if key == "R R" and RunState.is_race() else hint[1]) + "   "
+		action.text = word + "   "
 		action.add_theme_font_override("font", DeathScreen.ui_font())
 		action.add_theme_font_size_override("font_size", 15)
-		action.add_theme_color_override("font_color", Color(0.55, 0.7, 0.82, 0.85))
+		action.add_theme_color_override("font_color", QUIET_COLOR)
 		action.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		row.add_child(action)
 
@@ -3346,7 +3548,7 @@ func _format_time(seconds: float) -> String:
 	return "%d:%02d" % [total / 60, total % 60]
 
 func _update_hud() -> void:
-	clock_label.text = Race.format(elapsed) if RunState.is_race() else _format_time(maxf(time_left, 0.0))
+	clock_label.text = Race.format(elapsed) if RunState.is_race() or RunState.is_tutorial() else _format_time(maxf(time_left, 0.0))
 	clock_label.modulate = Color(1.0, 0.35, 0.3, 0.6 + 0.4 * absf(sin(elapsed * 6.0))) if panic else Color.WHITE
 	# The flip icon shows only while Flipping Time holds you, red, with the seconds until your controls come back.
 	flip_icon.visible = flip.forced_active
@@ -3357,10 +3559,11 @@ func _update_hud() -> void:
 	stamina_bar.modulate = FLIP_BLOCKED if winded else Color.WHITE
 	chest_icon.visible = exit_open
 	open_prompt.visible = _box_in_reach() >= 0
+	if touch_controls != null:
+		touch_controls.can_open = open_prompt.visible
 	shard_label.text = str(MetaState.shards + floor_shards)
 	if warning_label.visible:
-		warning_label.text = "FLIPPING TIME  %d
-CONTROLS WILL INVERT" % maxi(ceili(flip.next_forced_in), 0)
+		warning_label.text = "%s%d\nCONTROLS WILL INVERT" % [warning_words, maxi(ceili(flip.next_forced_in), 0)]
 		warning_label.modulate.a = 0.55 + 0.45 * sin(elapsed * 18.0)
 
 ## Heartbeat inside heartbeat_tiles (louder as it closes), its breath inside DEVIL_NEAR_DISTANCE.
@@ -3382,12 +3585,16 @@ func _update_devil_audio() -> void:
 		devil_approach_player.stop()
 		devil_approach_playing = false
 
-## Your breath: the calm loop, crossfading to panting while a sprint is spent (sprinting or resting after one).
+## Your breath, low unless you sprint (user, 20 Oct 2026): the calm loop at a walk, panting while you sprint, and that
+## panting at the calm loop's level once you stop, while your breath comes back. Each fade takes feel.breath_fade_time.
 func _update_breath(delta: float) -> void:
-	var heavy := stamina < 1.0
-	var step := delta / feel.breath_fade_time
-	breath_calm.volume_linear = move_toward(breath_calm.volume_linear, 0.0 if heavy else db_to_linear(feel.breath_volume_db), step)
-	breath_heavy.volume_linear = move_toward(breath_heavy.volume_linear, db_to_linear(feel.breath_heavy_volume_db) if heavy else 0.0, step)
+	var winded := stamina < 1.0
+	var sprinting := winded and rest_left <= 0.0  # stamina only drains mid-sprint
+	var low := db_to_linear(feel.breath_volume_db)
+	var panting := db_to_linear(feel.breath_heavy_volume_db)
+	var step := panting * delta / feel.breath_fade_time
+	breath_calm.volume_linear = move_toward(breath_calm.volume_linear, 0.0 if winded else low, step)
+	breath_heavy.volume_linear = move_toward(breath_heavy.volume_linear, (panting if sprinting else low) if winded else 0.0, step)
 
 func _stop_tension_audio() -> void:
 	for audio in [devil_approach_player, heartbeat_player, alarm_player, breath_calm, breath_heavy]:
@@ -3408,11 +3615,14 @@ func _win_game() -> void:
 	if RunState.is_race():
 		_finish_race()
 		return
+	if RunState.is_tutorial():
+		_finish_tutorial()
+		return
 	var grade := StageRule.grade(elapsed, tour_m, feel.walk_speed, floor_revives, chased_time)
 	var pay := MetaState.floor_clear_shards(rule.floor_in_act, grade)
 	if rule.is_gate:
 		pay += MetaState.act_clear_shards(rule.act)
-	_earn(pay, "GRADE " + grade)
+	_earn(pay, "GRADE " + grade, Art.cell(Art.HUD + "grades.png", StageRule.GRADES.find(grade), 512))  # 2x2: S A / B C
 	_count("floors")
 	if grade == "S":
 		_count("grade_s")
@@ -3432,24 +3642,21 @@ func _win_game() -> void:
 	var ending := _gate_ending() if rule.is_gate and fixed_seed == 0 else ""
 	if fixed_seed == 0:
 		RunState.note_floor(grade, sprinted)
-		# The season record (plans/14 §3): a better medal on this floor this season.
-		if RunState.is_campaign() and Season.record(RunState.run_season, rule.floor_number,
-				Season.medal(elapsed, tour_m / feel.walk_speed, floor_revives > 0)):
-			earned += "   ·   SEASON " + Season.best(rule.floor_number).to_upper()
+		earned += _season_floor()
 		RunState.log_event("floor", {"floor": rule.floor_number, "act": rule.act, "mode": RunState.mode, "grade": grade,
 				"time": snappedf(elapsed, 0.1), "cards": RunState.floor_cards})
 	_bank()
 	if last_daily:
 		if fixed_seed == 0:
 			RunState.end_run()
-		_show_message("%s  CLEARED\n%s" % [_daily_name(), earned])
+		_show_message("%s\n%s" % [_daily_name(), earned], "floor_cleared")
 		get_tree().create_timer(FLOOR_CLEAR_TIME).timeout.connect(_finish_daily)
 		return
 	# Save progress now (with the picks it owes), so quitting during the overlay still lands past this floor.
 	if not rule.is_gate:
 		if fixed_seed == 0:
 			RunState.advance_floor()
-		_show_message("%s CLEARED   %s to spare\n%s" % [_where(rule), _format_time(time_left), earned])
+		_show_message("%s   ·   %s to spare\n%s" % [_where(rule), _format_time(time_left), earned], "floor_cleared")
 		get_tree().create_timer(FLOOR_CLEAR_TIME).timeout.connect(_offer_picks)
 		return
 	if fixed_seed == 0:
@@ -3459,12 +3666,59 @@ func _win_game() -> void:
 	if rule.act == StageRule.ACT_COUNT:
 		_show_message("YOU ESCAPED THE DESCENT\n" + earned)
 	elif rule.act >= LiveOps.released_acts:
-		_show_message("ACT %d CLEARED\nACT %d ARRIVES SOON\n%s" % [rule.act, rule.act + 1, earned])
+		_show_message("ACT %d ARRIVES SOON\n%s" % [rule.act + 1, earned], "act_cleared")
 	else:
-		_show_message("ACT %d CLEARED\nACT %d  ·  %s  UNLOCKED\n%s" % [rule.act, rule.act + 1, StageRule.ACT_NAMES[rule.act].to_upper(), earned])
+		_show_message("ACT %d  ·  %s  UNLOCKED\n%s" % [rule.act + 1, StageRule.ACT_NAMES[rule.act].to_upper(), earned], "act_cleared")
 	_show_act_cleared()
 	var title := "THE TRUE ENDING" if ending == Lore.TRUE_ENDING else "ACT %s  ·  %s" % [MainMenu.ROMAN[rule.act - 1], rule.act_name.to_upper()]
 	get_tree().create_timer(ACT_CLEAR_TIME).timeout.connect(_offer_picks if ending.is_empty() else _show_ending.bind(title, ending))
+
+## A floor escaped, for the season (plans/14 §3-4): a Daily's escape lights its Lantern; a ranked Daily floor pays its
+## medal as the Daily's own date; a campaign floor pays when its season record climbs (a seal Gate's first escape breaks
+## its seal). Returns the floor-clear line's season words ("" when nothing moved).
+func _season_floor() -> String:
+	var got := Season.medal(elapsed, tour_m / feel.walk_speed, floor_revives > 0)
+	var was := Season.tier()
+	var was_name := Season.tier_name()
+	var day := Season.today()
+	var paid := 0
+	var words := ""
+	if RunState.is_daily():
+		day = RunState.daily_date
+		_light_lantern("escape")
+		if RunState.mode == "daily":
+			paid = Season.daily(got, RunState.daily_floor == Daily.FLOORS, day)
+	elif RunState.is_campaign():
+		var first := Season.best(rule.floor_number).is_empty()
+		paid = Season.record(RunState.run_season, rule.floor_number, got)
+		if paid > 0:
+			words = "   ·   SEASON " + Season.best(rule.floor_number).to_upper()
+			if first and rule.floor_number in [Season.gate_floor(1), Season.gate_floor(3), Season.gate_floor(5)]:
+				_pop("SEAL BROKEN")
+	if paid == 0:
+		return words
+	words += "   ·   +%d DREAD%s" % [paid, "  ×%s" % Season.LANTERN if Season.lit(day) else ""]
+	if Season.tier() > was:
+		_pop("TIER UP  ·  " + Season.tier_name())
+	elif Season.tier_name() != was_name:
+		_pop(Season.tier_name())
+	return words
+
+## The Lantern (plans/14 §1): real play on today's Daily, ranked or practice, lights it once (the Daily owns its date).
+func _light_lantern(by: String) -> void:
+	if fixed_seed == 0 and RunState.is_daily() and Season.light(RunState.daily_date, by, elapsed):
+		_pop("LANTERN LIT  ·  ×%s TODAY" % Season.LANTERN)
+
+## The season under a death (plans/14 §4): your tier, the way to the next one (or the seal in the way), today's dread and
+## the Lantern.
+func _season_status() -> String:
+	var line := Season.tier_name()
+	if not Season.next_words().is_empty():
+		line += "   ·   " + Season.next_words()
+	line += "   ·   TODAY %+d DREAD" % Season.gained_today()
+	if Season.lit(RunState.daily_date if RunState.is_daily() else Season.today()):
+		line += "   ·   LANTERN ×%s" % Season.LANTERN
+	return line
 
 ## The ending this Gate plays (plans/06 §2): the true one on a first run from floor 1 through the last Gate, else
 ## the act's own the first time it falls ("" once seen).
@@ -3485,6 +3739,15 @@ func _finish_daily() -> void:
 	var cleared := Daily.result.filter(func(square: String) -> bool: return square != "died").size()
 	_show_ending(_daily_name() + "  ·  CLEARED", "%d / %d floors in %s. Copy your result and paste it anywhere: Discord, X, a group chat. Tomorrow brings a new maze." % [
 			cleared, Daily.FLOORS, _format_time(Daily.result_time)], Daily.share_text(RunState.daily_date, Daily.result, Daily.result_time))
+
+## The tutorial's chest: what the real floors add, then the dashboard (the menu marks it done).
+func _finish_tutorial() -> void:
+	RunState.end_run()
+	_show_message("YOU ESCAPED")
+	get_tree().create_timer(FLOOR_CLEAR_TIME).timeout.connect(_show_ending.bind("TUTORIAL COMPLETE",
+			"That's a floor: read the map, open the boxes, take every key, then reach the chest. Real floors add a " +
+			"clock (top right): escape before it runs out. Each act is ten floors, and dying starts the act over. " +
+			"Press PLAY to begin Act I. The Guide (the helmet, top right of the menu) plays this again."))
 
 ## The Long Night (plans/11): the medals' par, and the week's best run walking beside you once there is one.
 ## VERSUS (plans/12): the round's glue on both machines; it holds the floor until both players are in.
@@ -3540,7 +3803,7 @@ func _race_split() -> void:
 	if Race.splits.size() >= n:
 		line += "   %+.1f" % (elapsed - Race.splits[n - 1])
 	if exit_open:
-		_show_message("ALL KEYS FOUND — GET TO THE CHEST\n" + line)
+		_show_message("GET TO THE CHEST\n" + line, "keys_found")
 	else:
 		_flash_message(line)
 
@@ -3549,7 +3812,10 @@ func _race_split() -> void:
 func _finish_race() -> void:
 	race_tape.append_array([player.global_position.x, player.global_position.z, yaw + body_turn])
 	var was := Race.best
+	var had := Race.medals.duplicate()
 	var result := Race.finish(RunState.race_week, elapsed, race_splits, race_par, race_breach)
+	# Each medal new to this week pays the season once, and the first breaks the Diamond seal (plans/14 §4).
+	result["dread"] = Season.night(Race.medals.filter(func(id: String) -> bool: return not had.has(id)))
 	if result["best"]:
 		Race.save_ghost(RunState.race_week, race_tape)
 		if RunState.race_week == Race.this_week():  # a run begun before Monday's reset stays off the new board
@@ -3573,6 +3839,8 @@ func _show_race_result(result: Dictionary, was: float) -> void:
 	else:
 		lines.append("%s: your first time this week." % Race.format(elapsed))
 	lines.append("%s medal%s." % [got.to_upper(), ": +%d shards" % result["shards"] if result["shards"] > 0 else ""])
+	if int(result.get("dread", 0)) > 0:
+		lines.append("+%d dread for your season: %s." % [result["dread"], Season.tier_name()])
 	var times := Race.medal_times(race_par)
 	for id: String in ["silver", "gold", "devil"]:
 		if elapsed > times[id]:
@@ -3590,9 +3858,11 @@ func _show_race_result(result: Dictionary, was: float) -> void:
 func _show_ending(title: String, text: String, share := "", again := Callable()) -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_show_message("")
+	# A cinematic page (user, 24 Oct 2026: top-tier UI): the ending art under ink, letterbox bars, and the words on a
+	# framed card in the game's own face (it fell back to the engine's default font before).
 	var page := ColorRect.new()
 	page.name = "Ending"
-	page.color = Color(0.0, 0.0, 0.0, 0.94)
+	page.color = Color(MainMenu.INK, 0.96)
 	page.set_anchors_preset(Control.PRESET_FULL_RECT)
 	get_node("Overlays").add_child(page)
 	if ResourceLoader.exists(ENDING_ART):
@@ -3600,70 +3870,93 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 		art.texture = load(ENDING_ART)
 		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		art.modulate.a = 0.35
+		art.modulate.a = 0.5
 		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		art.set_anchors_preset(Control.PRESET_FULL_RECT)
 		page.add_child(art)
+	for edge: Control.LayoutPreset in [Control.PRESET_TOP_WIDE, Control.PRESET_BOTTOM_WIDE]:
+		var bar := ColorRect.new()
+		bar.color = Color.BLACK
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.set_anchors_and_offsets_preset(edge)
+		if edge == Control.PRESET_TOP_WIDE:
+			bar.offset_bottom = ENDING_LETTERBOX
+		else:
+			bar.offset_top = -ENDING_LETTERBOX
+		page.add_child(bar)
+	var card := PanelContainer.new()
+	card.name = "Card"
+	var style := MainMenu.card_style()
+	style.bg_color.a = 0.84
+	card.add_theme_stylebox_override("panel", style)
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	page.add_child(card)
 	var column := VBoxContainer.new()
-	column.set_anchors_preset(Control.PRESET_CENTER)
-	column.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	column.grow_vertical = Control.GROW_DIRECTION_BOTH
-	column.add_theme_constant_override("separation", 24)
-	page.add_child(column)
+	column.add_theme_constant_override("separation", 18)
+	card.add_child(column)
+	var display := FontVariation.new()
+	display.base_font = DeathScreen.ui_font()
+	display.spacing_glyph = 3
 	var heading := Label.new()
 	heading.text = title
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	heading.add_theme_font_size_override("font_size", 30)
+	heading.add_theme_font_override("font", display)
+	heading.add_theme_font_size_override("font_size", 34)
 	heading.add_theme_color_override("font_color", GOLD)
+	heading.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	heading.add_theme_constant_override("outline_size", 6)
 	column.add_child(heading)
+	MainMenu.rule(column, 0.0, true)
 	var words := Label.new()
 	words.text = text
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	words.custom_minimum_size.x = ENDING_WIDTH
+	words.add_theme_font_override("font", DeathScreen.ui_font())
 	words.add_theme_font_size_override("font_size", 19)
+	words.add_theme_constant_override("line_spacing", 6)
 	words.add_theme_color_override("font_color", MainMenu.BONE)
 	column.add_child(words)
-	var carry_on := Button.new()
-	carry_on.name = "CarryOn"
-	carry_on.text = "CARRY ON   [ENTER]"
-	carry_on.flat = true
-	carry_on.add_theme_font_size_override("font_size", 20)
-	carry_on.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	carry_on.add_theme_color_override("font_focus_color", GOLD)
-	carry_on.add_theme_color_override("font_hover_color", GOLD)
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 16)
+	column.add_child(buttons)
+	var carry_on := _ending_button(buttons, "CarryOn", TouchControls.keyless("CARRY ON   [ENTER]"), not again.is_valid())
 	carry_on.pressed.connect(func() -> void:
 		page.queue_free()
 		_offer_picks())
 	if not share.is_empty():
-		var copy := Button.new()
-		copy.name = "CopyResult"
-		copy.text = "COPY RESULT"
-		copy.flat = true
-		copy.add_theme_font_size_override("font_size", 20)
-		copy.add_theme_color_override("font_color", GOLD)
+		var copy := _ending_button(buttons, "CopyResult", "COPY RESULT", false)
 		copy.pressed.connect(func() -> void:
 			Daily.copy(share)
 			copy.text = "COPIED")
-		column.add_child(copy)
-	column.add_child(carry_on)
+		buttons.move_child(copy, 0)
 	carry_on.grab_focus()
 	if again.is_valid():
-		var retry := Button.new()
-		retry.name = "RunAgain"
-		retry.text = "RUN IT AGAIN"
-		retry.flat = true
-		retry.add_theme_font_size_override("font_size", 20)
-		retry.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		retry.add_theme_color_override("font_focus_color", GOLD)
-		retry.add_theme_color_override("font_hover_color", GOLD)
+		var retry := _ending_button(buttons, "RunAgain", "RUN IT AGAIN", true)
 		retry.pressed.connect(func() -> void:
 			page.queue_free()
 			again.call())
-		column.add_child(retry)
-		column.move_child(retry, carry_on.get_index())
+		buttons.move_child(retry, carry_on.get_index())
 		retry.grab_focus()
+	MainMenu.corners(page, card)
 	page.modulate.a = 0.0
 	page.create_tween().tween_property(page, "modulate:a", 1.0, 0.6)
+
+## A button on the ending's card: a UI-kit chip (`primary` lit in blood), the pointer's hover its focus.
+func _ending_button(parent: Control, node_name: String, text: String, primary: bool) -> Button:
+	var button := Button.new()
+	button.name = node_name
+	button.text = text
+	button.custom_minimum_size.x = 220
+	button.add_theme_font_override("font", DeathScreen.ui_font())
+	button.add_theme_font_size_override("font_size", 19)
+	MainMenu.chip(button, primary)
+	button.mouse_entered.connect(button.grab_focus)
+	parent.add_child(button)
+	return button
 
 ## What the run owes before the next floor, one card picker at a time (plans/06 P4): an omen after a
 ## Shrine or the Sanctuary, the next floor's door (A2), RETURN or DESCEND after a Gate, a run's curse and
@@ -3748,7 +4041,7 @@ func _show_act_cleared() -> void:
 	burst.offset_bottom = 330
 	burst.pivot_offset = Vector2(480, 160)
 	state_label.add_sibling(burst)
-	state_label.get_parent().move_child(burst, state_label.get_index())  # behind the words
+	state_label.get_parent().move_child(burst, title_art.get_index())  # behind the title and the words
 	var tween := burst.create_tween().set_parallel().set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 	tween.tween_property(burst, "modulate:a", 1.0, 0.3).from(0.0)
 	tween.tween_property(burst, "scale", Vector2.ONE, 0.6).from(Vector2.ONE * 1.4)
@@ -3822,6 +4115,13 @@ func _lose_game(cause: String = "devil") -> void:
 		retry = "RUN IT AGAIN  ·  [R]"
 		revive_text = "NO REVIVES IN THE LONG NIGHT"
 		business = "THE LONG NIGHT  #%d  ·  %s" % [RunState.race_week, "BEST " + Race.format(Race.best) if Race.best > 0.0 else "NO TIME YET"]
+	if RunState.is_tutorial():
+		detail = "%d m from the exit   ·   The tutorial\n%s" % [roundi(steps * CELL_SIZE), comeback]
+		retry = "TRY AGAIN  ·  [R]"
+		revive_text = "NO REVIVES IN THE TUTORIAL"
+		business = "THE TUTORIAL  ·  NOTHING IS LOST"
+	if fixed_seed == 0 and Season.current() > 0 and not RunState.is_tutorial():
+		business += "\n" + _season_status()
 	if not news.is_empty():
 		business += "\n" + "   ·   ".join(news)
 	death_screen.show_death(DEATH_TEXT[cause][0], DEATH_TEXT[cause][1], detail, revive_text, can_revive, retry, business, share)
@@ -3846,10 +4146,11 @@ func _start_devil_cam() -> void:
 	devil_cam.position = Vector2(16, 16)
 	devil_cam.size = DEVIL_CAM_SIZE
 	death_screen.add_child(devil_cam)
+	_frame_feed(devil_cam)
 	var tag := Label.new()
 	tag.name = "DevilCamTag"
 	tag.text = "DEVIL CAM"
-	tag.position = Vector2(26, 20)
+	tag.position = Vector2(30, 24)
 	tag.add_theme_font_override("font", DeathScreen.ui_font())
 	tag.add_theme_font_size_override("font_size", 16)
 	tag.add_theme_color_override("font_color", MainMenu.BLOOD)
@@ -3904,6 +4205,38 @@ func _devil_view() -> SubViewportContainer:
 	eye.current = true
 	return frame
 
+## A Devil Cam dressed as a monitor (the UI kit's): a blood hairline round the feed, brass corners, and a red dot that
+## pulses like a recording light (an icon, not a word: HUD = icons + numbers). The pieces ride the feed, so they hide
+## and leave with it.
+func _frame_feed(view: Control) -> void:
+	var edge := Panel.new()
+	edge.name = "Edge"
+	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var line := StyleBoxFlat.new()
+	line.draw_center = false
+	line.border_color = Color(MainMenu.BLOOD, 0.6)
+	line.set_border_width_all(1)
+	edge.add_theme_stylebox_override("panel", line)
+	edge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	view.add_child(edge)
+	MainMenu.corners(view, view, 28.0)
+	var dot := Panel.new()
+	dot.name = "RecDot"
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lamp := StyleBoxFlat.new()
+	lamp.bg_color = MainMenu.BLOOD
+	lamp.set_corner_radius_all(5)
+	dot.add_theme_stylebox_override("panel", lamp)
+	dot.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	dot.offset_left = -20
+	dot.offset_right = -10
+	dot.offset_top = 10
+	dot.offset_bottom = 20
+	view.add_child(dot)
+	var blink := dot.create_tween().set_loops().set_trans(Tween.TRANS_SINE)
+	blink.tween_property(dot, "modulate:a", 0.25, 0.6)
+	blink.tween_property(dot, "modulate:a", 1.0, 0.6)
+
 func _devil_eye(frame: SubViewportContainer) -> Camera3D:
 	return frame.get_child(0).get_child(0) as Camera3D
 
@@ -3927,7 +4260,7 @@ func _aim_devil_eye(eye: Camera3D) -> void:
 
 ## The top-left corner while it hunts (user, 9 Oct 2026): a live Devil Cam, and under it the Devil's icon and how far
 ## it is along the corridors. Hidden while nothing hunts.
-func _build_devil_corner(hud: CanvasLayer) -> void:
+func _build_devil_corner(hud: Node) -> void:
 	devil_corner = VBoxContainer.new()
 	devil_corner.name = "DevilCorner"
 	devil_corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3938,6 +4271,7 @@ func _build_devil_corner(hud: CanvasLayer) -> void:
 	live_cam.name = "LiveCam"
 	live_cam.custom_minimum_size = LIVE_CAM_SIZE
 	devil_corner.add_child(live_cam)
+	_frame_feed(live_cam)
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	devil_corner.add_child(row)
@@ -4062,6 +4396,8 @@ func _restart_game() -> void:
 		RunState.start_daily(true)
 	elif fixed_seed == 0 and RunState.is_race():
 		RunState.start_race()  # the same maze again, from the start
+	elif fixed_seed == 0 and RunState.is_tutorial():
+		RunState.start_tutorial()
 	elif fixed_seed == 0:
 		var to_sanctuary := game_state == "lost" and RunState.restart_at_sanctuary()
 		if not to_sanctuary:
@@ -4127,12 +4463,131 @@ func _map_unsafe() -> bool:
 func _devil_close() -> bool:
 	return devil_active and _devil_distance() <= HEARTBEAT_TILES
 
-func _show_message(text: String) -> void:
+## The centre message. A `title` (TITLE_WORDS) shows as its picture above the words once the art exists, else its
+## words open the message.
+func _show_message(text: String, title := "") -> void:
 	if state_label == null:
 		return
+	var art := Art.tex(Art.HUD + "title_%s.png" % title) if not title.is_empty() else null
+	if art == null and not title.is_empty():
+		text = TITLE_WORDS[title] + "\n" + text
+	if not text.is_empty() and is_instance_valid(floor_card):
+		floor_card.queue_free()  # one centre message at a time: the news wins over the floor's name
+	title_art.texture = art
+	title_art.visible = art != null
+	state_label.offset_top = title_art.offset_bottom - 8.0 if art != null else MESSAGE_TOP
 	state_label.text = text
 	if banner != null:
 		banner.visible = text != ""
+
+## The floor's title card as it starts (user, 17 Nov 2026: the plain "AWAKENING · FLOOR 1 / 10" line looked ugly):
+## the act's numeral, its name large with a halo in the act's colour (or its painted title, hud/title_act_<n>.png, once
+## that art lands), a gold rule, then the floor and what kind of floor it is. `text` is _floor_title(): the first
+## line's head is the name, the rest are the lines under the rule. It fades in, holds, fades out; any message clears it.
+func _show_floor_card(text: String) -> void:
+	var lines := Array(text.split("\n"))
+	var head: String = lines.pop_front()
+	var cut := head.find("  ·  ")
+	var name_words := head if cut < 0 else head.left(cut)
+	if cut >= 0:
+		lines.push_front(head.substr(cut + 5))
+	var campaign := RunState.is_campaign() and not RunState.is_daily() and versus == null
+	var tint := MainMenu.ACT_TINTS[rule.act - 1] if campaign else GOLD
+	floor_card = VBoxContainer.new()
+	floor_card.name = "FloorCard"
+	floor_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	floor_card.alignment = BoxContainer.ALIGNMENT_CENTER
+	floor_card.add_theme_constant_override("separation", 2)
+	floor_card.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	floor_card.offset_left = -FLOOR_CARD_W * 0.5
+	floor_card.offset_right = FLOOR_CARD_W * 0.5
+	floor_card.offset_top = FLOOR_CARD_TOP
+	state_label.add_sibling(floor_card)
+	var art := Art.tex(Art.HUD + "title_act_%d.png" % rule.act) if campaign else null
+	if campaign and art == null and rule.act <= StageRule.ACT_COUNT:
+		_card_line("ACT  " + MainMenu.ROMAN[rule.act - 1], 20, tint, 6, 0)
+	if art != null:
+		var picture := TextureRect.new()
+		picture.texture = art
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picture.custom_minimum_size = TITLE_SIZE
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		floor_card.add_child(picture)
+	else:
+		var big := _card_line(name_words, 64 if name_words.length() <= 14 else 48, MESSAGE_COLOR, 4, 10)
+		big.add_theme_color_override("font_shadow_color", Color(tint, 0.55))  # a soft halo in the act's colour
+		big.add_theme_constant_override("shadow_outline_size", 22)
+		big.add_theme_constant_override("shadow_offset_x", 0)
+		big.add_theme_constant_override("shadow_offset_y", 0)
+	floor_card.add_child(_card_rule(tint))
+	for i in lines.size():
+		var long_line: bool = lines[i].length() > 24
+		_card_line(lines[i], 24 if i == 0 and not long_line else 17, GOLD if i == 0 else MESSAGE_COLOR,
+				4 if i == 0 and not long_line else 2, 6)
+	floor_card.pivot_offset = Vector2(FLOOR_CARD_W * 0.5, 120)
+	floor_card.modulate.a = 0.0
+	var reveal := floor_card.create_tween().set_parallel().set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+	reveal.tween_property(floor_card, "modulate:a", 1.0, 0.5)
+	if not Settings.reduce_motion:
+		reveal.tween_property(floor_card, "scale", Vector2.ONE, 0.9).from(Vector2.ONE * 1.08)
+	reveal.chain().tween_interval(FLOOR_CARD_HOLD)
+	reveal.chain().tween_property(floor_card, "modulate:a", 0.0, 0.8).set_trans(Tween.TRANS_SINE)
+	reveal.chain().tween_callback(floor_card.queue_free)
+
+## The floor's rule cards, after its title card (still playing: not over a death or a win).
+func _flash_floor_cards() -> void:
+	if game_state == "playing" and not shown_cards.is_empty():
+		card_choice.flash("", shown_cards)
+
+## One centred line of the floor card, tracked out by `spacing` px a letter, with a dark outline.
+func _card_line(text: String, font_size: int, color: Color, spacing: int, outline: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var font := FontVariation.new()
+	font.base_font = DeathScreen.ui_font()
+	font.spacing_glyph = spacing
+	label.add_theme_font_override("font", font)
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	label.add_theme_constant_override("outline_size", outline)
+	floor_card.add_child(label)
+	return label
+
+## The card's gold rule: two strokes fading out from a diamond in the act's colour (the menus' section heads).
+func _card_rule(tint: Color) -> Control:
+	var rule_box := Control.new()
+	rule_box.custom_minimum_size = Vector2(FLOOR_CARD_W, 22)
+	rule_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var centre := FLOOR_CARD_W * 0.5
+	for side in [-1, 1]:
+		var stroke := TextureRect.new()
+		var fade := Gradient.new()
+		fade.set_color(0, Color(GOLD, 0.9) if side > 0 else Color(GOLD, 0.0))
+		fade.set_color(1, Color(GOLD, 0.0) if side > 0 else Color(GOLD, 0.9))
+		var texture := GradientTexture2D.new()
+		texture.gradient = fade
+		texture.width = 256
+		texture.height = 2
+		stroke.texture = texture
+		stroke.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		stroke.stretch_mode = TextureRect.STRETCH_SCALE
+		stroke.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stroke.position = Vector2(centre + 14 if side > 0 else centre - 14 - FLOOR_RULE_W, 10)
+		stroke.size = Vector2(FLOOR_RULE_W, 2)
+		rule_box.add_child(stroke)
+	var diamond := ColorRect.new()
+	diamond.color = tint
+	diamond.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	diamond.size = Vector2(9, 9)
+	diamond.pivot_offset = Vector2(4.5, 4.5)
+	diamond.position = Vector2(centre - 4.5, 6.5)
+	diamond.rotation = PI * 0.25
+	rule_box.add_child(diamond)
+	return rule_box
 
 ## A message that clears itself after 2.5 s (unless the game ended meanwhile; a wake cut still clears it).
 func _flash_message(text: String) -> void:

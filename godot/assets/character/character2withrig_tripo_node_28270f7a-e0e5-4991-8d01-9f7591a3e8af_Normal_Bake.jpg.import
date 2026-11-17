@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bbxx0hxgtd15v"
 path.s3tc="res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Normal_Bake.jpg-00e93b18e9a96eb62d9345fe018dec45.s3tc.ctex"
+path.etc2="res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Normal_Bake.jpg-00e93b18e9a96eb62d9345fe018dec45.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/character/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Normal_Bake.jpg"
-dest_files=["res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Normal_Bake.jpg-00e93b18e9a96eb62d9345fe018dec45.s3tc.ctex"]
+dest_files=["res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Normal_Bake.jpg-00e93b18e9a96eb62d9345fe018dec45.s3tc.ctex", "res://.godot/imported/character2withrig_tripo_node_28270f7a-e0e5-4991-8d01-9f7591a3e8af_Normal_Bake.jpg-00e93b18e9a96eb62d9345fe018dec45.etc2.ctex"]
 
 [params]
 

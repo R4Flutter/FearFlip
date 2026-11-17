@@ -297,7 +297,7 @@ func _devil_frame(delta: float, due: bool) -> void:
 		main._show_message("IT SLEEPS  ·  %d\nLISTEN" % ceili(maxf(Versus.HEAD_START - main.elapsed, 0.0)))
 	main._update_hud()
 	if main.warning_label.visible:
-		main.warning_label.text = "FLIPPING TIME  %d\nTHEIR CONTROLS INVERT" % maxi(ceili(main.flip.next_forced_in), 0)
+		main.warning_label.text = "%s%d\nTHEIR CONTROLS INVERT" % [main.warning_words, maxi(ceili(main.flip.next_forced_in), 0)]
 	if due:
 		var forward := -body.global_basis.z
 		Net.send([Versus.POS, epoch, body.global_position.x, body.global_position.z, atan2(forward.x, forward.z),
@@ -432,6 +432,8 @@ func _end(result: int, seconds: float) -> void:
 func _record(result: int, seconds: float) -> void:
 	Versus.results.append({"host_ran": runner == Versus.host, "result": result, "seconds": seconds})
 	Profile.note_round(runner, result)
+	if result < Versus.Result.RUNNER_LEFT:  # a forfeit counts for nobody's season (plans/14 §4.2)
+		Season.versus((result == Versus.Result.ESCAPED) == runner, str(Versus.peer_card.get("id", "")))
 	RunState.log_event("versus", {"round": Versus.round_number, "runner": runner, "result": RESULT_NAMES[result],
 			"time": seconds, "hard": Versus.hard})
 
@@ -652,7 +654,7 @@ func _add_label(parent: Control, text: String, font_size: int, color: Color) -> 
 
 func _add_button(parent: Control, text: String, action: Callable) -> Button:
 	var button := Button.new()
-	button.text = text
+	button.text = TouchControls.keyless(text)
 	button.flat = true
 	button.add_theme_font_override("font", DeathScreen.ui_font())
 	button.add_theme_font_size_override("font_size", 22)

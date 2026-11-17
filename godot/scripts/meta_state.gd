@@ -50,6 +50,8 @@ static var ranks_open := 0
 static var rank := 0
 ## The Abyss's depth score: the most Abyss floors cleared in one run.
 static var abyss_best := 0
+## The tutorial was played through or left (Tutorial.due): a first launch plays it, never again on its own.
+static var tutorial_done := false
 static var _loaded := false
 
 
@@ -73,6 +75,7 @@ static func load_profile() -> void:
 	ranks_open = clampi(cfg.get_value("meta", "ranks_open", 0), 0, Cards.MAX_RANK)
 	rank = cfg.get_value("meta", "rank", 0)
 	abyss_best = cfg.get_value("meta", "abyss_best", 0)
+	tutorial_done = cfg.get_value("meta", "tutorial_done", false)
 	Daily.load_state(cfg)
 	Race.load_state(cfg)
 	Season.load_state(cfg)
@@ -94,6 +97,7 @@ static func save() -> void:
 	cfg.set_value("meta", "ranks_open", ranks_open)
 	cfg.set_value("meta", "rank", rank)
 	cfg.set_value("meta", "abyss_best", abyss_best)
+	cfg.set_value("meta", "tutorial_done", tutorial_done)
 	Daily.save_state(cfg)
 	Race.save_state(cfg)
 	Season.save_state(cfg)

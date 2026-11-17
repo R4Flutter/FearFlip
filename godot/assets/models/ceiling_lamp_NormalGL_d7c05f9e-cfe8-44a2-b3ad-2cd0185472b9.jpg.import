@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cg4xecyangsp4"
 path.s3tc="res://.godot/imported/ceiling_lamp_NormalGL_d7c05f9e-cfe8-44a2-b3ad-2cd0185472b9.jpg-901499fbf7702c380a24c17f52bb7b54.s3tc.ctex"
+path.etc2="res://.godot/imported/ceiling_lamp_NormalGL_d7c05f9e-cfe8-44a2-b3ad-2cd0185472b9.jpg-901499fbf7702c380a24c17f52bb7b54.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/ceiling_lamp_NormalGL_d7c05f9e-cfe8-44a2-b3ad-2cd0185472b9.jpg"
-dest_files=["res://.godot/imported/ceiling_lamp_NormalGL_d7c05f9e-cfe8-44a2-b3ad-2cd0185472b9.jpg-901499fbf7702c380a24c17f52bb7b54.s3tc.ctex"]
+dest_files=["res://.godot/imported/ceiling_lamp_NormalGL_d7c05f9e-cfe8-44a2-b3ad-2cd0185472b9.jpg-901499fbf7702c380a24c17f52bb7b54.s3tc.ctex", "res://.godot/imported/ceiling_lamp_NormalGL_d7c05f9e-cfe8-44a2-b3ad-2cd0185472b9.jpg-901499fbf7702c380a24c17f52bb7b54.etc2.ctex"]
 
 [params]
 

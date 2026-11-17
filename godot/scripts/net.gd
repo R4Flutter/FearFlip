@@ -7,9 +7,10 @@ extends RefCounted
 ## relay's own.
 
 ## The deployed relay ("" until `npm run deploy` in server/versus prints it, as wss://...). Debug builds without it use
-## the local one (`npm run dev` there).
+## the local one (`npm run dev` there; wrangler.jsonc's dev port: not wrangler's usual 8787, which another tool on this
+## machine holds, so every room closed as "out of reach").
 const SERVER := ""
-const DEV_SERVER := "ws://127.0.0.1:8787"
+const DEV_SERVER := "ws://127.0.0.1:8790"
 ## A room code: five of these (no 0/O or 1/I, which look alike read out), as the relay checks.
 const CODE_CHARS := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const CODE_LENGTH := 5
@@ -29,6 +30,35 @@ static var _sent_at := 0.0
 
 static func server() -> String:
 	return SERVER if not SERVER.is_empty() else (DEV_SERVER if OS.is_debug_build() else "")
+
+
+## The relay's address for plain requests (the player directory: Profile.publish, Profile.search): https:// for its
+## wss://, http:// for ws://, "" with no server.
+static func http_server() -> String:
+	var url := server()
+	return "http" + url.substr(2) if url.begins_with("ws") else url
+
+
+## One request, a GET or `body` POSTed as JSON: its JSON answer (a refusal included), or null when it can't be reached
+## or failed. The Long Night's server (Race) and the player directory both go through it.
+static func fetch_json(url: String, body: Variant = null) -> Variant:
+	var tree := Engine.get_main_loop() as SceneTree
+	await tree.process_frame  # never mid-setup: a scene's _ready may have asked
+	var http := HTTPRequest.new()
+	http.timeout = 20.0
+	tree.root.add_child(http)
+	var result: Array = [HTTPRequest.RESULT_CANT_CONNECT, 0, PackedStringArray(), PackedByteArray()]
+	var sent_ok := OK
+	if body == null:  # a plain GET: no headers, so the browser needs no CORS preflight for it
+		sent_ok = http.request(url)
+	else:
+		sent_ok = http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(body))
+	if sent_ok == OK:
+		result = await http.request_completed
+	http.queue_free()
+	if result[0] != HTTPRequest.RESULT_SUCCESS or result[1] >= 500:
+		return null
+	return JSON.parse_string((result[3] as PackedByteArray).get_string_from_utf8())
 
 
 static func new_code() -> String:

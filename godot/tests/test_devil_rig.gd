@@ -278,6 +278,25 @@ func test_the_lobby_stance_tears_no_strips() -> void:
 	_flee(rig, 1, 0.0, 0.55)  # the demon awake (a play control focused)
 	rig.showcase(1.0)
 	assert_true(_worst_growth(rig, mi, rest) < 0.11, "tensed: longest edge growth %.3f" % _worst_growth(rig, mi, rest))
+	_flee(rig, roundi(DevilRig.SHOWCASE_BREATH * 0.5 / STEP), 0.0)  # breathed all the way in
+	rig.showcase(1.0)
+	assert_true(_worst_growth(rig, mi, rest) < 0.11, "breathed in: longest edge growth %.3f" % _worst_growth(rig, mi, rest))
+
+
+## The lobby's breathing idle (user, 15 Nov 2026): the shoulders rise and fall with each breath, enough to see (leg
+## x 0.008 is ~7 mm on the 1.75 m body, ~2 px from the lobby camera; their mean, as the sway tips one up and one down).
+func test_the_lobby_stance_breathes() -> void:
+	var rig := _player()
+	var leg := _at(rig, "LeftUpLeg").distance_to(_at(rig, "LeftFoot"))
+	var low := INF
+	var high := -INF
+	for frame in roundi(DevilRig.SHOWCASE_BREATH / STEP):  # one breath
+		_flee(rig, 1, 0.0)
+		rig.showcase(1.0)
+		var shoulder := (_at(rig, "LeftArm").y + _at(rig, "RightArm").y) * 0.5
+		low = minf(low, shoulder)
+		high = maxf(high, shoulder)
+	assert_true(high - low > leg * 0.008, "the shoulders rose %.4f (leg %.3f)" % [high - low, leg])
 
 
 ## The lobby stance plants the feet (user, 17 Oct 2026: "keep foot static on the floor, let upper body move"): the
