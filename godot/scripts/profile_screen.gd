@@ -41,7 +41,7 @@ const BADGE_GLYPHS := {"floors": "MAZE", "sigils": "GEM", "chests": "CHEST", "cl
 		"vs_wins": "CROWN"}
 const AVATAR_GLYPHS := {"runner": "HELMET", "keeper": "GEM", "sleeper": "STAR", "gatebreaker": "CROWN", "devil": "DEMON",
 		"escaped": "MAZE"}
-const GEAR_GLYPHS := {"torch": "STAR", "light": "TARGET", "flash": "COIN"}
+const GEAR_GLYPHS := {"hero": "HELMET", "outfit": "HELMET", "torch": "STAR", "light": "TARGET", "flash": "COIN"}
 
 var menu: MainMenu
 var _tab := 0
@@ -135,24 +135,30 @@ func _fill_card() -> void:
 	menu._place(need, Vector2(16, 144), Vector2(CARD.size.x - 32, 0))
 	bar(menu, _card, Rect2(16, 166, CARD.size.x - 32, 8), at.y, at.z)
 
-	# The gear you wear stands in for an outfit: one body, three lights (the Altar's torch, light and flash).
-	menu._label(_card, "LOADOUT", 16, MainMenu.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(16, 188)
+	# What you wear: the hero and outfit (the Wardrobe's), then three lights (torch, light and flash: the Altar's), a row
+	# each above their buttons.
+	menu._label(_card, "LOADOUT", 16, MainMenu.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(16, 186)
 	for i in Unlocks.EQUIP_KINDS.size():
 		var kind := Unlocks.EQUIP_KINDS[i]
 		var item := Unlocks.item(MetaState.wearing(kind))
-		var y := 218.0 + i * 58.0
-		var art := CardChoice.art(item["id"])
+		var y := 212.0 + i * 37.0
+		var art := Art.tex(item.get("card", "")) if item.has("card") else CardChoice.art(item["id"])
 		var picture := menu._image(_card, art if art != null else _glyph(GEAR_GLYPHS[kind]), TextureRect.STRETCH_KEEP_ASPECT_CENTERED)
-		menu._place(picture, Vector2(16, y), Vector2(48, 48))
-		menu._label(_card, kind.to_upper(), 11, MainMenu.DIM).position = Vector2(76, y + 2)
-		menu._label(_card, item["name"], 15, MainMenu.BONE).position = Vector2(76, y + 20)
-	var altar := menu._text_button(_card, "CHANGE AT THE ALTAR", 14)
-	altar.name = "Altar"
-	MainMenu.chip(altar)
-	menu._place(altar, Vector2(16, 396), Vector2(CARD.size.x - 32, MainMenu.CHIP_H))
-	altar.pressed.connect(func() -> void:
-		menu._close_screen()
-		menu._open_altar())
+		menu._place(picture, Vector2(16, y), Vector2(34, 34))
+		menu._label(_card, kind.to_upper(), 10, MainMenu.DIM).position = Vector2(62, y)
+		menu._label(_card, item["name"], 14, MainMenu.BONE).position = Vector2(62, y + 14)
+	var half := (CARD.size.x - 32 - 8) * 0.5
+	for i in 2:
+		var button := menu._text_button(_card, ["WARDROBE", "ALTAR"][i], 14)
+		button.name = ["Wardrobe", "Altar"][i]
+		MainMenu.chip(button)
+		menu._place(button, Vector2(16 + i * (half + 8), 400), Vector2(half, MainMenu.CHIP_H))
+		button.pressed.connect(func() -> void:
+			menu._close_screen()
+			if i == 0:
+				menu._open_wardrobe()
+			else:
+				menu._open_altar())
 
 
 ## Your own name (no portal username): typed in place, kept when you leave the field.
@@ -485,6 +491,23 @@ func _fill_compare() -> void:
 	back.position = Vector2(-4, PAGE.size.y - 30)
 	back.pressed.connect(_select.bind(3))
 	back.grab_focus()
+	var rival_id := str(rival.get("id", ""))
+	if not rival_id.is_empty() and rival_id != Profile.id and not Net.http_server().is_empty():
+		# Into (or out of) your friends: the dashboard's drawer lists them, online or not (FriendsDrawer).
+		var friend := Profile.is_friend(rival_id)
+		var befriend := menu._text_button(_page, "FRIENDS  ·  REMOVE" if friend else "+ ADD FRIEND", 15)
+		befriend.name = "Befriend"
+		befriend.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		if not friend:
+			befriend.add_theme_color_override("font_color", MainMenu.GOLD)
+		menu._place(befriend, Vector2(width - 200, PAGE.size.y - 30), Vector2(204, 30))
+		befriend.pressed.connect(func() -> void:
+			if Profile.is_friend(rival_id):
+				Profile.remove_friend(rival_id)
+			else:
+				Profile.add_friend(rival)
+			_show_tab(3)
+			(_page.get_node("Befriend") as Control).grab_focus())
 
 
 func _rival_name(rival: Dictionary) -> String:

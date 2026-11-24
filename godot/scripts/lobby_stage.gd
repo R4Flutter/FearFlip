@@ -6,9 +6,10 @@ extends SubViewportContainer
 ## (thunder) or a tap (flinch). A drag turns it on the spot (spin); left alone it turns back to face you. In a VERSUS
 ## room (set_room) the Devil blinks in behind it with a claw on its shoulder (GrabScene's tableau).
 
-## The body you play (main.gd's PLAYER_MODEL), loaded on a thread so the menu shows at once.
-const MODEL := "res://assets/character/character2withrig.glb"
-## character2withrig faces +X (main.gd turns it 90 degrees to face -Z); this turns it to +Z, the camera.
+## The body you play is the hero worn in the outfit worn (MetaState.hero_model, main.gd's player_model), loaded on a
+## thread so the menu shows at once (_model); wearing another, or trying one on in the Wardrobe, swaps it in (wear_hero).
+## An outfit with "parts" floats them round the body (OutfitAura).
+## body_base faces +X (main.gd turns it 90 degrees to face -Z); this turns it to +Z, the camera.
 const FACE_YAW := -90.0
 const HEIGHT := 1.75
 ## A showcase stance: the body a little off the camera (radians), the head round to you, the fist-on-hip side
@@ -37,6 +38,15 @@ const NECK := 1.0
 const CHIN_UP := 0.25
 const LOOK_DRIFT := Vector2(0.08, 0.03)
 const LOOK_FOLLOW := 4.0
+## The user's own Mixamo clips for this body, baked in by tools/retarget_mixamo.py (user, 22 Nov 2026: "kip-up when the
+## game starts and standing the rest of the time"; IDLE is Mixamo's Unarmed Idle since that evening, "use this during
+## lobby after kip-up"): KIP_UP once, on the first lobby after launch, then IDLE loops for good, CLIP_BLEND s between.
+## While it stands the head turns toward you by LOOK_PULL. A body without the clips falls back to the code stance
+## (DevilRig.showcase).
+const IDLE := "idle"
+const KIP_UP := "kipup"
+const CLIP_BLEND := 0.5
+const LOOK_PULL := 0.5
 ## Fear while the demon is awake (DevilRig.COWER_FEAR is 0.75: it tenses but doesn't cower), reached at FEAR_RATE/s.
 const AWAKE_FEAR := 0.55
 const FEAR_RATE := 1.5
@@ -44,31 +54,35 @@ const TAP_FLINCH := 0.8
 const THUNDER_FLINCH := 0.35
 ## Entrance: it fades in where it stands over APPEAR_TIME (no turn: the feet never shift).
 const APPEAR_TIME := 0.8
-## Light: lava rim from behind (RIM_ENERGY: calm, demon awake), a warm key from the front, violet ambient, a faint red
-## bounce off the floor's lava cracks (any brighter and the boots glow off the floor), lightning. The rims stay low:
-## brighter, they light the creases of the clothes' normal map like lava cracks.
-const RIM := Color(1.0, 0.25, 0.08)
-const RIM_ENERGY := Vector2(3.0, 5.0)
-const KEY := Color(1.0, 0.92, 0.86)
-const KEY_ENERGY := 1.5
+## Light (user, 22 Nov 2026: the new body looked "reddish" and "plastic", wanted "a realistic person"): a near-white key
+## from the front, a faint cool fill from the other side, a soft warm rim from behind (RIM_ENERGY: calm, demon awake),
+## a dim grey-violet ambient, a faint red bounce off the floor's lava cracks, lightning. The rims stay soft: the old
+## orange ones (3 to 5) streaked the hairline, ears and jaw orange and lit the clothes' creases like lava cracks.
+const RIM := Color(1.0, 0.5, 0.32)
+const RIM_ENERGY := Vector2(1.2, 2.0)
+const KEY := Color(1.0, 0.97, 0.94)
+const KEY_ENERGY := 1.7
 const KEY_ANGLES := Vector3(-30.0, -25.0, 0.0)
 ## The key spot: metres back along that direction, cone half-angle (degrees), the height it aims at (metres).
-const KEY_SPOT := Vector3(5.0, 13.0, 1.2)
-const AMBIENT := Color(0.45, 0.32, 0.55)
+const KEY_SPOT := Vector3(5.0, 20.0, 1.2)
+const FILL := Color(0.85, 0.9, 1.0)
+const FILL_ENERGY := 0.35
+const FILL_ANGLES := Vector3(-15.0, 35.0, 0.0)
+const AMBIENT := Color(0.5, 0.46, 0.52)
+const AMBIENT_ENERGY := 0.55
 const BOUNCE := Color(1.0, 0.18, 0.06)
-const BOUNCE_ENERGY := 0.3
+const BOUNCE_ENERGY := 0.12
 const LIGHTNING := Color(0.62, 0.55, 1.0)
 const FLASH_ENERGY := 2.5
 ## Shadows on the painted floor, so the body stands on it, not over it (this renderer can't catch a real shadow on an
 ## unseen floor: shadow_to_opacity showed nothing): the body's shadow cast away from the key light, a long soft patch
 ## (width, length in metres, darkness); a soft pool round the body (metres across, darkness); under each boot a dark
-## contact patch that follows the foot (width, length in metres, darkness), solid to SOLE_CORE of the way out; and a
-## negative light at the feet (energy, range in metres) that darkens the boots and the hems the way the floor would.
+## contact patch that follows the foot (width, length in metres, darkness), solid to SOLE_CORE of the way out. (The
+## negative light that darkened the old body's boots is gone: on bare skin it streaked the legs white and cyan.)
 const CAST_SHADOW := Vector3(0.8, 2.0, 0.65)
 const SHADOW := Vector2(0.95, 0.85)
 const FOOT_SHADOW := Vector3(0.22, 0.45, 1.0)
 const SOLE_CORE := 0.55
-const FOOT_DARK := Vector2(-1.2, 0.6)
 ## VERSUS's room (user, 17 Oct 2026): while a room is open the Devil stands behind the body with a claw on its shoulder
 ## (GrabScene's tableau, with a body of its own: the showcase one hides), crimson rims, mist on the floor and a pool of
 ## shadow under the Devil (across, along in metres, darkness). The camera backs off along its view ROOM_PULL times as
@@ -98,7 +112,17 @@ var _camera: Camera3D
 var _turntable: Node3D
 var _body: Node3D
 var _rig: DevilRig
+## The body's baked clips (KIP_UP, IDLE), advanced by hand in _process so the head turn lands on top; null without them.
+var _anim: AnimationPlayer
+## The head turn's share (0..1): none through the kip-up, eased in as it stands.
+var _look_w := 0.0
+## The kip-up has played this launch (back from a run, the lobby just stands).
+static var _kipped := false
 var _feet_y := 0.0
+## The hero's model path, loading or shown, and the outfit it shows (worn or tried on) with its floating parts.
+var _model := ""
+var _outfit := ""
+var _aura: OutfitAura
 var _rims: Array[OmniLight3D] = []
 var _flash: DirectionalLight3D
 ## Per boot: its ankle and ball-of-the-foot bones and the contact patch under them.
@@ -156,16 +180,86 @@ func _ready() -> void:
 	_camera.fov = FOV
 	_view.add_child(_camera)
 	_camera.look_at_from_position(EYE, AIM)
-	if ResourceLoader.exists(MODEL):
-		_loading = ResourceLoader.load_threaded_request(MODEL) == OK
+	_load_hero()
 	if not _loading:
 		_appear()
 
 
-func _process(delta: float) -> void:
-	if _loading and ResourceLoader.load_threaded_get_status(MODEL) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+func _load_hero(outfit := "") -> void:
+	_outfit = outfit if not outfit.is_empty() else MetaState.wearing("outfit")
+	_model = MetaState.look_model(_outfit)
+	if ResourceLoader.exists(_model):
+		_loading = ResourceLoader.load_threaded_request(_model) == OK
+
+
+## The look changed: the hero or outfit worn (the Altar's WEAR, the Wardrobe's EQUIP), or `outfit` tried on in the
+## Wardrobe (none: back to what's worn). A new body loads where the old one stood, and a room's pair is rebuilt round
+## it; the same body only changes its floating parts.
+func wear_hero(outfit := "") -> void:
+	var look := outfit if not outfit.is_empty() else MetaState.wearing("outfit")
+	if MetaState.look_model(look) == _model:
+		if look != _outfit:
+			_outfit = look
+			_dress()
+		return
+	if _loading:
+		ResourceLoader.load_threaded_get(_model)  # collect the old load
 		_loading = false
-		_build_body(ResourceLoader.load_threaded_get(MODEL) as PackedScene)
+	if _body != null:
+		_body.queue_free()
+	for foot in _feet:
+		(foot[2] as Node).queue_free()
+	_feet.clear()
+	_body = null
+	_rig = null
+	_anim = null
+	_scene = null
+	_aura = null
+	_look_w = 0.0
+	if _grab != null:
+		_grab.queue_free()
+		_grab = null
+		_turntable.visible = true
+		_room_props.visible = false
+	if _room and not _devil_loading:
+		_devil_loading = ResourceLoader.load_threaded_request(DEVIL_MODEL) == OK
+	_load_hero(look)
+
+
+## The outfit shown's floating parts on the body (none for an outfit without them).
+func _dress() -> void:
+	if _aura != null:
+		_aura.queue_free()
+		_aura = null
+	var item := Unlocks.item(_outfit)
+	if _body == null or not item.has("parts"):
+		return
+	_aura = OutfitAura.new()
+	_body.add_child(_aura)
+	if not _aura.build(item, _rig.skeleton):
+		_aura.queue_free()
+		_aura = null
+		return
+	# Its show starts once he's on his feet (after the launch's kip-up).
+	var kipping := _anim != null and _anim.current_animation == KIP_UP
+	_aura.play(_anim.current_animation_length - _anim.current_animation_position if kipping else 0.0)
+
+
+## The outfit's floating parts rise and turn again (an EQUIP, a card picked again in the Wardrobe).
+func show_off() -> void:
+	if _aura != null:
+		_aura.play()
+
+
+## The outfit the body shows (worn, or tried on in the Wardrobe).
+func showing() -> String:
+	return _outfit
+
+
+func _process(delta: float) -> void:
+	if _loading and ResourceLoader.load_threaded_get_status(_model) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		_loading = false
+		_build_body(ResourceLoader.load_threaded_get(_model) as PackedScene)
 		_appear()
 	if _devil_loading and _scene != null and ResourceLoader.load_threaded_get_status(DEVIL_MODEL) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		_devil_loading = false
@@ -194,8 +288,13 @@ func _process(delta: float) -> void:
 	var goal := Vector2(clampf(-away, -NECK, NECK) + LOOK_DRIFT.x * sin(t * 0.37), CHIN_UP + LOOK_DRIFT.y * sin(t * 0.23))
 	_look = _look.lerp(goal, 1.0 - exp(-LOOK_FOLLOW * delta))
 	_fear = move_toward(_fear, _fear_goal, FEAR_RATE * delta)
-	_rig.flee(0.0, delta, _fear, 0.0, _look)
-	_body.position.y = _feet_y + _rig.showcase(1.0)
+	if _anim != null:
+		_anim.advance(delta)
+		_look_w = move_toward(_look_w, 1.0 if _anim.current_animation == IDLE else 0.0, delta / CLIP_BLEND)
+		_rig.watch(_camera.global_position, LOOK_PULL * _look_w)
+	else:
+		_rig.flee(0.0, delta, _fear, 0.0, _look)
+		_body.position.y = _feet_y + _rig.showcase(1.0)
 	_track_feet(_rig)
 
 
@@ -212,7 +311,7 @@ func _track_feet(rig: DevilRig) -> void:
 
 func _exit_tree() -> void:
 	if _loading:  # gone before the body came: collect the load, or the loader holds it until exit
-		ResourceLoader.load_threaded_get(MODEL)
+		ResourceLoader.load_threaded_get(_model)
 	if _devil_loading:
 		ResourceLoader.load_threaded_get(DEVIL_MODEL)
 
@@ -358,9 +457,22 @@ func _build_body(scene: PackedScene) -> void:
 	_turntable.add_child(_body)
 	_rig = DevilRig.new(_body, false)
 	_rig.unstick_hands()
+	var players := _body.find_children("*", "AnimationPlayer", true, false)
+	if not players.is_empty() and (players[0] as AnimationPlayer).has_animation(IDLE):
+		_anim = players[0]
+		_anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		_anim.get_animation(IDLE).loop_mode = Animation.LOOP_LINEAR
+		if not _kipped and _anim.has_animation(KIP_UP):
+			_anim.play(KIP_UP)
+			_anim.set_blend_time(KIP_UP, IDLE, CLIP_BLEND)
+			_anim.queue(IDLE)
+		else:
+			_anim.play(IDLE)
+		_kipped = true
 	for side in ["Left", "Right"]:
 		var patch := _shadow(Vector2(FOOT_SHADOW.x, FOOT_SHADOW.y), FOOT_SHADOW.z, SOLE_CORE)
 		_feet.append([_rig.skeleton.find_bone("mixamorig_%sFoot" % side), _rig.skeleton.find_bone("mixamorig_%sToeBase" % side), patch])
+	_dress()
 
 
 func _build_light() -> void:
@@ -368,13 +480,12 @@ func _build_light() -> void:
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = AMBIENT
-	env.ambient_light_energy = 0.6
+	env.ambient_light_energy = AMBIENT_ENERGY
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED  # the grey clear colour rimmed every edge cyan-white
 	var world := WorldEnvironment.new()
 	world.environment = env
 	_view.add_child(world)
-	# The key: a spot from the front left and above on the upper body, fading off by the boots, so they sit in the floor's
-	# shade instead of glowing over it.
+	# The key: a spot from the front left and above, its cone's edge dimming the feet a little.
 	var key := SpotLight3D.new()
 	key.light_color = KEY
 	key.light_energy = KEY_ENERGY
@@ -384,6 +495,11 @@ func _build_light() -> void:
 	_view.add_child(key)
 	var aim := Vector3.UP * KEY_SPOT.z
 	key.look_at_from_position(aim - Basis.from_euler(KEY_ANGLES * PI / 180.0) * Vector3.FORWARD * KEY_SPOT.x, aim)
+	var fill := DirectionalLight3D.new()  # so the side away from the key isn't left to the violet ambient
+	fill.light_color = FILL
+	fill.light_energy = FILL_ENERGY
+	fill.rotation_degrees = FILL_ANGLES
+	_view.add_child(fill)
 	for side: float in [-1.0, 1.0]:  # well behind, so they only catch the edges
 		var rim := OmniLight3D.new()
 		rim.light_color = RIM
@@ -398,11 +514,6 @@ func _build_light() -> void:
 	bounce.omni_range = 1.0
 	bounce.position = Vector3(0.0, 0.1, 0.45)
 	_view.add_child(bounce)
-	var dark := OmniLight3D.new()  # the floor shades the boots
-	dark.light_energy = FOOT_DARK.x
-	dark.omni_range = FOOT_DARK.y
-	dark.position = Vector3(0.0, 0.03, 0.0)
-	_view.add_child(dark)
 	_flash = DirectionalLight3D.new()  # from behind, above
 	_flash.light_color = LIGHTNING
 	_flash.light_energy = 0.0

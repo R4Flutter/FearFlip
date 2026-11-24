@@ -16,8 +16,8 @@ func test_squared_up_devil_faces_plus_z() -> void:
 
 
 func test_player_model_measures_plus_x() -> void:
-	# Cross-check of the measurement: main.gd's hand-tuned 90 deg turn says character2withrig.glb faces +X.
-	var model: Node3D = load("res://assets/character/character2withrig.glb").instantiate()
+	# Cross-check of the measurement: main.gd's hand-tuned 90 deg turn says body_base.glb faces +X.
+	var model: Node3D = load("res://assets/character/body_base.glb").instantiate()
 	var rig := DevilRig.new(model, false)
 	assert_true(absf(rig.facing_yaw() - PI / 2.0) < 0.05, "player yaw %f" % rig.facing_yaw())
 	model.free()

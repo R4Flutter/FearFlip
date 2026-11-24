@@ -1,5 +1,7 @@
-// What the player directory checks (Profile.publish, Profile.search). Kept out of index.js for the same reason as
-// rules.js: every export of the main module is taken for an entrypoint.
+// What the player directory checks (Profile.publish, Profile.search, and the friends drawer's Profile.here and
+// Profile.invite). Kept out of index.js for the same reason as rules.js: every export of the main module is taken for
+// an entrypoint.
+import { CODE } from './rules.js';
 
 // Profile.new_id: "FF-" and six digits.
 export const ID = /^FF-\d{6}$/;
@@ -29,6 +31,37 @@ export function cleanCard(body) {
 		if (!WORD.test(key) || !ok) return null;
 	}
 	return { id, secret, name: name.trim().toUpperCase(), card };
+}
+
+// Profile.MAX_FRIENDS: the most friends one "here" asks about.
+export const MAX_FRIENDS = 50;
+// A player counts as online this long after their game's last "here" (Profile.HERE_EVERY is 20 s, so two missed).
+export const ONLINE_MS = 60_000;
+// An invite waits this long for the friend's next "here", then it's gone (a room outlives no one anyway).
+export const INVITE_MS = 180_000;
+
+// Who is asking ({id, secret}, the same pair a card goes up with), or null.
+function who(body) {
+	if (!body || typeof body !== 'object') return null;
+	const { id, secret } = body;
+	return typeof id === 'string' && ID.test(id) && typeof secret === 'string' && SECRET.test(secret) ? { id, secret } : null;
+}
+
+// A "here" ({id, secret, friends}): you're on the dashboard now, and which friends' cards you want back. Unknown,
+// repeated and your own IDs in the list are dropped; past MAX_FRIENDS it isn't one. null when it isn't one.
+export function cleanHere(body) {
+	const me = who(body);
+	const friends = body?.friends ?? [];
+	if (!me || !Array.isArray(friends) || friends.length > MAX_FRIENDS) return null;
+	if (!friends.every((friend) => typeof friend === 'string' && ID.test(friend))) return null;
+	return { ...me, friends: [...new Set(friends)].filter((friend) => friend !== me.id) };
+}
+
+// An invite ({id, secret, to, room}): come to my VERSUS room. null when it isn't one.
+export function cleanInvite(body) {
+	const me = who(body);
+	if (!me || typeof body.to !== 'string' || !ID.test(body.to) || body.to === me.id) return null;
+	return typeof body.room === 'string' && CODE.test(body.room) ? { ...me, to: body.to, room: body.room } : null;
 }
 
 // What a search asks: {id} for a FearFlip ID, else the names from `from` (inclusive) to `to` (exclusive), which is

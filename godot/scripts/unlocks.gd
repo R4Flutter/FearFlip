@@ -5,13 +5,33 @@ extends RefCounted
 ## and of your flip. Challenges (D5) are lifetime counters (MetaState.stats, banked with each floor) that pay
 ## shards or an Altar item. MetaState holds what a profile owns and has done; this holds what there is.
 
-const KINDS: Array[String] = ["omen", "slot", "torch", "light", "flash"]
+const KINDS: Array[String] = ["hero", "outfit", "omen", "slot", "torch", "light", "flash"]
 ## Gear: one of each kind is worn (MetaState.equip); the free one until you pick another.
-const EQUIP_KINDS: Array[String] = ["torch", "light", "flash"]
+const EQUIP_KINDS: Array[String] = ["hero", "outfit", "torch", "light", "flash"]
 ## Altar items. Omens and torches take their name, text and mods from Cards. "after" = owned first; cost 0 = yours
 ## from the start; "event" = sold only while that event runs (Cards.EVENTS, plans/06 P9), kept for good once bought.
 ## Prices climb gently: for a new profile the next unlock is never more than 2 runs away (P5 gate).
+## Heroes ("hero", user 22 Nov 2026: more characters to come): the body you play in the lobby, every maze, VERSUS and
+## the race ghost. A new one = a Mixamo-rigged FBX baked by tools/retarget_mixamo.py with its idle and kipup clips
+## (test_unlocks checks every row) to a GLB in assets/character/, then one row here with its "model"; a portrait at
+## assets/images/cards/<id>.png shows on its Altar row if it's there. "card" = its Wardrobe portrait (a render of the body).
+## Outfits ("outfit", user 22 Nov 2026: mythic suits, never real clothes): what the hero wears, changed in the Wardrobe
+## (WardrobeScreen). "model" = the hero in it, fitted by tools/fit_outfit.py on the same skeleton and clips; "hero" =
+## the only hero it fits (none: any); "parts" = pictures floating round the body (OutfitAura); "glow" its colour;
+## "rarity" a RARITY key. "gift" = a season's gift: never sold, yours once claimed (MetaState.claim_gift) from the day
+## that season opens.
+const RARITY := {"COMMON": Color(0.62, 0.66, 0.72), "MYTHIC": Color(1.0, 0.56, 0.16)}
 const ALTAR: Array[Dictionary] = [
+	{"id": "hero_survivor", "kind": "hero", "cost": 0, "name": "THE SURVIVOR", "text": "Woke up in the maze. Means to leave it.", "model": "res://assets/character/body_base.glb",
+			"card": "res://assets/character/body_base_card.png"},
+	{"id": "outfit_waking", "kind": "outfit", "cost": 0, "name": "WAKING CLOTHES", "text": "What he woke up in: a black shirt, nothing for the cold.",
+			"rarity": "COMMON", "card": "res://assets/character/body_base_card.png"},
+	{"id": "outfit_keywarden", "kind": "outfit", "cost": 0, "gift": 1, "hero": "hero_survivor", "name": "KEYWARDEN",
+			"text": "Navy and gold, sealed with the vault's own lock. The maze's keys circle him, and every door knows his name.",
+			"rarity": "MYTHIC", "glow": Color(1.0, 0.8, 0.32), "model": "res://assets/outfits/keywarden/keywarden.glb",
+			"card": "res://assets/outfits/keywarden/card.png", "splash": "res://assets/outfits/keywarden/splash.png",
+			"parts": {"halo": "res://assets/outfits/keywarden/part_halo.png", "key": "res://assets/outfits/keywarden/part_key.png"},
+			"includes": ["THE KEYWARDEN SUIT", "GEAR-LOCK HALO", "ORBITING KEYS", "GOLDEN EMBERS"]},
 	{"id": "twin_flip", "kind": "omen", "cost": 70},
 	{"id": "feather_step", "kind": "omen", "cost": 90},
 	{"id": "cartographer", "kind": "omen", "cost": 110},
@@ -112,6 +132,15 @@ static func challenge(id: String) -> Dictionary:
 ## The free item of a gear kind: worn until you equip another.
 static func default_gear(kind: String) -> String:
 	for entry: Dictionary in ALTAR:
-		if entry["kind"] == kind and entry["cost"] == 0:
+		if entry["kind"] == kind and entry["cost"] == 0 and not entry.has("gift"):
 			return entry["id"]
 	return ""
+
+
+## The rows of one kind, in Altar order.
+static func of_kind(kind: String) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for entry: Dictionary in ALTAR:
+		if entry["kind"] == kind:
+			rows.append(entry)
+	return rows

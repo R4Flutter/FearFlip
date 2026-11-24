@@ -1,17 +1,19 @@
 import { DurableObject } from 'cloudflare:workers';
-import { MAX_BODY, MAX_FOUND, cleanCard, hash, query } from './players.js';
+import { INVITE_MS, MAX_BODY, MAX_FOUND, ONLINE_MS, cleanCard, cleanHere, cleanInvite, hash, query } from './players.js';
 import { CODE, MAX_BYTES, MAX_PER_SECOND, PLAYERS, originAllowed } from './rules.js';
 
 // VERSUS's relay (plans/12). Two players open /room/<CODE>; whatever one sends as binary (the game's own messages)
 // goes to the other. Text frames belong to the room: it tells players {"peer":"joined"|"left"} and {"error":"full"},
 // and a player's {"log":{...}} goes to the logs, never on. The runner's game is the referee, so the room only checks
 // who comes in, how big and how fast (rules.js). Beside the rooms, the player directory: POST /player puts a
-// player's card up, GET /players?q= finds cards by the start of a name or by FearFlip ID (Directory).
+// player's card up, GET /players?q= finds cards by the start of a name or by FearFlip ID (Directory), and the friends
+// drawer's two: POST /here (you're on the dashboard: your friends' cards with how long ago each was, and the invites
+// waiting for you) and POST /invite (a friend, to your VERSUS room).
 
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
-		if (url.pathname === '/player' || url.pathname === '/players') return players(request, env, url);
+		if (DIRECTORY_ROUTES.includes(url.pathname)) return players(request, env, url);
 		const code = url.pathname.match(/^\/room\/([^/]+)$/)?.[1];
 		if (!code || !CODE.test(code)) return new Response('not found', { status: 404 });
 		if (request.headers.get('Upgrade') !== 'websocket') return new Response('websocket only', { status: 426 });
@@ -22,7 +24,9 @@ export default {
 	},
 };
 
-// The player directory's two routes, for the pages a room lets in (a browser asks first, for the POST's JSON).
+const DIRECTORY_ROUTES = ['/player', '/players', '/here', '/invite'];
+
+// The player directory's routes, for the pages a room lets in (a browser asks first, for the POST's JSON).
 async function players(request, env, url) {
 	const origin = request.headers.get('Origin');
 	if (!originAllowed(origin, env.ALLOWED_ORIGINS)) return new Response('forbidden', { status: 403 });
@@ -36,7 +40,7 @@ async function players(request, env, url) {
 		const ask = query(url.searchParams.get('q'));
 		return reply({ players: ask ? await directory.search(ask) : [] });
 	}
-	if (request.method !== 'POST' || url.pathname !== '/player') return reply({ error: 'not found' }, 404);
+	if (request.method !== 'POST' || url.pathname === '/players') return reply({ error: 'not found' }, 404);
 	const text = await request.text();
 	if (text.length > MAX_BODY) return reply({ error: 'too big' }, 413);
 	let body = null;
@@ -44,6 +48,18 @@ async function players(request, env, url) {
 		body = JSON.parse(text);
 	} catch {
 		// not JSON: no card
+	}
+	if (url.pathname === '/here') {
+		const here = cleanHere(body);
+		if (!here) return reply({ error: 'bad here' }, 400);
+		const answer = await directory.here(here.id, await hash(here.secret), here.friends);
+		return answer ? reply(answer) : reply({ error: 'taken' }, 409);
+	}
+	if (url.pathname === '/invite') {
+		const invite = cleanInvite(body);
+		if (!invite) return reply({ error: 'bad invite' }, 400);
+		const refused = await directory.invite(invite.id, await hash(invite.secret), invite.to, invite.room);
+		return refused ? reply({ error: refused }, refused === 'no player' ? 404 : 403) : reply({ ok: true });
 	}
 	const card = cleanCard(body);
 	if (!card) return reply({ error: 'bad card' }, 400);
@@ -60,7 +76,51 @@ export class Directory extends DurableObject {
 		super(ctx, env);
 		ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS players (
 			id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, card TEXT NOT NULL, at INTEGER NOT NULL);
-			CREATE INDEX IF NOT EXISTS players_by_name ON players (name)`);
+			CREATE INDEX IF NOT EXISTS players_by_name ON players (name);
+			CREATE TABLE IF NOT EXISTS presence (id TEXT PRIMARY KEY, seen INTEGER NOT NULL);
+			CREATE TABLE IF NOT EXISTS invites (
+				to_id TEXT NOT NULL, from_id TEXT NOT NULL, room TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (to_id, from_id))`);
+	}
+
+	// The game that holds `id` is on its dashboard now. Answers `friends`' cards (the IDs the directory has), each with
+	// `online` and `ago` (seconds since that game's last "here", -1 for never), and the invites waiting for `id` (its
+	// holder only), newest first; null when another game holds `id`. An ID with no card up yet still hears about its
+	// friends, but nobody sees it here until its card is up (Profile.publish comes first on the dashboard).
+	// ponytail: a "here" every 20 s from every open dashboard; past the free plan's requests, stretch Profile.HERE_EVERY
+	// while the drawer is shut.
+	here(id, owner, friends) {
+		const sql = this.ctx.storage.sql;
+		const now = Date.now();
+		const held = sql.exec('SELECT owner FROM players WHERE id = ?', id).toArray()[0];
+		if (held && held.owner !== owner) return null;
+		if (held) sql.exec('INSERT INTO presence (id, seen) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET seen = excluded.seen', id, now);
+		sql.exec('DELETE FROM invites WHERE at < ?', now - INVITE_MS);
+		const rows = friends.length
+			? sql.exec(`SELECT players.id, name, card, seen FROM players LEFT JOIN presence ON presence.id = players.id
+				WHERE players.id IN (${friends.map(() => '?').join(', ')}) ORDER BY name`, ...friends).toArray()
+			: [];
+		const waiting = held
+			? sql.exec(`SELECT from_id, room, invites.at, name, card FROM invites JOIN players ON players.id = from_id
+				WHERE to_id = ? ORDER BY invites.at DESC`, id).toArray()
+			: [];
+		const since = (at) => (at == null ? -1 : Math.max(0, Math.floor((now - at) / 1000)));
+		return {
+			friends: rows.map((row) => ({ ...JSON.parse(row.card), id: row.id, name: row.name, online: row.seen != null && now - row.seen < ONLINE_MS, ago: since(row.seen) })),
+			invites: waiting.map((row) => ({ ...JSON.parse(row.card), id: row.from_id, name: row.name, room: row.room, ago: since(row.at) })),
+		};
+	}
+
+	// `id` (the game holding it) asks `to` into VERSUS room `room`; a second invite to the same friend replaces the
+	// first. '' when it's waiting for them, else why not: 'not yours' (no card up under `id` from this game) or
+	// 'no player' (no card under `to`).
+	invite(id, owner, to, room) {
+		const sql = this.ctx.storage.sql;
+		const held = sql.exec('SELECT owner FROM players WHERE id = ?', id).toArray()[0];
+		if (!held || held.owner !== owner) return 'not yours';
+		if (sql.exec('SELECT id FROM players WHERE id = ?', to).toArray().length === 0) return 'no player';
+		sql.exec(`INSERT INTO invites (to_id, from_id, room, at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (to_id, from_id) DO UPDATE SET room = excluded.room, at = excluded.at`, to, id, room, Date.now());
+		return '';
 	}
 
 	// Puts a card up (or over its last one): false when `owner` (the secret's hash) isn't the one that holds `id`.

@@ -90,10 +90,10 @@ func test_the_roar_lifts_its_claws() -> void:
 const STEP := 1.0 / 60.0
 
 
-## character2withrig.glb as main.gd builds it: a clean rig (no repair), the hem freed from the hands, unscaled at the
+## body_base.glb as main.gd builds it: a clean rig (no repair), unstick_hands() applied, unscaled at the
 ## origin. The rig's skeleton space is the model's own (~1 tall), so distances below are in its units.
 func _player() -> DevilRig:
-	var model: Node3D = load("res://assets/character/character2withrig.glb").instantiate()
+	var model: Node3D = load("res://assets/character/body_base.glb").instantiate()
 	(Engine.get_main_loop() as SceneTree).root.add_child(model)
 	track(model)
 	var rig := DevilRig.new(model, false)
@@ -334,7 +334,7 @@ func _grab() -> GrabScene:
 	var grab := GrabScene.new()
 	(Engine.get_main_loop() as SceneTree).root.add_child(grab)
 	track(grab)
-	grab.build(load("res://assets/character/character2withrig.glb"), load("res://assets/character/skleton_added_devil.glb"), GrabScene.HEIGHT)
+	grab.build(load("res://assets/character/body_base.glb"), load("res://assets/character/skleton_added_devil.glb"), GrabScene.HEIGHT)
 	return grab
 
 

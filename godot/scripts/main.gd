@@ -15,7 +15,7 @@ const DEVIL_NEAR_DISTANCE := 3
 const DEVIL_Y := 0.75
 ## Player body: feet at the capsule bottom. Model heights are fractions of WALL_HEIGHT (wall = 1).
 const PLAYER_MESH_Y := -1.6
-## character2withrig.glb faces +X; this turns it to face -Z (the body's forward).
+## body_base.glb faces +X; this turns it to face -Z (the body's forward).
 const PLAYER_MESH_YAW := 90.0
 const PLAYER_HEIGHT_RATIO := 0.6
 const DEVIL_HEIGHT_RATIO := 0.9
@@ -271,7 +271,10 @@ const MESSAGE_TOP := 90.0
 ## A pop's picture (Close Call badge, grade medallion) beside its number.
 const POP_BADGE := 34.0
 
-const PLAYER_MODEL = preload("res://assets/character/character2withrig.glb")
+## The hero worn at the Altar (MetaState.hero_model): your body, the race ghost's and the VERSUS grab's runner.
+## ponytail: the Devil's machine in VERSUS wears its OWN hero on the runner's puppet; send the hero in Versus.CARD
+## (a wire change) once two heroes ship.
+var player_model: PackedScene = load(MetaState.hero_model())
 const DEVIL_MODEL = preload("res://assets/character/skleton_added_devil.glb")
 const FOOTSTEP_PATHS: Array[String] = [
 	"res://assets/audio/sfx_footstep_1.mp3",
@@ -594,8 +597,8 @@ func _ready() -> void:
 			RunState.start_race()
 		elif RunState.run_over and RunState.is_tutorial():
 			RunState.start_tutorial()
-		elif RunState.run_over:
-			RunState.start_run(RunState.act())
+		elif RunState.run_over and not RunState.start_run(RunState.act()):
+			RunState.start_run(MetaState.play_act())  # that act is cleared (no replays): on to the one PLAY starts
 		if not RunState.picks.is_empty():
 			_choose_before_floor()
 			return
@@ -2521,9 +2524,9 @@ func _build_player() -> void:
 	collision.position.y = -0.8
 	player.add_child(collision)
 
-	player_mesh = PLAYER_MODEL.instantiate()
+	player_mesh = player_model.instantiate()
 	player_mesh.name = "CharacterMesh"
-	# character2withrig.glb faces +X; turn it to face -Z.
+	# body_base.glb faces +X; turn it to face -Z.
 	player_mesh.rotation_degrees.y = PLAYER_MESH_YAW
 	ModelFit.fit_height(player_mesh, WALL_HEIGHT * PLAYER_HEIGHT_RATIO, PLAYER_MESH_Y)
 	player.add_child(player_mesh)
@@ -3783,7 +3786,7 @@ func _add_ghost(ghost_name: String, samples: PackedFloat32Array, look: Color) ->
 	ghost.look = look
 	ghost.position.y = PLAYER_HEIGHT
 	add_child(ghost)
-	ghost.build(PLAYER_MODEL, WALL_HEIGHT * PLAYER_HEIGHT_RATIO, PLAYER_MESH_Y, PLAYER_MESH_YAW, feel.walk_speed,
+	ghost.build(player_model, WALL_HEIGHT * PLAYER_HEIGHT_RATIO, PLAYER_MESH_Y, PLAYER_MESH_YAW, feel.walk_speed,
 			feel.walk_speed * feel.sprint_multiplier, HANDS_LAYER)
 	return ghost
 

@@ -104,8 +104,9 @@ const PALM_DEPTH := 0.18
 
 ## Re-weighted mesh, shared by every devil and kept across scene reloads.
 static var _smooth_mesh: ArrayMesh
-## Player mesh with the hem freed from the hands (unstick_hands), kept across scene reloads.
-static var _unstuck_mesh: ArrayMesh
+## Player meshes with the hem freed from the hands (unstick_hands), per imported mesh (a hero or outfit each), kept
+## across scene reloads.
+static var _unstuck_meshes := {}
 
 ## Distance covered by one full gait cycle (two steps), metres.
 var stride_length := 1.4
@@ -867,9 +868,12 @@ func unstick_hands(arm_radius := 0.055, min_share := 0.5) -> void:
 	if meshes.is_empty() or (meshes[0] as MeshInstance3D).skin == null:
 		return
 	var mesh_instance: MeshInstance3D = meshes[0]
-	if _unstuck_mesh == null:
-		_unstuck_mesh = _drop_hand_weights(mesh_instance.mesh as ArrayMesh, mesh_instance.skin, arm_radius, min_share)
-	mesh_instance.mesh = _unstuck_mesh
+	var source := mesh_instance.mesh
+	if _unstuck_meshes.values().has(source):
+		return  # already freed
+	if not _unstuck_meshes.has(source):
+		_unstuck_meshes[source] = _drop_hand_weights(source as ArrayMesh, mesh_instance.skin, arm_radius, min_share)
+	mesh_instance.mesh = _unstuck_meshes[source]
 
 
 func _drop_hand_weights(source: ArrayMesh, skin: Skin, arm_radius: float, min_share: float) -> ArrayMesh:

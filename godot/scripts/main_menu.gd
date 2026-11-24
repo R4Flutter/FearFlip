@@ -11,6 +11,7 @@ extends Control
 
 const GAME_SCENE := "res://scenes/main.tscn"
 const LobbyStage := preload("res://scripts/lobby_stage.gd")
+const FriendsDrawer := preload("res://scripts/friends_drawer.gd")
 const ART := "res://assets/images/menu/"
 const UI_FONT := "res://assets/fonts/ui.ttf"
 ## The menu theme: a 30 s seamless orchestral loop (ElevenLabs, 9 Oct 2026).
@@ -104,6 +105,13 @@ const PLATE_DROP := 10.0
 const ROOM_VEIL := 0.72
 const ROOM_VEIL_TIME := 0.8
 const TAP_SLOP := 8.0
+## Under the body (user, 22 Nov 2026: "a room for changing character ... outfit"): WARDROBE, and beside it while a
+## season's gift waits, its glowing button. Its foot sits this far above the screen's (design px); the gift's glow pulses
+## this fast (rad/s); the gift card opens on its own once a launch, this long after the dashboard comes in.
+const LOBBY_BAR_LIFT := 22.0
+const LOBBY_CHIP := Vector2(200, 46)
+const GIFT_PULSE := 3.2
+const GIFT_AFTER := 1.6
 # Spots on menu_bg.png, as fractions of the image.
 const PORTAL := Vector2(0.715, 0.40)
 const PORTAL_SIZE := Vector2(0.16, 0.3)
@@ -162,6 +170,7 @@ const CHIP_CAP := 120
 ## Settings sliders move in 5% steps (arrow keys and stick too).
 const SETTING_STEP := 0.05
 const ALTAR_SECTIONS := [
+	["hero", "CHARACTERS", "Who you play: in the lobby, in every maze, in VERSUS."],
 	["omen", "OMENS", "Each one joins the pool your omen picks draw from."],
 	["slot", "OMEN SLOTS", "More omen picks at the start of every run."],
 	["torch", "FLASHLIGHTS", "Carry one into every run. Trade-offs, not upgrades."],
@@ -181,6 +190,8 @@ const LOCK_SIZE := Vector2(110, 110)
 ## The same padlock on a locked act's star tile, the row under PLAY.
 const TILE_LOCK_SIZE := Vector2(46, 46)
 const LOCKED_TINT := Color(0.35, 0.33, 0.38)
+## A cleared act's card art, under its gold seal: done, not locked, so lighter than LOCKED_TINT.
+const CLEARED_TINT := Color(0.5, 0.48, 0.5)
 ## One numeral per act, the Abyss last.
 const ROMAN: Array[String] = ["I", "II", "III", "IV", "V", "∞"]
 ## One colour per act (cold, blood, violet, ember, crimson; the Abyss's bruise): the card's border, numeral and art
@@ -253,6 +264,12 @@ var _glows: Array[TextureRect] = []
 var _lobby: LobbyStage
 var _veil: ColorRect
 var _room_on := false
+var _lobby_bar: HBoxContainer
+var _gift_chip: Button
+var _gift_glow: TextureRect
+var _gift_card: GiftCard
+## The gift card has shown itself this launch (it never pops up twice; its button stays).
+static var _gift_offered := false
 var _flash: ColorRect
 var _atmos: ShaderMaterial
 var _logo: Control
@@ -265,6 +282,8 @@ var _embers: CPUParticles2D
 var _right: Control
 var _top_bar: HBoxContainer
 var _profile_card: Button
+## The friends drawer on the left edge (null in a build with no VERSUS relay).
+var _friends: FriendsDrawer
 var _quests: Array[Control] = []
 var _play: Button
 var _cards: Array[Button] = []
@@ -352,6 +371,8 @@ func _ready() -> void:
 	add_child(_safe)
 	_build_column()
 	_build_right()
+	_build_lobby_bar()
+	_build_friends()
 	if from_race:
 		_show_page(1, false)
 	elif from_versus:
@@ -374,6 +395,8 @@ func _ready() -> void:
 		if Season.announce():
 			MetaState.save()
 			_open_season_card()
+		else:
+			_offer_gift(GIFT_AFTER)
 
 
 func _process(delta: float) -> void:
@@ -395,6 +418,11 @@ func _process(delta: float) -> void:
 	_lobby.position = _stage.get_transform() * (LOBBY.position + Vector2(BLEED, BLEED + drop))
 	_lobby.scale = _stage.scale
 	_lobby.parallax = _parallax / PARALLAX_PX
+	_lobby_bar.visible = _screen == null and not _room_on  # a hub screen has the floor; a room's plates hang there
+	_lobby_bar.position = Vector2(_lobby.position.x + _lobby.size.x * _lobby.scale.x * 0.5 - _lobby_bar.size.x * 0.5,
+			VIEW.y - LOBBY_CHIP.y - LOBBY_BAR_LIFT + drop)
+	if _gift_glow != null and _gift_chip.visible:
+		_gift_glow.modulate.a = 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.001 * GIFT_PULSE)
 	_plates.visible = _room_on and _lobby.in_room() and _can_slide()
 	for plate: Control in _plates.get_children():  # side by side under the pair, wherever the camera has it
 		var slot: int = plate.get_meta("slot")
@@ -427,21 +455,24 @@ func _unhandled_input(event: InputEvent) -> void:
 				_close_acts()
 			accept_event()
 		return
-	# Nothing is focused until asked (so the demon doesn't wake on load); the first nav key lands on top.
+	# Nothing is focused until asked (so the demon doesn't wake on load); the first nav key lands on the page's big
+	# button (PLAY on the campaign's), the one PLAY there is.
 	if get_viewport().gui_get_focus_owner() == null and (event.is_action_pressed("ui_down")
 			or event.is_action_pressed("ui_up") or event.is_action_pressed("ui_accept")):
-		(_menu.get_child(0) as Control).grab_focus()
+		var big := [_play, _race_play, _versus_play][_page] as Button
+		(big if big != null and not big.disabled else _menu.get_child(0) as Control).grab_focus()
 		accept_event()
 
 
 # --- Flow -------------------------------------------------------------------------------------
 
-## One tap (plans/06 G1): resume the run in progress, else start the highest act unlocked.
+## One tap (plans/06 G1): resume the run in progress, else start the act PLAY names (MetaState.play_act: the newest act
+## not cleared yet, the Abyss once they all are; never a cleared act).
 func _play_now() -> void:
 	if _leaving:
 		return
-	if not RunState.has_progress():
-		RunState.start_run(MetaState.acts_unlocked)
+	if not RunState.has_progress() and not RunState.start_run(MetaState.play_act()):
+		return
 	_start()
 
 
@@ -488,9 +519,10 @@ func _open_acts() -> void:
 	_acts.visible = true
 	_acts.modulate.a = 0.0
 	_retarget(_acts).tween_property(_acts, "modulate:a", 1.0, 0.2)
-	var act := RunState.act() if RunState.has_progress() else MetaState.acts_unlocked
+	var act := RunState.act() if RunState.has_progress() else MetaState.play_act()
 	_fence(_acts)
-	(_acts.find_child("Act%d" % act, true, false) as Control).grab_focus()
+	var card := _acts.find_child("Act%d" % act, true, false) as Button
+	(card if card != null and not card.disabled else _acts.get_meta("back") as Control).grab_focus()
 
 
 func _close_acts() -> void:
@@ -802,14 +834,8 @@ func _build_column() -> void:
 	_menu.position = Vector2(MARGIN, MENU_TOP)
 	_menu.add_theme_constant_override("separation", ROW_GAP)
 	_safe.add_child(_menu)
-	if RunState.has_progress():
-		var rule := StageRule.for_floor(RunState.current_floor)
-		var where := "DEPTH %d" % rule.floor_in_act if rule.act == StageRule.ABYSS_ACT \
-				else "FLOOR %d / %d" % [rule.floor_in_act, StageRule.FLOORS_PER_ACT]
-		_row("CONTINUE", "%s  ·  %s" % [where, rule.act_name.to_upper()], Icon.MAZE, _start, true)
-	else:
-		var top := MetaState.acts_unlocked
-		_row("PLAY", "ACT %d  ·  %s" % [top, StageRule.ACT_NAMES[top - 1].to_upper()], Icon.MAZE, _play_now, true)
+	# One PLAY (user, 24 Nov 2026: "two play button options"): the big button on the right is it, and it reads CONTINUE
+	# while a run waits (_play_words); the column starts at NEW RUN.
 	if RunState.has_progress() or MetaState.acts_unlocked > 1:
 		_row("NEW RUN", "CHOOSE YOUR ACT", Icon.TARGET, _open_acts)
 	_row("DAILY", _daily_sub(), Icon.CROWN, _open_daily)
@@ -1125,6 +1151,7 @@ func _close_season_card() -> void:
 	tween.tween_property(_season_card, "modulate:a", 0.0, 0.14)
 	tween.chain().tween_callback(_season_card.hide)
 	_unfence()
+	_offer_gift(0.4)
 
 
 func _daily_sub() -> String:
@@ -1149,21 +1176,22 @@ func _altar_sub() -> String:
 
 ## Your card in the dashboard's top-left corner, where BGMI keeps it: avatar in its frame, name, level with its bar,
 ## and title (lobby_card.png behind them once it exists). It opens the profile.
+## No hover on it (user, 24 Nov 2026: "remove profile hover & red color box"): the pointer neither focuses it nor pops
+## a tooltip, and focus draws no box; a press still squeezes it.
 func _build_profile_card() -> void:
 	_profile_card = Button.new()
 	_profile_card.name = "Profile"
-	_profile_card.tooltip_text = "Your profile"
 	_safe.add_child(_profile_card)
 	_place(_profile_card, PROFILE_CARD.position, PROFILE_CARD.size)
 	_profile_card.pivot_offset = PROFILE_CARD.size * 0.5
 	var idle: StyleBox = StyleBoxEmpty.new() if Art.tex(ProfileScreen.ART + "lobby_card.png") != null else _panel_style(PANEL_BORDER, 1)
-	for state: String in ["normal", "hover", "pressed"]:
+	for state: String in ["normal", "hover", "pressed", "hover_pressed"]:
 		_profile_card.add_theme_stylebox_override(state, idle)
+	_profile_card.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	_profile_card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_profile_card.pressed.connect(_open_profile)
 	_profile_card.button_down.connect(_press.bind(_profile_card, true))
 	_profile_card.button_up.connect(_press.bind(_profile_card, false))
-	_hoverable(_profile_card)
-	_profile_card.add_theme_stylebox_override("focus", _panel_style(BLOOD, 2, Color.TRANSPARENT))
 	_paint_profile_card()
 
 
@@ -1256,8 +1284,29 @@ func _quest(y: float, title: String, hint: String, done: int, goal: int, icon: I
 
 
 func _build_play() -> void:
-	_play = _big_button(_campaign, "BigPlay", "PLAY", "ENTER THE MAZE")
+	var words := _play_words()
+	_play = _big_button(_campaign, "BigPlay", words[0], words[1])
 	_play.pressed.connect(_play_now)
+	if words[0] == "PLAY" and MetaState.play_act() == 0:  # every act out is cleared and the Abyss isn't open
+		_play.disabled = true
+		(_play.get_node("Content") as CanvasItem).modulate.a = 0.55
+
+
+## The big button's two lines: CONTINUE and where the run waits, else PLAY and the act it starts (MetaState.play_act:
+## a cleared act never starts again).
+func _play_words() -> Array[String]:
+	if RunState.has_progress():
+		var rule := StageRule.for_floor(RunState.current_floor)
+		var where := "DEPTH %d" % rule.floor_in_act if rule.act == StageRule.ABYSS_ACT \
+				else "FLOOR %d / %d" % [rule.floor_in_act, StageRule.FLOORS_PER_ACT]
+		return ["CONTINUE", "%s  ·  %s" % [where, rule.act_name.to_upper()]]
+	var act := MetaState.play_act()
+	if act == 0:
+		var next := mini(MetaState.acts_unlocked + 1, StageRule.ACT_COUNT)
+		return ["PLAY", "ACT %d  ·  COMING SOON" % next]
+	if act == StageRule.ABYSS_ACT:
+		return ["PLAY", "THE ABYSS  ·  DEEPEST %d" % MetaState.abyss_best]
+	return ["PLAY", "ACT %d  ·  %s" % [act, StageRule.ACT_NAMES[act - 1].to_upper()]]
 
 
 ## The big heartbeat button under the tabs (PLAY, or the Long Night's RACE): its art with a light sweep, an arrow and
@@ -1902,7 +1951,7 @@ func _input(event: InputEvent) -> void:
 	if mouse != null and mouse.button_index == MOUSE_BUTTON_LEFT:
 		if mouse.pressed:
 			var free := not _on_button(mouse.position)
-			var turns := free and (_can_slide() or _screen is ProfileScreen) and _lobby.grabs(mouse.position)
+			var turns := free and (_can_slide() or _screen is ProfileScreen or _screen is WardrobeScreen) and _lobby.grabs(mouse.position)
 			_spin_from = mouse.position if turns else Vector2.INF
 			_drag_from = mouse.position if free and _can_slide() and not turns else Vector2.INF
 		elif _spin_from != Vector2.INF:
@@ -1934,7 +1983,8 @@ func _notification(what: int) -> void:
 
 
 func _can_slide() -> bool:
-	return not _leaving and _screen == null and not _how_to.visible and not _acts.visible
+	return not _leaving and _screen == null and not _how_to.visible and not _acts.visible \
+			and not (_friends != null and _friends.is_open)
 
 
 func _on_button(at: Vector2) -> bool:
@@ -2039,11 +2089,12 @@ func _build_acts() -> void:
 ## dimmed, padlocked, and name the act whose Gate opens them.
 func _act_card(parent: Control, act: int) -> void:
 	var unlocked := MetaState.is_act_unlocked(act)
+	var cleared := MetaState.act_cleared(act)
 	var tint := ACT_TINTS[act - 1]
 	var card := Button.new()
 	card.name = "Act%d" % act
 	card.flat = true
-	card.disabled = not unlocked
+	card.disabled = not unlocked or cleared
 	card.custom_minimum_size = ACT_CARD_SIZE
 	parent.add_child(card)
 	var content := _holder(card, "Content")
@@ -2052,19 +2103,24 @@ func _act_card(parent: Control, act: int) -> void:
 	var first := StageRule.act_start(act)
 	var sub := "FLOORS %d-%d" % [first, first + StageRule.FLOORS_PER_ACT - 1] if unlocked \
 			else "CLEAR ACT %d TO OPEN" % (act - 1)
-	if act == StageRule.ABYSS_ACT and unlocked:
+	if cleared:
+		sub = "CLEARED  ·  GATE FALLEN"
+	elif act == StageRule.ABYSS_ACT and unlocked:
 		sub = "DEEPEST %d" % MetaState.abyss_best
 	elif act <= StageRule.ACT_COUNT and act > LiveOps.released_acts:
 		sub = "COMING SOON"
 	for line: Array in [[ROMAN[act - 1], 54, tint.lightened(0.35), 18.0],
 			[StageRule.ACT_NAMES[act - 1].to_upper(), 20, Color.WHITE, ACT_CARD_SIZE.y - 74],
-			[sub, 11, BONE if unlocked else BLOOD, ACT_CARD_SIZE.y - 40]]:
+			[sub, 11, GOLD if cleared else (BONE if unlocked else BLOOD), ACT_CARD_SIZE.y - 40]]:
 		var label := _label(content, line[0], line[1], line[2])
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_place(label, Vector2(0, line[3]), Vector2(ACT_CARD_SIZE.x, 0))
 	if not unlocked:
 		art.modulate = LOCKED_TINT
 		_padlock(content, Rect2((ACT_CARD_SIZE - LOCK_SIZE) * 0.5, LOCK_SIZE))
+	elif cleared:
+		art.modulate = CLEARED_TINT
+		_cleared_seal(content, Rect2((ACT_CARD_SIZE - LOCK_SIZE) * 0.5, LOCK_SIZE))
 	elif act <= StageRule.ACT_COUNT and Season.current() > 0:
 		_medal_strip(content, act, ACT_CARD_SIZE.y - 20.0, ACT_CARD_SIZE.x)
 	card.pressed.connect(_pick_act.bind(act))
@@ -2086,6 +2142,34 @@ func _padlock(parent: Control, rect: Rect2) -> void:
 		word.name = "Lock"
 		word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_place(word, rect.position + Vector2(0, rect.size.y * 0.5 - 12), Vector2(rect.size.x, 0))
+
+
+## A cleared act's seal fitted to `rect`: a gold ring with a tick, where a locked act wears its padlock. The act is
+## done for good (MetaState.act_cleared), so its card can't be picked.
+func _cleared_seal(parent: Control, rect: Rect2) -> void:
+	var seal := Control.new()
+	seal.name = "Cleared"
+	seal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(seal)
+	var side := minf(rect.size.x, rect.size.y) * 0.78
+	_place(seal, rect.position + (rect.size - Vector2.ONE * side) * 0.5, Vector2.ONE * side)
+	var ring := Panel.new()
+	ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var look := _panel_style(GOLD, 4, Color(INK, 0.78))
+	look.set_corner_radius_all(roundi(side * 0.5))
+	look.shadow_color = Color(GOLD, 0.35)
+	look.shadow_size = 10
+	ring.add_theme_stylebox_override("panel", look)
+	ring.set_anchors_preset(Control.PRESET_FULL_RECT)
+	seal.add_child(ring)
+	var tick := Line2D.new()
+	tick.points = PackedVector2Array([Vector2(0.28, 0.52) * side, Vector2(0.44, 0.68) * side, Vector2(0.73, 0.36) * side])
+	tick.width = side * 0.1
+	tick.default_color = GOLD
+	tick.joint_mode = Line2D.LINE_JOINT_ROUND
+	tick.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	tick.end_cap_mode = Line2D.LINE_CAP_ROUND
+	seal.add_child(tick)
 
 
 ## The Nightmare Rank the next run plays (plans/06 P8): ‹ › within the ranks open, its newest rule and what it pays.
@@ -2601,8 +2685,111 @@ func _open_profile(rival := {}) -> void:
 	profile.focus_first()
 
 
+## The Wardrobe (WardrobeScreen) steps the dashboard aside as the profile does, on `kind`'s tab with `pick` picked.
+func _open_wardrobe(kind := "outfit", pick := "") -> void:
+	if _leaving or _room_on:
+		return
+	if _screen != null:
+		_close_screen()
+	var wardrobe := WardrobeScreen.new()
+	wardrobe.menu = self
+	wardrobe.name = "Wardrobe"
+	wardrobe.open_on(kind, pick)
+	_screen = wardrobe
+	_screen_row = _lobby_bar.get_node("Wardrobe")
+	add_child(wardrobe)
+	move_child(wardrobe, _fade.get_index())
+	_show_chrome(false)
+	_fence(wardrobe)
+	wardrobe.modulate.a = 0.0
+	_retarget(wardrobe).tween_property(wardrobe, "modulate:a", 1.0, 0.2)
+	wardrobe.focus_first()
+
+
+## The friends drawer (FriendsDrawer): its tab on the left edge at mid height, over the menu column. Friends live on the
+## VERSUS relay (who's online, invites), so a build without one has none, as it has no VERSUS.
+func _build_friends() -> void:
+	if Net.server().is_empty():
+		return
+	_friends = FriendsDrawer.new()
+	_friends.name = "Friends"
+	_friends.menu = self
+	add_child(_friends)  # over the logo (added after _safe), under the pages and the fade that come later
+	var follow := func() -> void:  # inside the safe area, as _safe's columns are
+		for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			_friends.set_offset(side, _safe.get_offset(side))
+	_safe.item_rect_changed.connect(follow)
+	follow.call()
+
+
+## WARDROBE under the body, and the season gift's button beside it while one waits.
+func _build_lobby_bar() -> void:
+	_lobby_bar = HBoxContainer.new()
+	_lobby_bar.name = "LobbyBar"
+	_lobby_bar.add_theme_constant_override("separation", 12)
+	_lobby_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_safe.add_child(_lobby_bar)
+	var holder := Control.new()  # the gift's glow breathes behind its button
+	holder.custom_minimum_size = LOBBY_CHIP
+	_lobby_bar.add_child(holder)
+	_gift_glow = _image(holder, _glow_texture(GOLD, 64), TextureRect.STRETCH_SCALE)
+	_gift_glow.material = _additive
+	_place(_gift_glow, Vector2(-28, -22), LOBBY_CHIP + Vector2(56, 44))
+	_gift_chip = _lobby_chip(holder, "Gift", "SEASON %d GIFT" % maxi(Season.current(), 1), Icon.CHEST, _open_gift, true)
+	_gift_chip.add_theme_color_override("font_color", GOLD)
+	var wardrobe := _lobby_chip(_lobby_bar, "Wardrobe", "WARDROBE", Icon.HELMET, _open_wardrobe.bind("outfit", ""), false)
+	wardrobe.custom_minimum_size = LOBBY_CHIP
+	_paint_gift()
+
+
+func _lobby_chip(parent: Control, chip_name: String, words: String, icon: Icon, action: Callable, primary: bool) -> Button:
+	var button := _text_button(parent, words, 17)
+	button.name = chip_name
+	button.icon = _icon(icon)
+	button.expand_icon = true
+	button.add_theme_constant_override("icon_max_width", 26)
+	button.add_theme_font_override("font", _tracked(_body, 2))
+	chip(button, primary)
+	button.size = LOBBY_CHIP
+	button.pressed.connect(action)
+	return button
+
+
+## The gift's button shows while a season gift waits.
+func _paint_gift() -> void:
+	var waiting := not MetaState.gift_waiting().is_empty()
+	_gift_chip.get_parent().visible = waiting
+	_gift_chip.visible = waiting
+
+
+## The gift card opens on its own once a launch, `after` s from now, if a gift waits and nothing else is up.
+func _offer_gift(after: float) -> void:
+	if _gift_offered or not RunState.is_game() or MetaState.gift_waiting().is_empty():
+		return
+	_gift_offered = true
+	get_tree().create_timer(after).timeout.connect(func() -> void:
+		if _screen == null and not _leaving and not _room_on and not _acts.visible and not _how_to.visible:
+			_open_gift())
+
+
+func _open_gift() -> void:
+	var id := MetaState.gift_waiting()
+	if id.is_empty() or is_instance_valid(_gift_card) or _leaving:
+		return
+	_gift_card = GiftCard.new()
+	_gift_card.menu = self
+	_gift_card.id = id
+	add_child(_gift_card)
+	move_child(_gift_card, _fade.get_index())
+
+
+## A gift was claimed (on its card or in the Wardrobe): its button goes.
+func _gift_claimed() -> void:
+	_paint_gift()
+
+
 func _show_chrome(on: bool) -> void:
-	for node: Control in [_logo, _profile_card, _menu, _right, _quit]:
+	for node: Control in [_logo, _profile_card, _menu, _right, _quit, _friends]:
 		if node == null:
 			continue
 		node.visible = true
@@ -2653,9 +2840,11 @@ func _open_screen(title: String, fill: Callable, row: Control, art: String) -> v
 func _close_screen() -> void:
 	if _screen == null:
 		return
-	if _screen is ProfileScreen:
+	if _screen is ProfileScreen or _screen is WardrobeScreen:
 		_show_chrome(true)
 		_paint_profile_card()
+	if _screen is WardrobeScreen:
+		_lobby.wear_hero()  # off with what was only tried on
 	_screen.queue_free()
 	_screen = null
 	_unfence()
@@ -2796,6 +2985,7 @@ func _buy(id: String) -> void:
 
 func _wear(id: String) -> void:
 	MetaState.equip(id)
+	_lobby.wear_hero()  # a hero worn steps into the lobby behind the Altar
 	_open_altar()
 
 

@@ -198,7 +198,7 @@ static func owns(id: String) -> bool:
 	var item := Unlocks.item(id)
 	if item.is_empty():
 		return false
-	return item["cost"] == 0 or unlocked.has(id) or (item["kind"] == "omen" and omen_pool().has(id))
+	return (item["cost"] == 0 and not item.has("gift")) or unlocked.has(id) or (item["kind"] == "omen" and omen_pool().has(id))
 
 
 ## The omens a pick can offer: the starters, the Altar's and one per omen token (Cards.omen_pool).
@@ -245,6 +245,44 @@ static func gear() -> Array[String]:
 	return ids
 
 
+## The hero worn, in the outfit worn: its model's path.
+static func hero_model() -> String:
+	return look_model(wearing("outfit"))
+
+
+## The body the hero worn shows in `outfit` (worn or only tried on): the outfit's own model when it fits that hero, else
+## the hero's (the free hero's when a row names a file that isn't in this build).
+static func look_model(outfit: String) -> String:
+	var hero := wearing("hero")
+	var dress := Unlocks.item(outfit)
+	var paths: Array[String] = [Unlocks.item(hero).get("model", ""), Unlocks.item(Unlocks.default_gear("hero"))["model"]]
+	if dress.get("hero", hero) == hero:
+		paths.push_front(dress.get("model", ""))
+	for path in paths:
+		if ResourceLoader.exists(path):
+			return path
+	return paths[-1]
+
+
+## The season gift waiting to be claimed ("" when none): its season has opened and it isn't yours yet.
+static func gift_waiting() -> String:
+	for entry: Dictionary in Unlocks.ALTAR:
+		if entry.has("gift") and Season.current() >= entry["gift"] and not owns(entry["id"]):
+			return entry["id"]
+	return ""
+
+
+## Claims a waiting season gift: yours for good (refused unless it's waiting).
+static func claim_gift(id: String) -> bool:
+	var item := Unlocks.item(id)
+	if not item.has("gift") or Season.current() < item["gift"] or owns(id):
+		return false
+	unlocked.append(id)
+	save()
+	RunState.log_event("gift", {"id": id})
+	return true
+
+
 static func light_color() -> Color:
 	return Unlocks.item(wearing("light"))["color"]
 
@@ -269,9 +307,9 @@ static func _pay(challenge: Dictionary) -> void:
 		grant(challenge["item"])
 
 
-## What comes before it is owned, and it's in season (an event's cosmetics: LiveOps).
+## Not a gift (claimed, never bought), what comes before it is owned, and it's in season (an event's cosmetics: LiveOps).
 static func _reachable(item: Dictionary) -> bool:
-	return (not item.has("after") or owns(item["after"])) and LiveOps.in_season(item)
+	return not item.has("gift") and (not item.has("after") or owns(item["after"])) and LiveOps.in_season(item)
 
 
 static func floor_clear_shards(floor_in_act: int, grade: String) -> int:
@@ -305,6 +343,21 @@ static func is_act_unlocked(act: int) -> bool:
 	if act == StageRule.ABYSS_ACT:
 		return abyss_open()
 	return act >= 1 and act <= acts_unlocked
+
+
+## Its Gate has fallen: a completed act never starts again (user, 24 Nov 2026: "once level is complete, can't
+## replay"). The Abyss is endless, so it never counts as cleared.
+static func act_cleared(act: int) -> bool:
+	return act >= 1 and act <= StageRule.ACT_COUNT and stat("clears_act_%d" % act) > 0
+
+
+## The act PLAY starts: the newest act open and not cleared, else the Abyss once it's open, else 0 (every act that's
+## out is cleared and the next isn't out yet).
+static func play_act() -> int:
+	for act in range(acts_unlocked, 0, -1):
+		if not act_cleared(act):
+			return act
+	return StageRule.ABYSS_ACT if abyss_open() else 0
 
 
 ## Floor 50 has fallen at least once: the Abyss is open (and the ranks with it).

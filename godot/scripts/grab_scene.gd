@@ -1,6 +1,6 @@
 class_name GrabScene
 extends Node3D
-## VERSUS's intro pair (user, 17 Oct 2026, "the Devil's neck-grab intro"): the runner's body (main.gd's PLAYER_MODEL)
+## VERSUS's intro pair (user, 17 Oct 2026, "the Devil's neck-grab intro"): the runner's body (main.gd's player_model, the hero worn)
 ## frozen with dread while the Devil, as much taller than it as on the floor, looms behind it with one claw resting on
 ## its shoulder (the room's tableau on the dashboard: pose() with t < 0), and the grab that opens a match (VersusIntro:
 ## t = seconds into it). The claw slides from the shoulder to the throat, snaps shut and lifts the body off its feet and
@@ -8,7 +8,7 @@ extends Node3D
 ## turns its head to stare out at you. Every pose is procedural (DevilRig) and a function of t, so both players see the
 ## same beat at the same time. Faces +Z: put the camera on that side.
 
-## character2withrig faces +X; this turns it to +Z (as LobbyStage does). The runner's height (metres) on the sets.
+## body_base faces +X; this turns it to +Z (as LobbyStage does). The runner's height (metres) on the sets.
 const FACE_YAW := -90.0
 const HEIGHT := 1.75
 ## The Devil's height over the body's (main.gd: 0.9 and 0.6 of the wall) and how far behind the body it stands (metres).

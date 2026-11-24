@@ -41,18 +41,23 @@ func teardown() -> void:
 	Daily.played = ""
 	Daily.result.clear()
 	Daily.quest_day = ""
+	Profile.friends.clear()
+	Profile.presence = {}
+	Profile.invites.clear()
 
 
 func test_fresh_run_offers_play_only() -> void:
 	var menu := _spawn_menu(1)
-	assert_true(menu._menu.has_node("Play"))
+	assert_eq(menu._play_words(), ["PLAY", "ACT 1  ·  %s" % StageRule.ACT_NAMES[0].to_upper()])
+	assert_false(menu._menu.has_node("Play"), "one PLAY: the big button, none in the column (user, 24 Nov 2026)")
 	assert_false(menu._menu.has_node("Continue"))
 	assert_false(menu._menu.has_node("NewRun"), "one act unlocked: nothing to choose")
 
 
 func test_run_in_progress_offers_continue_and_the_act_picker() -> void:
 	var menu := _spawn_menu(12, 2)
-	assert_true(menu._menu.has_node("Continue"))
+	assert_eq(menu._play_words()[0], "CONTINUE", "the big button resumes the run")
+	assert_false(menu._menu.has_node("Continue"), "and it's the only one")
 	assert_true(menu._menu.has_node("NewRun"))
 	menu._open_acts()
 	assert_true(menu._acts.visible)
@@ -65,9 +70,9 @@ func test_run_in_progress_offers_continue_and_the_act_picker() -> void:
 
 func test_cleared_act_plays_the_next_one() -> void:
 	var menu := _spawn_menu(10, 2, true)
-	assert_true(menu._menu.has_node("Play"), "the run is over: PLAY, not CONTINUE")
-	var sub: Label = menu._menu.get_node("Play/Content/Sub")
-	assert_true(sub.text.begins_with("ACT 2"), sub.text)
+	var words := menu._play_words()
+	assert_eq(words[0], "PLAY", "the run is over: PLAY, not CONTINUE")
+	assert_true(words[1].begins_with("ACT 2"), words[1])
 	assert_true(menu._menu.has_node("NewRun"), "two acts open: the picker is offered")
 
 
@@ -184,7 +189,7 @@ func test_the_archive_keeps_found_notes_and_seen_endings() -> void:
 
 func test_an_open_screen_keeps_focus_inside_it() -> void:
 	var menu := _spawn_menu(1)
-	var play: Button = menu._menu.get_node("Play")
+	var play: Button = menu._play
 	for open: Callable in [menu._open_altar, menu._open_how_to, menu._open_acts]:
 		open.call()
 		assert_eq(play.focus_mode, Control.FOCUS_NONE, "keys can't reach PLAY behind the screen")
@@ -208,7 +213,7 @@ func test_back_from_the_daily_the_campaign_returns() -> void:
 	RunState.mode = "practice"
 	var menu := _spawn_menu(1)
 	assert_eq(RunState.mode, "campaign", "the menu always shows the campaign")
-	assert_true(menu._menu.has_node("Play"))
+	assert_eq(menu._play_words()[0], "PLAY")
 
 
 func test_the_daily_screen_shows_today() -> void:
@@ -286,8 +291,7 @@ func test_continue_names_the_depth_in_the_abyss() -> void:
 	MetaState.stats = {"clears_act_%d" % StageRule.ACT_COUNT: 1}
 	RunState.start_floor = StageRule.LAST_FLOOR + 1
 	var menu := _spawn_menu(StageRule.LAST_FLOOR + 7, StageRule.ACT_COUNT)
-	var sub: Label = menu._menu.get_node("Continue/Content/Sub")
-	assert_eq(sub.text, "DEPTH 7  ·  THE ABYSS")
+	assert_eq(menu._play_words(), ["CONTINUE", "DEPTH 7  ·  THE ABYSS"], "the big button names the depth")
 
 
 ## plans/11: the dashboard stays the campaign's; the Long Night is a second page beside it, behind a tab or a slide.
@@ -340,6 +344,114 @@ func test_a_drag_on_the_hero_turns_him_and_the_dashboard_stays() -> void:
 	assert_true(menu._lobby._spin < 0.0, "turned the way the drag went")
 
 
+## User, 22 Nov 2026: "kip-up when the game starts and standing the rest of the time".
+func test_the_hero_kips_up_on_the_first_lobby_then_just_stands() -> void:
+	var stage: GDScript = load("res://scripts/lobby_stage.gd")
+	stage.set("_kipped", false)  # a fresh launch
+	var lobbies: Array = []
+	for i in 2:
+		var lobby = _spawn_menu(1)._lobby
+		lobby._loading = false  # take the body's threaded load here, as _process would
+		lobby._build_body(ResourceLoader.load_threaded_get(lobby._model))
+		lobbies.append(lobby)
+	assert_eq(lobbies[0]._anim.current_animation, "kipup", "the first lobby after launch opens on the kip-up")
+	lobbies[0]._process(3.0)  # past its two seconds
+	assert_eq(lobbies[0]._anim.current_animation, "idle", "then it stands")
+	assert_eq(lobbies[1]._anim.current_animation, "idle", "back from a run it just stands")
+
+
+## A hero worn at the Altar steps into the lobby (user, 22 Nov 2026: more characters to come): the old body goes, the
+## new one stands on its idle with a shadow under each boot (not four).
+func test_wearing_another_hero_swaps_the_lobby_body() -> void:
+	var lobby = _spawn_menu(1)._lobby
+	lobby._loading = false
+	lobby._build_body(ResourceLoader.load_threaded_get(lobby._model))
+	var old: Node3D = lobby._body
+	lobby.wear_hero()
+	assert_eq(lobby._body, old, "the same hero worn again changes nothing")
+	lobby._model = "res://assets/character/another_hero.glb"  # as if another had been worn before
+	lobby.wear_hero()
+	assert_true(old.is_queued_for_deletion(), "the old body goes")
+	assert_eq(lobby._model, MetaState.hero_model(), "the hero worn loads")
+	assert_true(lobby._loading, "on a thread")
+	lobby._loading = false
+	lobby._build_body(ResourceLoader.load_threaded_get(lobby._model))
+	assert_eq(lobby._feet.size(), 2, "a shadow under each boot")
+	assert_eq(lobby._anim.current_animation, "idle", "it just stands")
+
+
+## The Wardrobe (user, 22 Nov 2026: "a room for changing character, change outfit, available outfits"): a card picked
+## is tried on the lobby body, EQUIP keeps it on, BACK takes off what was only tried on.
+func test_the_wardrobe_tries_on_equips_and_puts_back() -> void:
+	MetaState.unlocked.append("outfit_keywarden")
+	var menu := _spawn_menu(1)
+	menu._open_wardrobe()
+	var wardrobe := menu._screen as WardrobeScreen
+	assert_true(wardrobe != null, "the Wardrobe opens")
+	assert_true(wardrobe._grid.has_node("outfit_waking") and wardrobe._grid.has_node("outfit_keywarden"), "every outfit owned shows")
+	(wardrobe._grid.get_node("outfit_keywarden") as Button).pressed.emit()
+	assert_eq(menu._lobby.showing(), "outfit_keywarden", "picked: tried on")
+	assert_eq(menu._lobby._model, "res://assets/outfits/keywarden/keywarden.glb", "in the suit's own body")
+	assert_eq(MetaState.wearing("outfit"), "outfit_waking", "only tried on")
+	menu._close_screen()
+	assert_eq(menu._lobby.showing(), "outfit_waking", "BACK takes it off")
+	menu._open_wardrobe()
+	wardrobe = menu._screen as WardrobeScreen
+	(wardrobe._grid.get_node("outfit_keywarden") as Button).pressed.emit()
+	(wardrobe._info.get_node("Action") as Button).pressed.emit()
+	assert_eq(MetaState.wearing("outfit"), "outfit_keywarden", "EQUIP wears it")
+	menu._close_screen()
+	assert_eq(menu._lobby.showing(), "outfit_keywarden", "and it stays on")
+	assert_eq(menu._lobby._model, MetaState.hero_model())
+
+
+## The Season 1 gift on the dashboard (user, 22 Nov 2026: "shown as a season 1 gift, player will claim it"): its
+## button waits under the body; CLAIM on its card makes it yours, WEAR IT NOW wears it and opens the Wardrobe on it.
+func test_the_season_gift_is_claimed_and_worn_from_its_card() -> void:
+	var was_on := Season.on
+	var was_at := Season.at
+	Season.on = true
+	Season.at = Season.opens(1) + 60.0
+	var menu := _spawn_menu(1)
+	assert_true(menu._gift_chip.visible, "the gift's button waits under the body")
+	menu._open_gift()
+	var card := menu._gift_card
+	(card._buttons.get_node("Claim") as Button).pressed.emit()
+	assert_true(MetaState.owns("outfit_keywarden"), "claimed")
+	assert_false(menu._gift_chip.visible, "its button goes")
+	(card._buttons.get_node("WearItNow") as Button).pressed.emit()
+	assert_eq(MetaState.wearing("outfit"), "outfit_keywarden", "worn")
+	assert_true(menu._screen is WardrobeScreen, "the Wardrobe opens on it")
+	assert_eq((menu._screen as WardrobeScreen)._pick, "outfit_keywarden")
+	Season.on = was_on
+	Season.at = was_at
+
+
+## The Keywarden's halo and keys are a five-second show (user, 22 Nov 2026: "rings come up rising, shine, rotate, then
+## disappear"): it waits for the kip-up, rises, turns, and is gone; an EQUIP or a card picked again plays it once more.
+func test_an_outfits_halo_and_keys_rise_turn_and_go_in_five_seconds() -> void:
+	MetaState.unlocked.append("outfit_keywarden")
+	MetaState.equip("outfit_keywarden")
+	var lobby = _spawn_menu(1)._lobby
+	lobby._loading = false
+	lobby._build_body(ResourceLoader.load_threaded_get(lobby._model))
+	var aura: OutfitAura = lobby._aura
+	assert_true(aura != null, "the Keywarden brings its halo and keys")
+	aura._wait = 0.0  # (past the kip-up)
+	aura._follow(0.05)
+	assert_true(aura._halo.visible and aura._keys[0].visible, "they rise at once")
+	var low: float = aura._halo.position.y
+	aura._follow(1.5)
+	assert_gt(aura._halo.position.y, low, "the halo has risen behind his head")
+	assert_true(aura.showing())
+	aura._follow(3.6)
+	assert_false(aura._halo.visible or aura._keys[0].visible, "five seconds on, they're gone")
+	assert_false(aura.showing())
+	lobby.show_off()
+	aura._follow(0.05)
+	assert_true(aura._halo.visible, "and come back when shown off again")
+
+
 func test_back_from_a_race_the_dashboard_shows_its_page() -> void:
 	RunState.mode = "race"
 	var menu := _spawn_menu(1)
@@ -385,3 +497,94 @@ func test_room_waits_for_the_host_to_press_play() -> void:
 	assert_false(menu._friend_in)
 	Net.leave()
 	Versus.reset()
+
+
+# --- 24 Nov 2026: no profile hover, one PLAY, no replays, the friends drawer ----------------------------------------
+
+func test_the_profile_card_has_no_hover_and_no_red_box() -> void:
+	var menu := _spawn_menu(1)
+	var card := menu._profile_card
+	assert_eq(card.tooltip_text, "", "no tooltip pops up over it")
+	assert_true(card.mouse_entered.get_connections().is_empty(), "the pointer doesn't focus it")
+	assert_true(card.get_theme_stylebox("focus") is StyleBoxEmpty, "focus draws no box")
+
+
+func test_a_cleared_act_never_starts_again() -> void:
+	MetaState.stats = {"clears_act_1": 1}
+	var menu := _spawn_menu(10, 2, true)
+	assert_true(MetaState.act_cleared(1))
+	assert_eq(MetaState.play_act(), 2, "PLAY goes on to the act not cleared yet")
+	var card := menu._acts.find_child("Act1", true, false) as Button
+	assert_true(card.disabled, "the picker can't start it")
+	assert_ne(card.find_child("Cleared", true, false), null, "it wears the cleared seal, not a padlock")
+	assert_true(_texts(card).has("CLEARED  ·  GATE FALLEN"), str(_texts(card)))
+	assert_false((menu._acts.find_child("Act2", true, false) as Button).disabled)
+	assert_false(RunState.start_run(1), "no fresh run in a cleared act")
+	assert_false(RunState.start_run(1, true, true), "nor a retry of one")
+	assert_true(RunState.start_run(2))
+
+
+func test_with_every_act_cleared_play_opens_the_abyss() -> void:
+	var stats := {}
+	for act in range(1, StageRule.ACT_COUNT + 1):
+		stats["clears_act_%d" % act] = 1
+	MetaState.stats = stats
+	MetaState.abyss_best = 4
+	var menu := _spawn_menu(1, StageRule.ACT_COUNT, true)
+	assert_eq(MetaState.play_act(), StageRule.ABYSS_ACT)
+	assert_eq(menu._play_words(), ["PLAY", "THE ABYSS  ·  DEEPEST 4"])
+	assert_false(menu._play.disabled)
+
+
+func test_the_friends_drawer_slides_out_from_the_left_edge() -> void:
+	var menu := _spawn_menu(1)
+	var drawer := menu._friends
+	assert_ne(drawer, null, "a debug build has the local relay, so friends")
+	var handle := drawer._handle
+	assert_true(handle.position.x >= 0.0 and handle.position.x < 1.0, "its tab sits on the left edge")
+	assert_true(absf(handle.position.y + handle.size.y * 0.5 - drawer.size.y * 0.5) <= 1.0, "at mid height")
+	assert_true(drawer._panel.position.x <= -drawer.PANEL_W + 0.5, "the panel waits off screen")
+	drawer.open()
+	assert_true(drawer.is_open)
+	assert_false(menu._can_slide(), "the dashboard holds still under it")
+	assert_eq(menu._play.focus_mode, Control.FOCUS_NONE, "keys stay in the drawer")
+	assert_ne(drawer._list.find_child("Empty", true, false), null, "no friends yet: it says how to add some")
+	drawer.close(true)
+	assert_false(drawer.is_open)
+	assert_true(menu._can_slide())
+	assert_eq(menu._play.focus_mode, Control.FOCUS_ALL)
+
+
+func test_the_drawer_lists_friends_online_first_with_their_invites() -> void:
+	Profile.friends.assign([_friend("FF-500002", "ZED"), _friend("FF-500001", "AMBER"), _friend("FF-500003", "MOTH")])
+	assert_true(Profile.take_here({
+		"friends": [_friend("FF-500002", "ZED", {"online": true, "ago": 3}), _friend("FF-500001", "AMBER", {"online": false, "ago": 7300})],
+		"invites": [_friend("FF-500002", "ZED", {"room": "K7QMX", "ago": 12})],
+	}))
+	var menu := _spawn_menu(1)
+	var drawer := menu._friends
+	drawer.open()
+	var rows := drawer._list.get_children().filter(func(node: Node) -> bool: return String(node.name).begins_with("Friend_"))
+	assert_eq(rows.map(func(node: Node) -> String: return String(node.name)),
+			["Friend_FF-500002", "Friend_FF-500001", "Friend_FF-500003"], "online first, then by name")
+	assert_false((rows[0].find_child("Invite_FF-500002", true, false) as Button).disabled, "an online friend can be invited")
+	assert_true((rows[1].find_child("Invite_FF-500001", true, false) as Button).disabled, "an offline one can't")
+	assert_true(_texts(rows[1]).has("OFFLINE  ·  2H AGO"), str(_texts(rows[1])))
+	assert_true(_texts(rows[2]).has("OFFLINE"), "never seen")
+	assert_ne(rows[0].find_child("Profile_FF-500002", true, false), null, "every friend has a PROFILE button")
+	assert_ne(drawer._list.find_child("Join_FF-500002", true, false), null, "the invite waits with JOIN")
+	assert_true(drawer._badge.visible, "and a badge on the tab")
+	drawer._set_filter(true)
+	assert_eq(drawer._list.find_children("Friend_*", "Button", false, false).size(), 1, "ONLINE shows only who's on")
+	(drawer._list.find_child("Later_FF-500002", true, false) as Button).pressed.emit()
+	assert_true(Profile.invites.is_empty(), "turned down")
+	assert_false(drawer._badge.visible)
+	drawer.close(true)
+
+
+func _friend(id: String, called: String, more := {}) -> Dictionary:
+	var card := {"name": called}
+	for key in Profile.CARD_KEYS:
+		card[key] = "" if Versus.SHAPES[Versus.CARD][Profile.CARD_KEYS.find(key)] == TYPE_STRING else 0
+	card["id"] = id
+	return card.merged(more, true)

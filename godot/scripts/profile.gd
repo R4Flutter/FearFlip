@@ -14,6 +14,11 @@ const NAME_LENGTH := 16
 const NAME_CHARACTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_"
 const NAMELESS := "NAMELESS"
 const MAX_RIVALS := 8
+## The most friends a profile keeps (the relay answers about this many at once: server/versus MAX_FRIENDS).
+const MAX_FRIENDS := 50
+## How often the dashboard says "here" (s): your friends see you online, and you hear their invites. The relay counts
+## you online for 60 s after one (server/versus ONLINE_MS).
+const HERE_EVERY := 20.0
 ## A badge's worth (shards, or its Altar item's price) at which it turns silver, then gold.
 const TIER_WORTH := Vector2i(40, 100)
 ## What you can show, open once `stat` (a MetaState stat, or "level") reaches `goal`; the first of each kind is
@@ -70,6 +75,17 @@ static var play_time := 0.0
 ## The last MAX_RIVALS VERSUS opponents, newest first: their card (CARD_KEYS, "name", "met") and your record against
 ## them ("won", "lost", "drawn").
 static var rivals: Array[Dictionary] = []
+## Your friends (user, 24 Nov 2026: a drawer on the dashboard's left edge, online and offline, invite them, their
+## profiles): their cards as rivals keep them (CARD_KEYS + "name"), in the order added, refreshed by every here().
+## One-sided, like following: adding a friend asks nothing of them (there are no accounts to ask through yet).
+static var friends: Array[Dictionary] = []
+## What the last here() said of each friend, by ID: {"online": bool, "ago": seconds since their game last said "here",
+## -1 for never}. Not saved: an ID missing here is unknown, shown offline.
+static var presence := {}
+## Invites to a friend's VERSUS room, newest first: their card + "room" and "ago". Not saved; one you took or turned
+## down stays gone (_answered) until its friend invites you again to another room.
+static var invites: Array[Dictionary] = []
+static var _answered: Array[String] = []
 
 
 ## Read with the rest of profile.cfg (MetaState.load_profile). True for a profile that just got its ID or its directory
@@ -81,6 +97,9 @@ static func load_state(cfg: ConfigFile) -> bool:
 	worn = cfg.get_value("profile", "worn", {})
 	play_time = cfg.get_value("profile", "play_time", 0.0)
 	rivals.assign(cfg.get_value("profile", "rivals", []))
+	friends.assign(cfg.get_value("profile", "friends", []))
+	presence = {}
+	invites.clear()
 	var minted := id.is_empty() or secret.is_empty()
 	if id.is_empty():
 		id = new_id()
@@ -96,6 +115,7 @@ static func save_state(cfg: ConfigFile) -> void:
 	cfg.set_value("profile", "worn", worn)
 	cfg.set_value("profile", "play_time", play_time)
 	cfg.set_value("profile", "rivals", rivals)
+	cfg.set_value("profile", "friends", friends)
 
 
 ## "FF-" and six digits, minted once per profile. Random: the player directory turns away an ID another game put up
@@ -354,9 +374,15 @@ static func search(text: String, done: Callable) -> void:
 static func found(answer: Variant) -> Variant:
 	if not answer is Dictionary or not answer.get("players") is Array:
 		return null
+	return _cards(answer["players"])
+
+
+## The relay's entries as cards (every CARD_KEYS field typed as the wire types it, and the name), skipping any without
+## an ID.
+static func _cards(entries: Array) -> Array[Dictionary]:
 	var shape: Array = Versus.SHAPES[Versus.CARD]
 	var cards: Array[Dictionary] = []
-	for entry: Variant in answer["players"]:
+	for entry: Variant in entries:
 		if not entry is Dictionary or not entry.get("id") is String:
 			continue
 		var fields := {"name": str(entry.get("name", ""))}
@@ -368,3 +394,128 @@ static func found(answer: Variant) -> Variant:
 				fields[CARD_KEYS[i]] = int(value) if value is float or value is int else 0
 		cards.append(fields)
 	return cards
+
+
+# --- Friends (the dashboard's drawer, FriendsDrawer) ----------------------------------------------------------------
+
+static func is_friend(friend_id: String) -> bool:
+	return friends.any(func(friend: Dictionary) -> bool: return friend["id"] == friend_id)
+
+
+## A player's card into your friends (a find, a rival, a profile you compared with): false for yourself, someone
+## already there, or past MAX_FRIENDS.
+static func add_friend(card: Dictionary) -> bool:
+	var friend_id: String = card.get("id", "")
+	if friend_id.is_empty() or friend_id == id or is_friend(friend_id) or friends.size() >= MAX_FRIENDS:
+		return false
+	var kept := {"name": card.get("name", "")}
+	for key in CARD_KEYS:
+		kept[key] = card.get(key, "" if Versus.SHAPES[Versus.CARD][CARD_KEYS.find(key)] == TYPE_STRING else 0)
+	friends.append(kept)
+	MetaState.save()
+	return true
+
+
+static func remove_friend(friend_id: String) -> void:
+	var kept := friends.filter(func(friend: Dictionary) -> bool: return friend["id"] != friend_id)
+	if kept.size() != friends.size():
+		friends.assign(kept)
+		presence.erase(friend_id)
+		MetaState.save()
+
+
+static func is_online(friend_id: String) -> bool:
+	return presence.get(friend_id, {}).get("online", false)
+
+
+## Your friends, online first, then by name.
+static func friends_by_status() -> Array[Dictionary]:
+	var sorted := friends.duplicate()
+	sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if is_online(a["id"]) != is_online(b["id"]):
+			return is_online(a["id"])
+		return str(a.get("name", "")).to_upper() < str(b.get("name", "")).to_upper())
+	return sorted
+
+
+## "ONLINE", "OFFLINE  ·  3H AGO" or "OFFLINE" (never seen, or not heard of yet).
+static func status_text(friend_id: String) -> String:
+	if is_online(friend_id):
+		return "ONLINE"
+	var ago: int = presence.get(friend_id, {}).get("ago", -1)
+	if ago < 0:
+		return "OFFLINE"
+	var span := "%dM" % maxi(floori(ago / 60.0), 1)
+	if ago >= 86400:
+		span = "%dD" % floori(ago / 86400.0)
+	elif ago >= 3600:
+		span = "%dH" % floori(ago / 3600.0)
+	return "OFFLINE  ·  %s AGO" % span
+
+
+## Says "here" to the relay (server/versus POST /here): your friends see you online for the next minute. Its answer
+## refreshes their cards, `presence` and `invites`; `done` gets true once it came, false when the relay can't be
+## reached (nothing changes then).
+static func here(done: Callable = Callable()) -> void:
+	var answer: Variant = null
+	if not Net.http_server().is_empty():
+		var asked: Array[String] = []
+		for friend in friends:
+			asked.append(friend["id"])
+		answer = await Net.fetch_json(Net.http_server() + "/here", {"id": id, "secret": secret, "friends": asked})
+	var heard := take_here(answer)
+	if done.is_valid():
+		done.call(heard)
+
+
+## A "here" answer into `friends`, `presence` and `invites` (true), or false when it isn't one.
+static func take_here(answer: Variant) -> bool:
+	if not answer is Dictionary or not answer.get("friends") is Array or not answer.get("invites") is Array:
+		return false
+	presence = {}
+	for entry: Variant in answer["friends"]:
+		var cards := _cards([entry])
+		if cards.is_empty():
+			continue
+		var card: Dictionary = cards[0]
+		presence[card["id"]] = {"online": entry.get("online", false) == true, "ago": _whole(entry.get("ago"), -1)}
+		for j in friends.size():
+			if friends[j]["id"] == card["id"]:
+				friends[j] = card  # their newest card: name, level, look
+	var waiting: Array[Dictionary] = []
+	for entry: Variant in answer["invites"]:
+		var cards := _cards([entry])
+		var room := str(entry.get("room", "")) if not cards.is_empty() else ""
+		if Net.clean_code(room).is_empty() or _answered.has(str(cards[0]["id"]) + ":" + room):
+			continue
+		var invite: Dictionary = cards[0]
+		invite["room"] = room
+		invite["ago"] = _whole(entry.get("ago"), 0)
+		waiting.append(invite)
+	invites = waiting
+	return true
+
+
+## A JSON number as an int (JSON hands them back as floats), else `otherwise`.
+static func _whole(value: Variant, otherwise: int) -> int:
+	return int(value) if value is float or value is int else otherwise
+
+
+## An invite you took or turned down: gone from `invites`, and from every later answer while it waits on the relay.
+static func answer_invite(invite: Dictionary) -> void:
+	_answered.append(str(invite["id"]) + ":" + str(invite["room"]))
+	invites = invites.filter(func(other: Dictionary) -> bool: return other["id"] != invite["id"] or other["room"] != invite["room"])
+
+
+## Asks `friend_id` into VERSUS room `room` (server/versus POST /invite); they hear it on their next "here". `done` gets
+## "" once it's waiting for them, else why not ("not yours" until your card is up, "no player", or "" never for an
+## unreachable relay: "out of reach").
+static func invite(friend_id: String, room: String, done: Callable = Callable()) -> void:
+	var answer: Variant = null
+	if not Net.http_server().is_empty():
+		answer = await Net.fetch_json(Net.http_server() + "/invite", {"id": id, "secret": secret, "to": friend_id, "room": room})
+	var why := "out of reach"
+	if answer is Dictionary:
+		why = "" if answer.get("ok", false) else str(answer.get("error", "out of reach"))
+	if done.is_valid():
+		done.call(why)

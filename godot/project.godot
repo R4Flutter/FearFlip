@@ -12,13 +12,13 @@ config_version=5
 
 config/name="FearFlip"
 config/version="1.0.0"
+run/main_scene="res://scenes/main_menu.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godot/app_userdata/FearFlip 3D Prototype"
-boot_splash/bg_color=Color(0.004, 0.006, 0.012, 1)
-boot_splash/show_image=false
-run/main_scene="res://scenes/main_menu.tscn"
 config/quit_on_go_back=false
 config/features=PackedStringArray("4.7")
+boot_splash/bg_color=Color(0.004, 0.006, 0.012, 1)
+boot_splash/show_image=false
 config/icon="res://icon.png"
 
 [autoload]

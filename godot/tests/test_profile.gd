@@ -29,6 +29,9 @@ func _reset() -> void:
 	Profile.id = "FF-000001"
 	Profile.worn = {}
 	Profile.rivals.clear()
+	Profile.friends.clear()
+	Profile.presence = {}
+	Profile.invites.clear()
 	Profile.chosen_name = ""
 	Profile.portal_name = ""
 	Profile.play_time = 0.0
@@ -280,3 +283,34 @@ func test_the_rivals_tab_finds_players_and_compares_them() -> void:
 ## A label under `root` reading `text`.
 func _shows(root: Node, text: String) -> bool:
 	return root != null and root.find_children("*", "Label", true, false).any(func(label: Label) -> bool: return label.text == text)
+
+
+## The friends drawer's list (user, 24 Nov 2026): one-sided adds kept in the profile, a "here" answer read into who's
+## online, how long ago the others were, and the invites waiting.
+func test_friends_are_kept_and_a_here_answer_says_who_is_on() -> void:
+	assert_true(Profile.add_friend(_card("FF-600001").merged({"name": "IVY"}, true)))
+	assert_false(Profile.add_friend(_card("FF-600001")), "once")
+	assert_false(Profile.add_friend(_card(Profile.id)), "never yourself")
+	assert_true(Profile.add_friend(_card("FF-600002").merged({"name": "ASH"}, true)))
+	MetaState.load_profile()
+	assert_eq(Profile.friends.map(func(friend: Dictionary) -> String: return friend["id"]), ["FF-600001", "FF-600002"],
+			"saved with the profile")
+	assert_false(Profile.take_here({"friends": "nope"}), "not an answer: nothing changes")
+	var answer := {"friends": [_card("FF-600002").merged({"name": "ASH", "level": 9.0, "online": true, "ago": 4.0}, true),
+			_card("FF-600001").merged({"name": "IVY", "online": false, "ago": 90061.0}, true)],
+			"invites": [_card("FF-600002").merged({"name": "ASH", "room": "K7QMX", "ago": 30.0}, true),
+				_card("FF-600003").merged({"room": "OOPS1"}, true)]}
+	assert_true(Profile.take_here(answer))
+	assert_true(Profile.is_online("FF-600002"))
+	assert_eq(Profile.friends[1]["level"], 9, "their newest card")
+	assert_eq(Profile.status_text("FF-600002"), "ONLINE")
+	assert_eq(Profile.status_text("FF-600001"), "OFFLINE  ·  1D AGO")
+	assert_eq(Profile.friends_by_status()[0]["id"], "FF-600002", "online first")
+	assert_eq(Profile.invites.size(), 1, "a room code that can't be one is dropped")
+	Profile.answer_invite(Profile.invites[0])
+	assert_true(Profile.invites.is_empty())
+	assert_true(Profile.take_here(answer))
+	assert_true(Profile.invites.is_empty(), "an answered invite stays gone while it waits on the relay")
+	Profile.remove_friend("FF-600002")
+	assert_false(Profile.is_friend("FF-600002"))
+	assert_false(Profile.is_online("FF-600002"))

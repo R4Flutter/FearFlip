@@ -47,10 +47,13 @@ a player by name from the profile's RIVALS tab (`Profile.publish`, `Profile.sear
 |---|---|
 | `POST /player` | `{id, secret, name, card}`: puts the card up under its FearFlip ID (or over its last one). 409 `{"error":"taken"}` when another game's secret put that ID up first: the game mints itself a new ID. 400 for anything that isn't a card |
 | `GET /players?q=` | up to 20 cards whose name starts with `q` (any case), A to Z, or the one card when `q` is a FearFlip ID |
+| `POST /here` | `{id, secret, friends}` (the dashboard's friends drawer, every 20 s): marks you online for 60 s and answers `{friends, invites}`: each friend's card (the IDs the directory has, up to 50) with `online` and `ago` (seconds since their last "here", -1 for never), and the invites waiting for you (3 minutes each). 409 when another game holds `id` |
+| `POST /invite` | `{id, secret, to, room}`: asks `to` into VERSUS room `room` (a newer invite to the same friend replaces the last). 403 `not yours` until your card is up, 404 `no player` for an unknown `to` |
 
 Pages outside `ALLOWED_ORIGINS` get 403, as rooms do. Only the SHA-256 of each game's secret is kept. `npm run deploy`
-creates the directory too (migration `v2`); there's nothing else to set up. Every search or card update is one request
-out of the same free 100,000 a day the rooms use.
+creates the directory too (migration `v2`; the friends tables `presence` and `invites` are made by the Directory itself);
+there's nothing else to set up. Every search, card update or "here" is one request out of the same free 100,000 a day
+the rooms use: a dashboard left open says "here" 180 times an hour, so stretch `Profile.HERE_EVERY` before that bites.
 
 ## When to pay (plans/12)
 

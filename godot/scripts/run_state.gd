@@ -151,8 +151,9 @@ static func save() -> void:
 ## act skipped (the shortcut start kit) plus one per Altar omen slot. `played` = false for the run a fresh profile is
 ## handed at load: nobody's run yet, so the playtest log doesn't count it.
 ## `retry` = straight back into the same act (death screen, R R): it plays that act's kit again, no picks.
+## A cleared act refuses too (MetaState.act_cleared: no replays), retries included.
 static func start_run(act_number: int, played := true, retry := false) -> bool:
-	if not MetaState.is_act_unlocked(act_number):
+	if not MetaState.is_act_unlocked(act_number) or (played and MetaState.act_cleared(act_number)):
 		return false
 	run_season = Season.current() if act_number <= StageRule.ACT_COUNT else 0
 	run_seed = Season.seed_of(run_season) if run_season > 0 else randi() | 1

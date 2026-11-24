@@ -74,7 +74,7 @@ func begin(game: Node3D) -> void:
 	main._show_message("%s\nWAITING FOR %s" % [main._floor_title(), Versus.peer()])
 	RunState.log_event("versus_round", {"round": Versus.round_number, "runner": runner, "hard": Versus.hard})
 	if Versus.intro_time > 0.0:  # a room's first match opens with the grab: its tableau holds over the floor until GO
-		_intro = VersusIntro.new(main.PLAYER_MODEL, main.DEVIL_MODEL)
+		_intro = VersusIntro.new(main.player_model, main.DEVIL_MODEL)
 		_intro.waiting = Versus.peer()
 		main.add_child(_intro)
 		_hush(true)

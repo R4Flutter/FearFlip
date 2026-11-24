@@ -30,7 +30,9 @@ func test_every_altar_item_is_a_real_option() -> void:
 		assert_true(Unlocks.KINDS.has(item["kind"]), id)
 		assert_false(String(item.get("name", "")).is_empty(), "%s has a name" % id)
 		assert_false(String(item.get("text", "")).is_empty(), "%s says what it does" % id)
-		if item["cost"] == 0:
+		if item.has("gift"):
+			assert_true(Unlocks.EQUIP_KINDS.has(item["kind"]), "%s: a gift is something to wear" % id)
+		elif item["cost"] == 0:
 			assert_true(Unlocks.EQUIP_KINDS.has(item["kind"]), "%s: only gear you start with is free" % id)
 			assert_false(defaults.has(item["kind"]), "one default %s" % item["kind"])
 			defaults[item["kind"]] = id
@@ -49,6 +51,64 @@ func test_every_altar_item_is_a_real_option() -> void:
 				assert_eq(Cards.kind(id), "torch", id)
 	assert_eq(defaults.keys().size(), Unlocks.EQUIP_KINDS.size(), "every kind of gear has a default")
 	assert_eq(cheapest, MetaState.FIRST_UNLOCK_COST, "the first unlock costs about one run")
+
+
+## Heroes (user, 22 Nov 2026: "i will add characters more later") and outfits with a body of their own: each row's
+## model is in the build, a Mixamo body the rigs can pose, with the lobby's two clips baked in (tools/retarget_mixamo.py,
+## tools/fit_outfit.py). A new profile wears the free one.
+func test_every_hero_is_a_body_the_game_can_wear() -> void:
+	for entry: Dictionary in Unlocks.ALTAR:
+		if not entry.has("model"):
+			continue
+		var id: String = entry["id"]
+		assert_true(ResourceLoader.exists(entry["model"]), "%s's model is in the build" % id)
+		var body: Node3D = (load(entry["model"]) as PackedScene).instantiate()
+		var rig := DevilRig.new(body, false)
+		for bone in ["mixamorig_Hips", "mixamorig_Head", "mixamorig_LeftFoot", "mixamorig_RightHand"]:
+			assert_true(rig.skeleton.find_bone(bone) >= 0, "%s has %s" % [id, bone])
+		var players := body.find_children("*", "AnimationPlayer", true, false)
+		assert_false(players.is_empty(), "%s carries its clips" % id)
+		if not players.is_empty():
+			for clip in ["idle", "kipup"]:
+				assert_true((players[0] as AnimationPlayer).has_animation(clip), "%s has %s" % [id, clip])
+		body.free()
+	assert_eq(MetaState.wearing("hero"), "hero_survivor", "a new profile wears the Survivor")
+	assert_eq(MetaState.wearing("outfit"), "outfit_waking", "in what he woke up in")
+	assert_eq(MetaState.hero_model(), "res://assets/character/body_base.glb")
+
+
+## The Season 1 gift (user, 22 Nov 2026: "shown as a season 1 gift, player will claim it"): never sold and never the
+## next unlock; it waits from the day its season opens (and on, for anyone who comes later) until claimed, then it's
+## yours to wear and the hero's body becomes the suit's, through a relaunch.
+func test_a_season_gift_waits_from_its_season_until_claimed() -> void:
+	var was_on := Season.on
+	var was_at := Season.at
+	Season.on = true
+	Season.at = Season.opens(1) - 60.0
+	assert_eq(MetaState.gift_waiting(), "", "nothing in preseason")
+	assert_false(MetaState.claim_gift("outfit_keywarden"), "not before its season")
+	Season.at = Season.opens(1) + 3600.0
+	assert_eq(MetaState.gift_waiting(), "outfit_keywarden")
+	assert_false(MetaState.owns("outfit_keywarden"), "waiting is not owning")
+	MetaState.shards = 99999
+	assert_false(MetaState.can_buy("outfit_keywarden"), "a gift is never sold")
+	assert_ne(MetaState.next_unlock(), "outfit_keywarden", "nor shown as the next unlock")
+	assert_false(MetaState.equip("outfit_keywarden"), "nor worn before it's claimed")
+	assert_true(MetaState.claim_gift("outfit_keywarden"))
+	assert_false(MetaState.claim_gift("outfit_keywarden"), "claimed once")
+	assert_eq(MetaState.gift_waiting(), "")
+	assert_true(MetaState.equip("outfit_keywarden"))
+	assert_eq(MetaState.hero_model(), "res://assets/outfits/keywarden/keywarden.glb")
+	assert_eq(MetaState.look_model("outfit_waking"), "res://assets/character/body_base.glb", "trying the old clothes on")
+	MetaState.save()
+	_relaunch()
+	MetaState.load_profile()
+	assert_true(MetaState.owns("outfit_keywarden"), "kept through a relaunch")
+	assert_eq(MetaState.wearing("outfit"), "outfit_keywarden")
+	Season.at = Season.opens(4)
+	assert_eq(MetaState.hero_model(), "res://assets/outfits/keywarden/keywarden.glb", "yours for good")
+	Season.on = was_on
+	Season.at = was_at
 
 
 func test_buying_needs_the_shards_and_what_comes_first() -> void:
@@ -119,7 +179,7 @@ func test_next_unlock_fills_the_bar() -> void:
 		pass
 	assert_eq(MetaState.next_unlock(), "", "everything owned")
 	for entry: Dictionary in Unlocks.ALTAR:
-		if not entry.has("event"):  # an event's cosmetics wait for it (test_live_ops)
+		if not entry.has("event") and not entry.has("gift"):  # an event's cosmetics wait for it (test_live_ops), a gift is claimed
 			assert_true(MetaState.owns(entry["id"]), entry["id"])
 	assert_eq(MetaState.unlock_progress(), 1.0)
 
