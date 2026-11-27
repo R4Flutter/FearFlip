@@ -1,8 +1,16 @@
+class_name FloorScene
 extends Node3D
 ## One FearFlip floor of the Descent: a seeded maze that exists in WAKE and NIGHTMARE (FloorLayout),
 ## World Flip + Flipping Time (FlipSystem, inverts controls), 3 sigils open the exit, and the Devil
 ## (DevilBrain) hunts in both worlds (slower in WAKE). plans/05 adds the floor curve + clock (StageRule, RunState),
 ## safe circles, cracked floors and the death screen. Grid is truth; 3D is the projection.
+
+
+## Scene modules (ARCHITECTURE.md): each owns one job of the floor and reaches back through `m`.
+var builder := FloorWorld.new(self)
+var hud_ui := FloorHud.new(self)
+var endings := FloorEndings.new(self)
+var cam_tape := DevilCam.new(self)
 
 const CELL_SIZE := 2.4
 const WALL_HEIGHT := 2.8
@@ -313,10 +321,6 @@ var circles: SafeCircles
 var traps: TrapField
 ## Things to remember at the maze's decisions (plans/07).
 var landmarks: Landmarks
-## The flickering landmark lamp and its bulb (null when the floor has none).
-var flicker_light: OmniLight3D
-var flicker_bulb: StandardMaterial3D
-var flicker_halo: MeshInstance3D
 ## Floor route spawn -> exit (flips allowed) and path distance from spawn; for placement and progress.
 var route: Array[Vector2i] = []
 var from_spawn := PackedInt32Array()
@@ -393,16 +397,12 @@ var devil_cam: SubViewportContainer
 ## week's best run walking beside you, and (v2) the run just ahead of yours on the board.
 var race_par := 0.0
 var race_splits: Array[float] = []
-var race_tape := PackedFloat32Array()
 var race_breach: Array = []
 var race_ghost: RaceGhost
 ## A VERSUS round's glue (plans/12), on both players' machines; null on every other floor.
 var versus: VersusMatch
 ## The tutorial's coach on its HUD (RunState.start_tutorial); null on every other floor.
 var tutorial: Tutorial
-var rival_ghost: RaceGhost
-var _tape_clock := 0.0
-var _replay_time := 0.0
 ## The top-left corner while it hunts: the live Devil Cam and its distance under it (_update_devil_corner).
 var devil_corner: VBoxContainer
 var live_cam: SubViewportContainer
@@ -441,7 +441,6 @@ var wake_rush := 0.0
 var roar_player: AudioStreamPlayer
 var wake_light: OmniLight3D
 var letterbox: CanvasLayer
-var omens_label: RichTextLabel
 ## Chests down dead ends (Vault, Greed) by cell; each opens as you reach it.
 var bonus_chests := {}
 ## This act's look: the per-world arrays with WAKE tinted (_act_tint).
@@ -513,8 +512,6 @@ var box_hands: BoxHands
 var body_turn := 0.0
 var gait_speed := 0.0
 var map_w := 0.0
-## Shown while a closed box is in reach (_box_in_reach).
-var open_prompt: TextureRect
 ## The stick, the look drag and the buttons on a phone (TouchControls.active()); null elsewhere.
 var touch_controls: TouchControls
 var exit_open := false
@@ -530,20 +527,16 @@ var ceiling_material: StandardMaterial3D
 var shared_wall_material: StandardMaterial3D
 ## The delivered circle and exit decals are lit by their colour, not emission (_refresh_circles, _set_exit_look).
 var circle_decals := false
-var exit_decal := false
 var dressing: Node3D
 var banner: TextureRect
 var nightmare_overlay: TextureRect
 var warning_overlay: TextureRect
-var goal_material: StandardMaterial3D
-var goal_light: OmniLight3D
 ## The status plate (top right): floor count, world icon + clock, the flip, the chest once it opens.
 var floor_label: Label
 var world_icon: TextureRect
 var world_icons: Array[Texture2D] = []
 var clock_label: Label
 var flip_icon: TextureRect
-var stamina_bar: ProgressBar
 var flip_label: Label
 var chest_icon: TextureRect
 var state_label: Label
@@ -565,7 +558,6 @@ var sigil_player: AudioStreamPlayer
 var box_open_player: AudioStreamPlayer
 var box_empty_player: AudioStreamPlayer
 var devil_approach_player: AudioStreamPlayer
-var devil_approach_playing := false
 var camera: Camera3D
 var flashlight: SpotLight3D
 var footstep_player: AudioStreamPlayer
@@ -2183,1893 +2175,8 @@ func _tour_tiles() -> int:
 
 # --- Build ------------------------------------------------------------------
 
-func _build_environment() -> void:
-	var environment := WorldEnvironment.new()
-	env = Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.003, 0.005, 0.01)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_energy = 0.45
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = Settings.brightness
-	env.glow_enabled = true
-	env.fog_enabled = true
-	environment.environment = env
-	add_child(environment)
 
-	var moon := DirectionalLight3D.new()
-	moon.rotation_degrees = Vector3(-55, -25, 0)
-	moon.light_color = Color(0.25, 0.35, 0.55)
-	moon.light_energy = 0.25
-	add_child(moon)
 
-func _build_audio() -> void:
-	calm_player = _audio("CalmLoop", "res://assets/audio/sfx_ambient_calm.mp3", music_db)
-	intense_player = _audio("IntenseLoop", "res://assets/audio/sfx_ambient_intense.mp3", -60.0)
-	for music in [calm_player, intense_player]:
-		music.bus = Settings.MUSIC_BUS
-		(music.stream as AudioStreamMP3).loop = true
-		music.play()
-	win_player = _audio("WinSfx", "res://assets/audio/sfx_win.mp3", -4.0)
-	lose_player = _audio("LoseSfx", "res://assets/audio/sfx_lose.mp3", -4.0)
-	flip_player = _audio("FlipSfx", "res://assets/audio/sfx_flip.mp3", -6.0)
-	warning_player = _audio("FlippingTimeWarning", "res://assets/audio/sfx_flipping_warning.mp3", -4.0)
-	sigil_player = _audio("SigilSfx", "res://assets/audio/sfx_sigil.mp3", -6.0)
-	# Stand-ins until the box sounds are delivered: the floor creak for the lid, the floor crack pitched down to a knock.
-	box_open_player = _audio("BoxOpen", BOX_OPEN_SFX if ResourceLoader.exists(BOX_OPEN_SFX) else "res://assets/audio/sfx_floor_creak.mp3", -6.0)
-	box_empty_player = _audio("BoxEmpty", BOX_EMPTY_SFX if ResourceLoader.exists(BOX_EMPTY_SFX) else "res://assets/audio/sfx_floor_crack.mp3", -10.0)
-	if not ResourceLoader.exists(BOX_EMPTY_SFX):
-		box_empty_player.pitch_scale = 0.55
-	devil_approach_player = _audio("DevilApproach", "res://assets/audio/sfx_devil_approach.mp3", -10.0)
-	heartbeat_player = _audio("Heartbeat", "res://assets/audio/sfx_heartbeat.mp3", -20.0)
-	(heartbeat_player.stream as AudioStreamMP3).loop = true
-	alarm_player = _audio("LowTimeAlarm", "res://assets/audio/sfx_low_time.mp3", -8.0)
-	crack_player = _audio("FloorCrack", "res://assets/audio/sfx_floor_crack.mp3", -6.0)
-	fall_player = _audio("FloorCollapse", "res://assets/audio/sfx_floor_crack.mp3", 0.0)
-	creak_player = _audio("FloorCreak", "res://assets/audio/sfx_floor_creak.mp3", -12.0)
-	circle_player = _audio("SafeCircle", "res://assets/audio/sfx_safe_circle.mp3", -6.0)
-	telegraph_player = _audio("DevilWakes", "res://assets/audio/sfx_devil_wakes.mp3", -4.0)
-	breath_calm = _breath_loop("BreathCalm", "res://assets/audio/sfx_breath_calm.mp3")
-	breath_heavy = _breath_loop("BreathHeavy", "res://assets/audio/sfx_breath_heavy.mp3")
-
-## A breathing loop, started silent (_update_breath fades it in); no file yet = no sound.
-func _breath_loop(node_name: String, path: String) -> AudioStreamPlayer:
-	var audio := AudioStreamPlayer.new()
-	audio.name = node_name
-	audio.volume_linear = 0.0
-	audio.bus = Settings.SFX_BUS
-	add_child(audio)
-	if ResourceLoader.exists(path):
-		audio.stream = load(path)
-		(audio.stream as AudioStreamMP3).loop = true
-		audio.play()
-	return audio
-
-func _audio(node_name: String, path: String, volume_db: float) -> AudioStreamPlayer:
-	var audio := AudioStreamPlayer.new()
-	audio.name = node_name
-	audio.stream = load(path)
-	audio.volume_db = volume_db
-	audio.bus = Settings.SFX_BUS  # the two music loops move to MUSIC_BUS in _build_audio
-	add_child(audio)
-	return audio
-
-## One sound, light and dust cloud for every blow on a wall (_slam_wall moves them to it); the wake cut's roar (on the
-## echo bus) and its red fill light.
-func _build_devil_fx() -> void:
-	roar_player = AudioStreamPlayer.new()
-	roar_player.name = "DevilRoar"
-	var delivered := ResourceLoader.exists(ROAR_SFX)
-	roar_player.stream = load(ROAR_SFX if delivered else "res://assets/audio/sfx_devil_wakes.mp3")
-	roar_player.pitch_scale = 1.0 if delivered else 0.8  # stand-in: its waking growl, deeper
-	roar_player.bus = _echo_bus()
-	add_child(roar_player)
-	wake_light = OmniLight3D.new()
-	wake_light.light_color = Color(1.0, 0.25, 0.15)
-	wake_light.light_energy = 1.2
-	wake_light.omni_range = CELL_SIZE * 2.0
-	wake_light.visible = false
-	add_child(wake_light)
-	slam_player = AudioStreamPlayer3D.new()
-	slam_player.name = "WallSlam"
-	slam_player.bus = Settings.SFX_BUS
-	add_child(slam_player)
-	slam_light = OmniLight3D.new()
-	slam_light.light_color = Color(1.0, 0.12, 0.05)
-	slam_light.light_energy = 0.0
-	slam_light.omni_range = CELL_SIZE * 1.4
-	add_child(slam_light)
-	slam_dust = CPUParticles3D.new()
-	slam_dust.emitting = false
-	slam_dust.one_shot = true
-	slam_dust.explosiveness = 0.85
-	slam_dust.amount = 48
-	slam_dust.lifetime = 1.6
-	slam_dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	slam_dust.spread = 35.0
-	slam_dust.gravity = Vector3(0, -3.0, 0)
-	slam_dust.scale_amount_min = 0.4
-	slam_dust.scale_amount_max = 1.2
-	var grain := SphereMesh.new()  # lit grit: flat unshaded squares read as confetti in the red world
-	grain.radius = 0.015
-	grain.height = 0.03
-	grain.radial_segments = 4
-	grain.rings = 2
-	var grit := StandardMaterial3D.new()
-	grit.albedo_color = Color(0.42, 0.4, 0.38)
-	grit.roughness = 1.0
-	grain.material = grit
-	slam_dust.mesh = grain
-	add_child(slam_dust)
-
-func _build_maze() -> void:
-	var span := layout.size * CELL_SIZE
-	var center := Vector3((layout.size - 1) * CELL_SIZE * 0.5, 0, (layout.size - 1) * CELL_SIZE * 0.5)
-	var floor_body := StaticBody3D.new()
-	floor_body.position = center + Vector3(0, -0.08, 0)
-	floor_material = StandardMaterial3D.new()
-	floor_material.albedo_color = Color(0.025, 0.035, 0.05)
-	floor_material.roughness = 0.9
-	# One tile per cell so trap cells are real holes (TrapPit fills them). Collision stays one slab:
-	# the grid decides who falls, not physics.
-	var tile_mesh := BoxMesh.new()
-	tile_mesh.size = Vector3(CELL_SIZE, 0.15, CELL_SIZE)
-	tile_mesh.material = floor_material
-	var tiles := MultiMesh.new()
-	tiles.transform_format = MultiMesh.TRANSFORM_3D
-	tiles.mesh = tile_mesh
-	tiles.instance_count = layout.size * layout.size - traps.cells.size()
-	var tile := 0
-	for row in layout.size:
-		for col in layout.size:
-			if traps.cells.has(Vector2i(col, row)):
-				continue
-			tiles.set_instance_transform(tile, Transform3D(Basis(), cell_to_world(Vector2i(col, row)) + Vector3(0, -0.08, 0)))
-			tile += 1
-	var floor_tiles := MultiMeshInstance3D.new()
-	floor_tiles.name = "FloorTiles"
-	floor_tiles.multimesh = tiles
-	add_child(floor_tiles)
-	var floor_collision := CollisionShape3D.new()
-	var floor_shape := BoxShape3D.new()
-	floor_shape.size = Vector3(span, 0.15, span)
-	floor_collision.shape = floor_shape
-	floor_body.add_child(floor_collision)
-	add_child(floor_body)
-
-	var ceiling := MeshInstance3D.new()
-	var ceiling_mesh := BoxMesh.new()
-	ceiling_mesh.size = Vector3(span, 0.18, span)
-	ceiling.mesh = ceiling_mesh
-	ceiling.position = center + Vector3(0, CEILING_HEIGHT, 0)
-	ceiling_material = StandardMaterial3D.new()
-	ceiling_material.albedo_color = Color(0.008, 0.012, 0.02)
-	ceiling_material.roughness = 1.0
-	ceiling.material_override = ceiling_material
-	add_child(ceiling)
-
-	trim_material = _trim_material()
-	if Art.dress(trim_material, "wall_trim", TRIM_TILE):
-		trim_material.albedo_color = Color(0.8, 0.78, 0.76)
-		trim_material.emission_energy_multiplier = 0.35
-	light_material = _light_material()
-	accent_material = _floor_accent_material()
-	var shared: Array[Vector2i] = []
-	var wake_only: Array[Vector2i] = []
-	var nightmare_only: Array[Vector2i] = []
-	var light_cells: Array[Vector2i] = []
-	var accent_cells: Array[Vector2i] = []
-	for y in layout.size:
-		for x in layout.size:
-			var cell := Vector2i(x, y)
-			var wake_wall := not layout.is_open(WAKE, cell)
-			var nightmare_wall := not layout.is_open(NIGHTMARE, cell)
-			if wake_wall and nightmare_wall:
-				shared.append(cell)
-			elif wake_wall:
-				wake_only.append(cell)
-			elif nightmare_wall:
-				nightmare_only.append(cell)
-			else:
-				var mark := landmarks.at(cell)
-				if (x + y) % world_light_spacing == 0 and (mark < 0 or not landmarks.lit(mark)):
-					light_cells.append(cell)
-				if (x + y) % 2 == 0:
-					accent_cells.append(cell)
-	shared_wall_material = _wall_material()
-	_build_wall_set("SharedWalls", shared, LAYER_SHARED, shared_wall_material)
-	var wake_material := _wall_material()
-	_dress(wake_material, "wall", WAKE)
-	wake_walls = _build_wall_set("WakeWalls", wake_only, LAYER_WAKE, wake_material)
-	var nightmare_material := _wall_material()
-	_dress(nightmare_material, "wall", NIGHTMARE)
-	nightmare_walls = _build_wall_set("NightmareWalls", nightmare_only, LAYER_NIGHTMARE, nightmare_material)
-
-	var lamp := Art.model("ceiling_lamp")
-	var bulb_y := CEILING_HEIGHT - 0.12
-	if lamp != null:
-		bulb_y = CEILING_HEIGHT - LAMP_BULB_DROP
-		_build_lamps(lamp, light_cells)
-	else:
-		var fixture_mesh := BoxMesh.new()
-		fixture_mesh.size = Vector3(0.5, 0.05, 0.5)
-		add_child(_multimesh(fixture_mesh, light_material, light_cells, CEILING_HEIGHT - 0.12))
-	for cell in light_cells:
-		if light_energy <= 0.0:
-			break  # Blackout: the fixtures hang dead
-		var light := OmniLight3D.new()
-		light.light_energy = light_energy
-		light.omni_range = 4.5
-		light.shadow_enabled = world_light_shadows
-		light.position = cell_to_world(cell) + Vector3(0, bulb_y, 0)
-		add_child(light)
-		world_lights.append(light)
-
-	if Art.tex(Art.WORLD + "wake_floor_albedo.jpg") == null:  # the neon strips belong to the plain floor
-		var accent_mesh := BoxMesh.new()
-		accent_mesh.size = Vector3(CELL_SIZE * 0.72, 0.012, 0.04)
-		add_child(_multimesh(accent_mesh, accent_material, accent_cells, 0.015))
-
-## The delivered ceiling lamp on every light cell (one draw call), with a bulb glowing in the world's colour in each cage.
-func _build_lamps(scene: PackedScene, cells: Array[Vector2i]) -> void:
-	var lamp_mesh := _first_mesh(scene)
-	var lamps := _multimesh(lamp_mesh, null, cells, CEILING_HEIGHT - 0.09 - lamp_mesh.get_aabb().end.y)
-	lamps.name = "Lamps"
-	# Up against the ceiling their shadows don't show, and a multimesh spans the maze: every lamp would be drawn again
-	# in the flashlight's shadow pass.
-	lamps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(lamps)
-	var bulb := SphereMesh.new()
-	bulb.radius = LAMP_BULB_RADIUS
-	bulb.height = LAMP_BULB_RADIUS * 2.0
-	bulb.radial_segments = 12  # a 6 cm bulb: the default sphere is 4,224 triangles, times every lamp (a phone's budget)
-	bulb.rings = 6
-	var bulbs := _multimesh(bulb, light_material, cells, CEILING_HEIGHT - LAMP_BULB_DROP)
-	bulbs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(bulbs)
-
-func _first_mesh(scene: PackedScene) -> Mesh:
-	var model := scene.instantiate()
-	var mesh := (model.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh
-	model.free()
-	return mesh
-
-## `material` wears `surface`'s delivered textures for world `look`, tinted for it (Art.dress); without them it keeps
-## its plain colour.
-func _dress(material: StandardMaterial3D, surface: String, look: int) -> void:
-	if Art.dress(material, SURFACE_WORLDS[look] + "_" + surface, Vector3.ONE * CELL_SIZE):
-		var tint := SURFACE_TINTS[look].darkened(CEILING_DARKEN if surface == "ceiling" else 0.0)
-		material.albedo_color = _act_tint(tint) if look == WAKE else tint
-
-## One world's walls: one static body (shared box shape per cell) + 3 multimeshes = 3 draw calls.
-func _build_wall_set(set_name: String, cells: Array[Vector2i], layer: int, material: StandardMaterial3D) -> Node3D:
-	var body := StaticBody3D.new()
-	body.name = set_name
-	body.collision_layer = layer
-	body.collision_mask = 0
-	add_child(body)
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(CELL_SIZE, WALL_HEIGHT, CELL_SIZE)
-	for cell in cells:
-		var collision := CollisionShape3D.new()
-		collision.shape = shape
-		collision.position = cell_to_world(cell) + Vector3(0, WALL_HEIGHT * 0.5, 0)
-		body.add_child(collision)
-	var wall_mesh := BoxMesh.new()
-	wall_mesh.size = shape.size
-	var top_mesh := BoxMesh.new()
-	top_mesh.size = Vector3(CELL_SIZE + 0.03, WALL_TRIM_HEIGHT, CELL_SIZE + 0.03)
-	var base_mesh := BoxMesh.new()
-	base_mesh.size = Vector3(CELL_SIZE + 0.04, 0.08, CELL_SIZE + 0.04)
-	body.add_child(_multimesh(wall_mesh, material, cells, WALL_HEIGHT * 0.5))
-	body.add_child(_multimesh(top_mesh, trim_material, cells, WALL_HEIGHT - WALL_TRIM_HEIGHT * 0.5))
-	body.add_child(_multimesh(base_mesh, trim_material, cells, 0.04))
-	return body
-
-func _multimesh(mesh: Mesh, material: Material, cells: Array[Vector2i], height: float) -> MultiMeshInstance3D:
-	var multimesh := MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.mesh = mesh
-	multimesh.instance_count = cells.size()
-	for i in cells.size():
-		multimesh.set_instance_transform(i, Transform3D(Basis(), cell_to_world(cells[i]) + Vector3(0, height, 0)))
-	var instance := MultiMeshInstance3D.new()
-	instance.multimesh = multimesh
-	instance.material_override = material
-	return instance
-
-func _wall_material() -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = _act_tint(Color(0.038, 0.055, 0.08))
-	material.metallic = 0.18
-	material.roughness = 0.82
-	return material
-
-func _trim_material() -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.08, 0.2, 0.28)
-	material.emission_enabled = true
-	material.emission_energy_multiplier = 1.5
-	material.metallic = 0.4
-	material.roughness = 0.4
-	return material
-
-func _light_material() -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.2, 0.65, 1.0)
-	material.emission_enabled = true
-	material.emission_energy_multiplier = 4.0
-	return material
-
-func _floor_accent_material() -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.05, 0.18, 0.24)
-	material.emission_enabled = true
-	material.emission_energy_multiplier = 1.2
-	return material
-
-func _build_player() -> void:
-	player = CharacterBody3D.new()
-	player.name = "Player"
-	player.position = cell_to_world(player_cell) + Vector3(0, PLAYER_HEIGHT, 0)
-	# Face down the first open corridor, not into the spawn corner's wall.
-	for d in FloorLayout.DIRS:
-		if layout.is_open(WAKE, player_cell + d):
-			yaw = atan2(-float(d.x), -float(d.y))
-			break
-	player.rotation.y = yaw
-	player.floor_snap_length = 0.2
-	add_child(player)
-	var collision := CollisionShape3D.new()
-	var capsule := CapsuleShape3D.new()
-	capsule.radius = PLAYER_RADIUS
-	capsule.height = 1.6
-	collision.shape = capsule
-	collision.position.y = -0.8
-	player.add_child(collision)
-
-	player_mesh = player_model.instantiate()
-	player_mesh.name = "CharacterMesh"
-	# body_base.glb faces +X; turn it to face -Z.
-	player_mesh.rotation_degrees.y = PLAYER_MESH_YAW
-	ModelFit.fit_height(player_mesh, WALL_HEIGHT * PLAYER_HEIGHT_RATIO, PLAYER_MESH_Y)
-	player.add_child(player_mesh)
-	player_rig = DevilRig.new(player_mesh, false)
-	player_rig.unstick_hands()
-	player_rig.walk_pace = feel.walk_speed
-	player_rig.sprint_pace = feel.walk_speed * feel.sprint_multiplier
-	for part: MeshInstance3D in player_mesh.find_children("*", "MeshInstance3D", true, false):
-		part.layers = PLAYER_LAYER
-
-	camera_pivot = Node3D.new()
-	camera_pivot.position.y = EYE_HEIGHT
-	player.add_child(camera_pivot)
-	camera = Camera3D.new()
-	camera.current = true
-	camera.cull_mask &= ~PLAYER_LAYER  # never the inside of your own head
-	camera.fov = feel.base_fov
-	camera_pivot.add_child(camera)
-	box_hands = BoxHands.new()
-	box_hands.name = "BoxHands"
-	add_child(box_hands)
-	box_hands.build(HANDS_LAYER)
-	flashlight = SpotLight3D.new()
-	flashlight.name = "Flashlight"
-	flashlight.light_color = MetaState.light_color()
-	flashlight.light_energy = feel.flashlight_energy * beam_energy
-	flashlight.spot_range = feel.flashlight_range * beam_range
-	flashlight.spot_angle = feel.flashlight_angle * beam_angle
-	flashlight.shadow_enabled = true
-	flashlight.shadow_bias = FLASHLIGHT_SHADOW_BIAS.x
-	flashlight.shadow_normal_bias = FLASHLIGHT_SHADOW_BIAS.y
-	camera.add_child(flashlight)
-
-	footstep_player = AudioStreamPlayer.new()
-	footstep_player.name = "Footsteps"
-	footstep_player.bus = Settings.SFX_BUS
-	footstep_player.stream = _build_footstep_stream()
-	footstep_player.max_polyphony = 2
-	player.add_child(footstep_player)
-
-func _build_goal() -> void:
-	goal = Node3D.new()
-	goal.name = "ExitPortal"
-	goal.position = cell_to_world(layout.exit)
-	add_child(goal)
-
-	var circle := Art.decal(Art.DECALS + "exit_circle.png", EXIT_DECAL_SIZE, Color.WHITE, true)
-	if circle != null:
-		exit_decal = true
-		circle.name = "ExitCircle"
-		circle.position.y = 0.02
-		goal.add_child(circle)
-		goal_material = circle.material_override
-	else:
-		var base := MeshInstance3D.new()
-		var base_mesh := CylinderMesh.new()
-		base_mesh.top_radius = 0.72
-		base_mesh.bottom_radius = 0.72
-		base_mesh.height = 0.08
-		base.mesh = base_mesh
-		base.position.y = 0.06
-		goal.add_child(base)
-		goal_material = StandardMaterial3D.new()
-		goal_material.emission_enabled = true
-		goal_material.emission_energy_multiplier = 3.0
-		base.material_override = goal_material
-
-	# The exit is a treasure chest on the glowing disc, its locks facing the way in.
-	chest = TreasureChest.new()
-	chest.name = "TreasureChest"
-	goal.add_child(chest)
-	chest.build(LAYER_SHARED, layout.sigils.size())
-	for d in FloorLayout.DIRS:
-		if layout.is_open(FloorLayout.ANY, layout.exit + d):
-			chest.rotation.y = atan2(float(d.x), float(d.y))
-			break
-	var arch := Art.model("gate_arch") if rule.is_gate else null
-	if arch != null:
-		# The Gate itself, closed, at the back of the exit cell behind the chest (floor 10 only).
-		var gate := arch.instantiate() as Node3D
-		gate.name = "GateArch"
-		gate.rotation.y = chest.rotation.y
-		var depth := ModelFit.mesh_bounds(gate).size.z
-		gate.position = -Vector3(sin(chest.rotation.y), 0, cos(chest.rotation.y)) * (CELL_SIZE - depth) * 0.5
-		goal.add_child(gate)
-	chest.key_turned.connect(_on_key_turned)
-	chest.opened.connect(_on_chest_opened)
-
-	goal_light = OmniLight3D.new()
-	goal_light.omni_range = 4.0
-	goal.add_child(goal_light)
-	_set_exit_look()
-
-## Locked: dim and red. Open (all keys): bright green.
-func _set_exit_look() -> void:
-	var color := Color(0.1, 1.0, 0.45) if exit_open else Color(0.35, 0.05, 0.08)
-	goal_material.albedo_color = Color(color * (1.6 if exit_open else 2.2), 1.0) if exit_decal else color
-	goal_material.emission = color * (0.65 if exit_open else 0.3)
-	goal_light.light_color = color
-	goal_light.light_energy = 2.5 if exit_open else 0.6
-
-## Chests down dead ends (Vault, Greed: plans/06 B3), each a real detour off the route, glowing faintly.
-func _build_detour_chests() -> void:
-	var taken: Array[Vector2i] = [layout.devil_spawn]
-	taken.append_array(layout.boxes)
-	taken.append_array(circles.cells)
-	taken.append_array(traps.cells)
-	for cell in layout.detours(roundi(RunState.mod("chests", 0.0)), taken, traps.cells):
-		var box := TreasureChest.new()
-		box.name = "DetourChest"
-		box.position = cell_to_world(cell)
-		add_child(box)
-		box.build(LAYER_SHARED, 0, DETOUR_CHEST_GLOW)
-		for d in FloorLayout.DIRS:
-			if layout.is_open(FloorLayout.ANY, cell + d):
-				box.rotation.y = atan2(float(d.x), float(d.y))
-		bonus_chests[cell] = box
-
-## The Sanctuary's altar (delivered model) down a dead end, facing the way in, lit soft blue. Solid: you walk round it.
-func _build_altar() -> void:
-	var altar_scene := Art.model("sanctuary_altar") if rule.is_sanctuary else null
-	if altar_scene == null:
-		return
-	var taken: Array[Vector2i] = [layout.devil_spawn, layout.spawn, layout.exit]
-	taken.append_array(layout.boxes)
-	taken.append_array(circles.cells)
-	taken.append_array(traps.cells)
-	taken.append_array(bonus_chests.keys())
-	var spots := layout.detours(1, taken, traps.cells)
-	if spots.is_empty():
-		return
-	var altar := Node3D.new()
-	altar.name = "Altar"
-	altar.position = cell_to_world(spots[0])
-	add_child(altar)
-	for d in FloorLayout.DIRS:
-		if layout.is_open(FloorLayout.ANY, spots[0] + d):
-			altar.rotation.y = atan2(float(d.x), float(d.y))
-	altar.add_child(altar_scene.instantiate())
-	var body := StaticBody3D.new()
-	body.collision_layer = LAYER_SHARED
-	body.collision_mask = 0
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = ALTAR_SIZE
-	shape.shape = box
-	shape.position.y = ALTAR_SIZE.y * 0.5
-	body.add_child(shape)
-	altar.add_child(body)
-	var light := OmniLight3D.new()
-	light.light_color = ALTAR_LIGHT
-	light.light_energy = 1.2
-	light.omni_range = 3.5
-	light.position = Vector3(0, ALTAR_SIZE.y + 0.4, 0.4)
-	altar.add_child(light)
-
-## NIGHTMARE set dressing (delivered decals): blood on a few floors, claw marks on a few walls, the same for a floor
-## seed. Shown only in NIGHTMARE (_apply_world).
-func _build_dressing() -> void:
-	dressing = Node3D.new()
-	dressing.name = "Dressing"
-	add_child(dressing)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([seed_value, "dressing"])
-	var floors: Array[Vector2i] = []
-	for y in layout.size:
-		for x in layout.size:
-			var cell := Vector2i(x, y)
-			if layout.is_open(NIGHTMARE, cell) and not traps.cells.has(cell) and not circles.cells.has(cell) \
-					and cell != layout.exit and not layout.boxes.has(cell):
-				floors.append(cell)
-	for i in BLOOD_DECALS:
-		var blood := Art.decal(Art.DECALS + "decal_blood.png", rng.randf_range(1.0, 1.7), Color.WHITE, false)
-		if blood == null or floors.is_empty():
-			break
-		blood.position = cell_to_world(floors[rng.randi() % floors.size()]) + Vector3(rng.randf_range(-0.5, 0.5), 0.012, rng.randf_range(-0.5, 0.5))
-		blood.rotation.y = rng.randf() * TAU
-		dressing.add_child(blood)
-	for i in SCRATCH_DECALS + HANDPRINT_DECALS:
-		var art := "decal_scratches.png" if i < SCRATCH_DECALS else "decal_handprint.png"
-		var scratch := Art.decal(Art.DECALS + art, rng.randf_range(0.9, 1.4) if i < SCRATCH_DECALS else rng.randf_range(0.45, 0.65), Color(1, 1, 1, 0.85), false)
-		if scratch == null or floors.is_empty():
-			continue
-		var cell := floors[rng.randi() % floors.size()]
-		var walls: Array[Vector2i] = []
-		for d in FloorLayout.DIRS:
-			if not layout.is_open(NIGHTMARE, cell + d):
-				walls.append(d)
-		if walls.is_empty():
-			scratch.free()
-			continue
-		var d: Vector2i = walls[rng.randi() % walls.size()]
-		scratch.rotation = Vector3(PI * 0.5, atan2(-float(d.x), -float(d.y)), 0)
-		scratch.position = cell_to_world(cell) + Vector3(d.x, 0, d.y) * (CELL_SIZE * 0.5 - 0.015) + Vector3(0, rng.randf_range(0.9, 1.6), 0)
-		dressing.add_child(scratch)
-
-## Landmarks (plans/07), the same in both worlds: a coloured or flickering lamp (seen from afar), a glyph painted on a
-## wall, a statue with a candle, a debris pile. Delivered art replaces each stand-in (assets/ASSET_PROMPTS.md §3b).
-func _build_landmarks() -> void:
-	var root := Node3D.new()
-	root.name = "Landmarks"
-	add_child(root)
-	var lamp_scene := Art.model("ceiling_lamp")
-	var lamp_mesh := _first_mesh(lamp_scene) if lamp_scene != null else null
-	for i in landmarks.cells.size():
-		var at := cell_to_world(landmarks.cells[i])
-		var side := landmarks.sides[i]
-		var corner := side + Vector2i(side.y, side.x) if side != Vector2i.ZERO else Vector2i(1, 1)
-		var spot := at + Vector3(corner.x, 0, corner.y) * LANDMARK_CORNER
-		var facing := atan2(-float(corner.x), -float(corner.y))
-		match landmarks.kinds[i]:
-			Landmarks.Kind.LAMP, Landmarks.Kind.FLICKER:
-				var glow := _glow_material(landmarks.color(i))
-				var fixture := MeshInstance3D.new()
-				if lamp_mesh != null:
-					fixture.mesh = lamp_mesh
-					fixture.position = at + Vector3(0, CEILING_HEIGHT - 0.09 - lamp_mesh.get_aabb().end.y, 0)
-				else:
-					var box := BoxMesh.new()
-					box.size = Vector3(0.5, 0.05, 0.5)
-					fixture.mesh = box
-					fixture.material_override = glow
-					fixture.position = at + Vector3(0, CEILING_HEIGHT - 0.12, 0)
-				root.add_child(fixture)
-				var bulb := MeshInstance3D.new()
-				var sphere := SphereMesh.new()
-				sphere.radius = LAMP_BULB_RADIUS * 1.6
-				sphere.height = sphere.radius * 2.0
-				sphere.radial_segments = 12  # as the ceiling bulbs (_build_lamps)
-				sphere.rings = 6
-				bulb.mesh = sphere
-				bulb.material_override = glow
-				bulb.position = at + Vector3(0, CEILING_HEIGHT - LAMP_BULB_DROP, 0)
-				root.add_child(bulb)
-				var halo := MeshInstance3D.new()
-				var quad := QuadMesh.new()
-				quad.size = Vector2.ONE * LANDMARK_HALO
-				halo.mesh = quad
-				halo.material_override = _halo_material(landmarks.color(i))
-				halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				halo.position = at + Vector3(0, minf(bulb.position.y, CEILING_HEIGHT - LANDMARK_HALO * 0.5), 0)
-				root.add_child(halo)
-				var light := _landmark_light(root, bulb.position, landmarks.color(i), LANDMARK_LIGHT.x, LANDMARK_LIGHT.y)
-				if landmarks.kinds[i] == Landmarks.Kind.FLICKER:
-					flicker_light = light
-					flicker_bulb = glow
-					flicker_halo = halo
-			Landmarks.Kind.GLYPH:
-				var number := landmarks.variants[i] + 1
-				var paint: Node3D = Art.decal(Art.DECALS + "glyph_%d.png" % number, LANDMARK_GLYPH_SIZE, Color.WHITE, false)
-				if paint != null:
-					paint.rotation = Vector3(PI * 0.5, atan2(-float(side.x), -float(side.y)), 0)
-				else:
-					var label := Label3D.new()
-					label.text = Landmarks.GLYPHS[landmarks.variants[i]]
-					label.font = DeathScreen.ui_font()
-					label.font_size = 160
-					label.pixel_size = LANDMARK_GLYPH_SIZE / 160.0
-					label.modulate = LANDMARK_GLYPH_COLOR
-					label.outline_size = 0
-					label.rotation.y = atan2(-float(side.x), -float(side.y))
-					paint = label
-				paint.position = at + Vector3(side.x, 0, side.y) * (CELL_SIZE * 0.5 - 0.02) + Vector3(0, LANDMARK_GLYPH_Y, 0)
-				root.add_child(paint)
-			Landmarks.Kind.STATUE:
-				var statue := _landmark_prop(root, "landmark_statue", LANDMARK_STATUE_HEIGHT, spot, facing)
-				if statue.get_child_count() == 1:  # stand-in: a hooded figure on a plinth
-					var stone := StandardMaterial3D.new()
-					stone.albedo_color = Color(0.3, 0.3, 0.32)
-					stone.roughness = 1.0
-					_stand_in(statue, BoxMesh.new(), Vector3(0.55, 0.35, 0.55), Vector3(0, 0.175, 0), stone)
-					_stand_in(statue, CapsuleMesh.new(), Vector3(0.42, 1.3, 0.42), Vector3(0, 1.0, 0), stone)
-					_stand_in(statue, SphereMesh.new(), Vector3(0.3, 0.34, 0.3), Vector3(0, 1.78, 0.02), stone)
-				var flame := MeshInstance3D.new()
-				var drop := SphereMesh.new()
-				drop.radius = 0.03
-				drop.height = 0.08
-				drop.radial_segments = 8
-				drop.rings = 4
-				flame.mesh = drop
-				flame.material_override = _glow_material(LANDMARK_CANDLE)
-				flame.position = spot + Vector3(-corner.x, 0, -corner.y) * 0.35 + Vector3(0, 0.12, 0)
-				root.add_child(flame)
-				_landmark_light(root, flame.position + Vector3(0, 0.2, 0), LANDMARK_CANDLE, 0.9, 3.2)
-			Landmarks.Kind.DEBRIS:
-				var pile := _landmark_prop(root, "landmark_debris", LANDMARK_DEBRIS_HEIGHT, spot, facing)
-				if pile.get_child_count() == 1:  # stand-in: broken crates and a plank
-					var wood := StandardMaterial3D.new()
-					wood.albedo_color = Color(0.36, 0.25, 0.16)
-					wood.roughness = 0.95
-					var crate := _stand_in(pile, BoxMesh.new(), Vector3(0.7, 0.45, 0.55), Vector3(0, 0.225, 0), wood)
-					crate.rotation.y = 0.3
-					var top := _stand_in(pile, BoxMesh.new(), Vector3(0.45, 0.35, 0.4), Vector3(0.05, 0.62, 0.05), wood)
-					top.rotation.y = -0.5
-					var plank := _stand_in(pile, BoxMesh.new(), Vector3(1.1, 0.06, 0.2), Vector3(-0.2, 0.4, -0.25), wood)
-					plank.rotation = Vector3(0, 0.9, 0.6)
-
-## An unshaded material glowing `color` (landmark bulbs, the candle flame).
-func _glow_material(color: Color) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = color
-	return material
-
-## A soft camera-facing glow (additive, radial falloff drawn in code) in `color`.
-func _halo_material(color: Color) -> StandardMaterial3D:
-	var falloff := GradientTexture2D.new()
-	falloff.fill = GradientTexture2D.FILL_RADIAL
-	falloff.fill_from = Vector2(0.5, 0.5)
-	falloff.fill_to = Vector2(0.5, 0.0)
-	falloff.gradient = Gradient.new()
-	falloff.gradient.set_color(0, Color.WHITE)
-	falloff.gradient.set_color(1, Color(1, 1, 1, 0))
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	material.albedo_texture = falloff
-	material.albedo_color = Color(color, 0.7)
-	return material
-
-func _landmark_light(parent: Node3D, at: Vector3, color: Color, energy: float, reach: float) -> OmniLight3D:
-	var light := OmniLight3D.new()
-	light.light_color = color
-	light.light_energy = energy
-	light.omni_range = reach
-	light.position = at
-	parent.add_child(light)
-	return light
-
-## A solid prop in a cell corner, facing the cell centre: the delivered `model_name` fitted to `height`, or an empty
-## pivot (only its collision child) for the caller to fill with a stand-in.
-func _landmark_prop(parent: Node3D, model_name: String, height: float, at: Vector3, facing: float) -> Node3D:
-	var pivot := Node3D.new()
-	pivot.position = at
-	pivot.rotation.y = facing
-	parent.add_child(pivot)
-	var body := StaticBody3D.new()
-	body.collision_layer = LAYER_SHARED
-	body.collision_mask = 0
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(0.6, height, 0.6)
-	shape.shape = box
-	shape.position.y = height * 0.5
-	body.add_child(shape)
-	pivot.add_child(body)
-	var scene := Art.model(model_name)
-	if scene != null:
-		var model := scene.instantiate() as Node3D
-		pivot.add_child(model)
-		ModelFit.fit_height(model, height, 0.0)
-	return pivot
-
-func _stand_in(parent: Node3D, mesh: PrimitiveMesh, size: Vector3, at: Vector3, material: Material) -> MeshInstance3D:
-	if mesh is BoxMesh:
-		(mesh as BoxMesh).size = size
-	elif mesh is CapsuleMesh:
-		(mesh as CapsuleMesh).radius = size.x * 0.5
-		(mesh as CapsuleMesh).height = size.y
-	elif mesh is SphereMesh:
-		(mesh as SphereMesh).radius = size.x * 0.5
-		(mesh as SphereMesh).height = size.y
-	var part := MeshInstance3D.new()
-	part.mesh = mesh
-	part.material_override = material
-	part.position = at
-	parent.add_child(part)
-	return part
-
-## The flickering landmark lamp drops out twice per LANDMARK_FLICKER_BEAT, so it reads from down a corridor.
-func _flicker_landmark() -> void:
-	if flicker_light == null:
-		return
-	var beat := fmod(Time.get_ticks_msec() * 0.001, LANDMARK_FLICKER_BEAT)
-	var on := 0.08 if beat < 0.09 or (beat > 0.22 and beat < 0.3) else 1.0
-	flicker_light.light_energy = LANDMARK_LIGHT.x * on
-	flicker_bulb.albedo_color = flicker_light.light_color.darkened(1.0 - on)
-	flicker_halo.visible = on > 0.5
-
-## A box per layout.boxes cell, against a wall and facing into the cell: the back wall of a dead end (so it faces the
-## way in), else a wall across from a way in, else any wall (a box on the route never blocks it). The keys (the
-## sigils' rules, the key art, glowing in the colour of their world) wait hidden inside theirs until the lid comes
-## up; with the Locksmith omen their boxes glint.
-func _build_boxes() -> void:
-	var glint := RunState.mod("key_glow", 1.0) > 1.0
-	for i in layout.boxes.size():
-		var cell := layout.boxes[i]
-		var key := layout.sigils.find(cell)
-		var back := Vector2i.ZERO
-		for d in FloorLayout.DIRS:
-			if not layout.is_open(FloorLayout.ANY, cell + d) and (back == Vector2i.ZERO or layout.is_open(FloorLayout.ANY, cell - d)):
-				back = d
-		var box := KeyBox.new()
-		box.name = "KeyBox%d" % i
-		box.position = cell_to_world(cell) + Vector3(back.x, 0, back.y) * (CELL_SIZE * 0.5 - KeyBox.DEPTH * 0.5 - BOX_WALL_GAP)
-		box.rotation.y = atan2(float(-back.x), float(-back.y))
-		add_child(box)
-		box.build(LAYER_SHARED, SIGIL_COLORS[layout.sigil_worlds[key]] if key >= 0 and glint else Color(0, 0, 0, 0))
-		box.opened.connect(_reveal_box.bind(i))
-		box_nodes.append(box)
-		box_opened.append(false)
-	for i in layout.sigils.size():
-		var key := KeyPickup.new()
-		key.name = "Key%d" % i
-		key.visible = false
-		var box := box_nodes[layout.boxes.find(layout.sigils[i])]
-		key.position = Vector3(0, box.top + 0.15, 0)
-		key.scale = Vector3.ONE * BOX_KEY_SCALE
-		box.add_child(key)
-		key.build(SIGIL_COLORS[layout.sigil_worlds[i]], i * 1.3, RunState.mod("key_glow", 1.0))
-		sigil_nodes.append(key)
-		sigil_collected.append(false)
-
-## A blue floor ring per circle; its glow is the drain meter.
-func _build_circles() -> void:
-	var ring_mesh := TorusMesh.new()
-	ring_mesh.inner_radius = 0.8
-	ring_mesh.outer_radius = 0.95
-	for cell in circles.cells:
-		var ring := Art.decal(Art.DECALS + "safe_circle.png", CIRCLE_DECAL_SIZE, CIRCLE_COLOR, true)
-		var material: StandardMaterial3D
-		if ring != null:
-			circle_decals = true
-			material = ring.material_override
-			ring.position = cell_to_world(cell) + Vector3(0, 0.025, 0)
-		else:
-			material = StandardMaterial3D.new()
-			material.albedo_color = Color(0.2, 0.55, 1.0)
-			material.emission_enabled = true
-			material.emission = Color(0.25, 0.6, 1.0)
-			ring = MeshInstance3D.new()
-			ring.mesh = ring_mesh
-			ring.scale = Vector3(1.0, 0.15, 1.0)
-			ring.position = cell_to_world(cell) + Vector3(0, 0.03, 0)
-			ring.material_override = material
-		ring.name = "SafeCircle%d" % circle_materials.size()
-		add_child(ring)
-		var light := OmniLight3D.new()
-		light.light_color = Color(0.3, 0.6, 1.0)
-		light.omni_range = 2.5
-		light.position = ring.position + Vector3(0, 0.6, 0)
-		add_child(light)
-		circle_materials.append(material)
-		circle_lights.append(light)
-	_refresh_circles()
-
-## Cracked floors: stone plates over a shaft (TrapPit). Seams glow faintly (cue strength) while hidden.
-func _build_traps() -> void:
-	var shaft_material := StandardMaterial3D.new()
-	shaft_material.albedo_color = Color(0.05, 0.04, 0.04)
-	shaft_material.roughness = 1.0
-	var dust_mesh: Mesh
-	var puff := Art.fx_material(Art.Fx.SMOKE, Color(0.42, 0.37, 0.33, 0.85), false)
-	if puff != null:
-		dust_mesh = QuadMesh.new()
-		(dust_mesh as QuadMesh).size = Vector2.ONE * 0.45
-		dust_mesh.material = puff
-	else:
-		dust_mesh = BoxMesh.new()
-		(dust_mesh as BoxMesh).size = Vector3.ONE * 0.035
-		var dust_material := StandardMaterial3D.new()
-		dust_material.albedo_color = Color(0.32, 0.28, 0.24)
-		dust_mesh.material = dust_material
-	for cell in traps.cells:
-		var pit := TrapPit.new()
-		pit.name = "CrackedFloor"
-		pit.process_mode = Node.PROCESS_MODE_PAUSABLE
-		pit.cell_size = CELL_SIZE
-		pit.cue = trap_cue
-		pit.player = player
-		pit.position = cell_to_world(cell)
-		add_child(pit)
-		pit.build(cell, floor_material, shaft_material, dust_mesh)
-		trap_nodes.append(pit)
-	_refresh_traps()
-
-func _build_devil() -> void:
-	devil = Node3D.new()
-	devil.name = "Devil"
-	devil.position = _devil_world_position()
-	add_child(devil)
-
-	devil_mesh = DEVIL_MODEL.instantiate()
-	devil_mesh.name = "DevilMesh"
-	ModelFit.fit_height(devil_mesh, WALL_HEIGHT * DEVIL_HEIGHT_RATIO, -DEVIL_Y)
-	devil.add_child(devil_mesh)
-	devil_rig = DevilRig.new(devil_mesh)
-	# The devil model's chest is ~24 deg off +Z; square it up so it runs straight, not crabwise.
-	devil_mesh.rotation.y = -devil_rig.facing_yaw()
-	for part: MeshInstance3D in devil_mesh.find_children("*", "MeshInstance3D", true, false):
-		part.layers = DEVIL_LAYER  # the Devil Cam looks out of its eyes, not at its skull
-
-	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.02, 0.02)
-	light.light_energy = 1.2
-	light.omni_range = 3.0
-	devil.add_child(light)
-	if ghost_sight:
-		ghost_glow = MeshInstance3D.new()
-		ghost_glow.name = "GhostGlow"
-		var quad := QuadMesh.new()
-		quad.size = Vector2.ONE * GHOST_GLOW_SIZE
-		ghost_glow.mesh = quad
-		var glow := _halo_material(GHOST_GLOW_COLOR)
-		glow.no_depth_test = true  # through the walls
-		ghost_glow.material_override = glow
-		ghost_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ghost_glow.layers = DEVIL_LAYER  # never in its own eyes (the Devil Cams)
-		ghost_glow.position.y = WALL_HEIGHT * DEVIL_HEIGHT_RATIO * 0.6 - DEVIL_Y
-		ghost_glow.visible = false
-		devil.add_child(ghost_glow)
-
-## Ghost Sight: its glow shows through the walls while it hunts within GHOST_SIGHT_TILES of you.
-func _update_ghost_glow() -> void:
-	if ghost_glow != null:
-		ghost_glow.visible = devil_active and game_state == "playing" and _devil_distance() <= GHOST_SIGHT_TILES
-
-func _build_hud() -> void:
-	var hud := CanvasLayer.new()
-	hud.name = "HUD"
-	add_child(hud)
-	has_map = RunState.mod("minimap", 1.0) > 0.0
-	paper_map = PaperMap.new(_new_map(), feel.base_fov)
-	paper_map.name = "PaperMap"
-	hud.add_child(paper_map)
-	# The corners, the stick and the buttons stay clear of a phone's notch; full-screen overlays stay on the layer.
-	var safe := SafeArea.new()
-	safe.name = "Safe"
-	hud.add_child(safe)
-	_build_status(safe)
-	_build_devil_corner(safe)
-	stamina_bar = ProgressBar.new()  # bottom centre, only while you're short of breath
-	stamina_bar.name = "Stamina"
-	stamina_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stamina_bar.show_percentage = false
-	stamina_bar.max_value = 1.0
-	stamina_bar.step = 0.0
-	stamina_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	stamina_bar.offset_left = -90
-	stamina_bar.offset_right = 90
-	stamina_bar.offset_top = -48
-	stamina_bar.offset_bottom = -42
-	var track := StyleBoxFlat.new()
-	track.bg_color = Color(0, 0, 0, 0.5)
-	track.set_corner_radius_all(3)
-	var fill := track.duplicate() as StyleBoxFlat
-	fill.bg_color = MainMenu.BONE
-	stamina_bar.add_theme_stylebox_override("background", track)
-	stamina_bar.add_theme_stylebox_override("fill", fill)
-	stamina_bar.visible = false
-	safe.add_child(stamina_bar)
-	# Just under the centre while a closed box is in reach (_update_hud): the delivered icon, else the menu's chest.
-	open_prompt = _hud_image(hud, "OpenPrompt", _hud_art("icon_open.png", Art.cell(MainMenu.ART + "ui_icons.png", MainMenu.Icon.CHEST, MainMenu.ICON_CELL)))
-	open_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	open_prompt.offset_left = -22
-	open_prompt.offset_right = 22
-	open_prompt.offset_top = 40
-	open_prompt.offset_bottom = 84
-	open_prompt.visible = false
-	var smoke :=Art.tex(Art.HUD + "banner.png")
-	if smoke != null:
-		# Smoke behind the centre messages, multiplied in (its white vanishes); shown with a message.
-		banner = _hud_image(hud, "Banner", smoke)
-		var multiply := CanvasItemMaterial.new()
-		multiply.blend_mode = CanvasItemMaterial.BLEND_MODE_MUL
-		banner.material = multiply
-		banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-		banner.offset_left = -560
-		banner.offset_right = 560
-		banner.offset_top = 40
-		banner.offset_bottom = 260
-		banner.visible = false
-
-	title_art = _hud_image(hud, "Title", null)  # a message's picture title (_show_message), the words below it
-	title_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	title_art.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	title_art.offset_left = -TITLE_SIZE.x * 0.5
-	title_art.offset_right = TITLE_SIZE.x * 0.5
-	title_art.offset_top = 36
-	title_art.offset_bottom = 36 + TITLE_SIZE.y
-	title_art.visible = false
-
-	state_label = _hud_label(hud, "Message", 30, Control.PRESET_CENTER_TOP, HORIZONTAL_ALIGNMENT_CENTER)
-	state_label.offset_left = -560
-	state_label.offset_right = 560
-	state_label.offset_top = MESSAGE_TOP
-	state_label.add_theme_color_override("font_color", MESSAGE_COLOR)
-	state_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	state_label.add_theme_constant_override("outline_size", 8)
-
-	warning_label = _hud_label(hud, "FlippingTime", 44, Control.PRESET_CENTER, HORIZONTAL_ALIGNMENT_CENTER)
-	warning_label.offset_left = -400
-	warning_label.offset_right = 400
-	warning_label.offset_top = -120
-	warning_label.add_theme_color_override("font_color", Color(1.0, 0.2, 0.15))
-	warning_label.visible = false
-	var flip_title := Art.tex(Art.HUD + "title_flipping_time.png")
-	if flip_title != null:  # the words become a picture over the countdown, pulsing with it
-		var art := _plate_icon(flip_title, Vector2(440, 137))
-		art.position = Vector2(400 - 220, -137)
-		art.size = art.custom_minimum_size
-		warning_label.add_child(art)
-		warning_label.offset_top = 50  # the picture clears a titled centre message above it
-		warning_words = ""
-
-	if TouchControls.active():  # no keys to name on a phone: the stick and buttons instead
-		touch_controls = TouchControls.new()
-		touch_controls.name = "TouchControls"
-		touch_controls.open_icon = open_prompt.texture
-		touch_controls.runner = not RunState.is_versus() or Versus.i_run()
-		touch_controls.looked.connect(func(drag: Vector2) -> void:
-			_apply_look(-drag.x * TouchControls.LOOK_SPEED, -drag.y * TouchControls.LOOK_SPEED))
-		safe.add_child(touch_controls)
-		devil_corner.position.x += 84.0  # clear of the pause button
-	else:
-		_build_hints(safe)
-	if RunState.is_tutorial():
-		tutorial = Tutorial.new()
-		safe.add_child(tutorial)
-		tutorial.begin(self)
-
-	# The run's build: its omens, curse and descents (plans/06 P4).
-	omens_label = RichTextLabel.new()
-	omens_label.name = "Omens"
-	omens_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	omens_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	omens_label.offset_left = 330 if touch_controls != null else 24  # right of the stick
-	omens_label.offset_top = -80
-	omens_label.offset_bottom = -46
-	omens_label.add_theme_font_override("normal_font", DeathScreen.ui_font())
-	omens_label.add_theme_font_size_override("normal_font_size", 16)
-	omens_label.add_theme_color_override("default_color", OMEN_COLOR)
-	safe.add_child(omens_label)
-	var curse_icon := Art.tex(Art.HUD + "icon_curse.png")  # stands in for the word CURSED
-	for i in RunState.run_cards.size():
-		var id := RunState.run_cards[i]
-		if i > 0:
-			omens_label.add_text("   ")
-		var cursed := Cards.kind(id) == "curse"
-		var sigil := CardChoice.art(id) if Cards.kind(id) == "omen" else null
-		if sigil != null:
-			omens_label.add_image(sigil, 24, 24, OMEN_COLOR)
-			omens_label.add_text(" ")
-		elif cursed and curse_icon != null:
-			omens_label.add_image(curse_icon, 26, 26)
-			omens_label.add_text(" ")
-		omens_label.add_text(("CURSED: " if cursed and curse_icon == null else "") + Cards.find(id)["name"])
-
-	var dread := Art.tex(Art.HUD + "nightmare_overlay.png")
-	if dread != null:
-		nightmare_overlay = _hud_overlay(hud, "NightmareOverlay", dread)
-	var warning_art := Art.tex(Art.HUD + "flip_warning_overlay.png")
-	if warning_art != null:
-		warning_overlay = _hud_overlay(hud, "WarningOverlay", warning_art)
-
-	flash_rect = ColorRect.new()
-	flash_rect.name = "FlipFlash"
-	flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	flash_rect.color = Color(1, 1, 1, 0)
-	hud.add_child(flash_rect)
-
-	var overlays := CanvasLayer.new()
-	overlays.name = "Overlays"
-	overlays.layer = 10
-	add_child(overlays)
-	death_screen = DeathScreen.new()
-	death_screen.name = "DeathScreen"
-	death_screen.retry_pressed.connect(_restart_game)
-	death_screen.revive_pressed.connect(_revive)
-	overlays.add_child(death_screen)
-	card_choice = CardChoice.new()
-	card_choice.name = "CardChoice"
-	card_choice.picked.connect(_take_pick)
-	overlays.add_child(card_choice)
-	_build_pause_menu(overlays)
-
-## Esc: the floor stops under a dark veil with RESUME and QUIT TO MENU (Esc and Q do the same). Quitting banks nothing:
-## the floor replays when the run resumes.
-func _build_pause_menu(overlays: CanvasLayer) -> void:
-	var veil := ColorRect.new()
-	veil.name = "PauseMenu"
-	veil.color = Color(0.0, 0.0, 0.0, 0.72)
-	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
-	veil.visible = false
-	overlays.add_child(veil)
-	pause_menu = veil
-	var column := VBoxContainer.new()
-	column.set_anchors_preset(Control.PRESET_CENTER)
-	column.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	column.grow_vertical = Control.GROW_DIRECTION_BOTH
-	column.add_theme_constant_override("separation", 14)
-	veil.add_child(column)
-	var paused_art := Art.tex(Art.HUD + "title_paused.png") if not RunState.is_versus() else null
-	if paused_art != null:
-		column.add_child(_plate_icon(paused_art, Vector2(400, 136)))
-	else:
-		var title := Label.new()
-		title.text = "THE MATCH GOES ON" if RunState.is_versus() else "PAUSED"
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title.add_theme_font_override("font", DeathScreen.ui_font())
-		title.add_theme_font_size_override("font_size", 44)
-		title.add_theme_color_override("font_color", MainMenu.BONE)
-		column.add_child(title)
-	var quit := "LEAVE THE MATCH   [Q]" if RunState.is_versus() else "QUIT TO MENU   [Q]"
-	if RunState.is_tutorial():
-		quit = "SKIP THE TUTORIAL   [Q]"
-	var entries := [["Resume", "RESUME   [ESC]", _toggle_pause], ["Quit", quit, _to_menu]]
-	if TouchControls.active() and not RunState.is_versus():  # R twice's job, with no R key to press
-		entries.insert(1, ["Restart", "RUN IT AGAIN" if RunState.is_race() or RunState.is_tutorial() else "RESTART ACT %d" % rule.act, _restart_from_pause])
-	# The choices on a framed card (the UI kit's), RESUME the one lit in blood: what nearly everyone pauses for.
-	var card := PanelContainer.new()
-	card.name = "Card"
-	var style := MainMenu.card_style()
-	style.content_margin_left = 28
-	style.content_margin_right = 28
-	style.content_margin_top = 24
-	style.content_margin_bottom = 20
-	card.add_theme_stylebox_override("panel", style)
-	card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	column.add_child(card)
-	var choices := VBoxContainer.new()
-	choices.add_theme_constant_override("separation", 12)
-	card.add_child(choices)
-	for entry: Array in entries:
-		var button := Button.new()
-		button.name = entry[0]
-		button.text = TouchControls.keyless(entry[1])
-		button.custom_minimum_size.x = 340
-		button.add_theme_font_override("font", DeathScreen.ui_font())
-		button.add_theme_font_size_override("font_size", 21)
-		MainMenu.chip(button, entry[0] == "Resume")
-		button.mouse_entered.connect(button.grab_focus)  # one highlight for the pointer and the keys
-		button.pressed.connect(entry[2])
-		choices.add_child(button)
-	_pause_settings(choices)
-	MainMenu.corners(veil, card)
-	column = choices  # the hint closes the card
-	var hint := Label.new()
-	hint.text = "R TWICE RUNS IT AGAIN FROM THE START" if RunState.is_race() or RunState.is_tutorial() else "R TWICE RESTARTS THE ACT ON A NEW MAZE"
-	if RunState.is_versus():
-		hint.text = "LEAVING ENDS THE MATCH FOR YOU BOTH"
-	hint.visible = RunState.is_versus() or not TouchControls.active()  # a phone has RESTART above instead
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_override("font", DeathScreen.ui_font())
-	hint.add_theme_font_size_override("font_size", 14)
-	hint.add_theme_color_override("font_color", QUIET_COLOR)
-	column.add_child(hint)
-
-## Sound, look and the window on the pause card: nobody should quit a run to turn the music down (the title screen's
-## SETTINGS has the rest). Each change is saved and applied at once.
-func _pause_settings(column: VBoxContainer) -> void:
-	MainMenu.rule(column, 0.0, true)
-	var grid := GridContainer.new()
-	grid.name = "Settings"
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 18)
-	grid.add_theme_constant_override("v_separation", 6)
-	column.add_child(grid)
-	var unit := Vector2(0, 1)
-	for row: Array in [["VOLUME", Settings.master, unit, func(at: float) -> void: Settings.master = at],
-			["MUSIC", Settings.music, unit, func(at: float) -> void: Settings.music = at],
-			["EFFECTS", Settings.sfx, unit, func(at: float) -> void: Settings.sfx = at],
-			["LOOK SPEED", Settings.sensitivity, Settings.SENSITIVITY_RANGE, func(at: float) -> void: Settings.sensitivity = at]]:
-		grid.add_child(_pause_word(row[0]))
-		var slider := HSlider.new()
-		slider.name = String(row[0]).to_pascal_case()
-		slider.min_value = row[2].x
-		slider.max_value = row[2].y
-		slider.step = MainMenu.SETTING_STEP
-		slider.value = row[1]
-		slider.custom_minimum_size = Vector2(PAUSE_SLIDER_W, 26)
-		slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		MainMenu.style_slider(slider)
-		var set_to: Callable = row[3]
-		slider.value_changed.connect(func(at: float) -> void:
-			set_to.call(at)
-			Settings.save()
-			Settings.apply())
-		grid.add_child(slider)
-	if not OS.has_feature("web") and not OS.has_feature("mobile"):  # as the title screen: a browser and a phone own it
-		grid.add_child(_pause_word("FULLSCREEN"))
-		var full := Button.new()
-		full.name = "Fullscreen"
-		full.toggle_mode = true
-		full.button_pressed = Settings.fullscreen
-		full.text = "ON" if Settings.fullscreen else "OFF"
-		full.custom_minimum_size = Vector2(84, 30)
-		full.size_flags_horizontal = Control.SIZE_SHRINK_END
-		full.add_theme_font_override("font", DeathScreen.ui_font())
-		full.add_theme_font_size_override("font_size", 15)
-		MainMenu.chip(full)
-		full.mouse_entered.connect(full.grab_focus)
-		full.toggled.connect(func(on: bool) -> void:
-			full.text = "ON" if on else "OFF"
-			Settings.fullscreen = on
-			Settings.save()
-			Settings.apply())
-		grid.add_child(full)
-
-func _pause_word(text: String) -> Label:
-	var word := Label.new()
-	word.text = text
-	word.add_theme_font_override("font", DeathScreen.ui_font())
-	word.add_theme_font_size_override("font_size", 15)
-	word.add_theme_color_override("font_color", MainMenu.BONE)
-	return word
-
-## The key bar. VERSUS (plans/12) never pauses or restarts; the runner reads a map only in Easy; the Devil has its legs.
-func _key_hints() -> Array:
-	if not RunState.is_versus():
-		return HINTS
-	if not Versus.i_run():
-		return [["WASD", "MOVE"], ["SHIFT", "CHARGE"], ["ESC", "MENU"]]
-	var keys := [["WASD", "MOVE"], ["SHIFT", "SPRINT"], ["F", "FLASHLIGHT"], ["M", "MAP"], ["ESC", "MENU"]]
-	return keys.filter(func(hint: Array) -> bool: return hint[0] != "M" or not Versus.hard)
-
-func _hud_label(hud: Node, node_name: String, font_size: int, preset: Control.LayoutPreset, align: HorizontalAlignment) -> Label:
-	var label := Label.new()
-	label.name = node_name
-	label.set_anchors_preset(preset)
-	label.horizontal_alignment = align
-	label.add_theme_font_override("font", DeathScreen.ui_font())
-	label.add_theme_font_size_override("font_size", font_size)
-	hud.add_child(label)
-	return label
-
-## A minimap of this floor, for the sheet of the paper map: the real layout, boxes, circles, traps and landmarks.
-func _new_map() -> Control:
-	var map: Control = preload("res://scripts/minimap.gd").new()
-	map.layout = layout
-	map.fog_colors = fog_colors
-	map.glow_colors = glow_colors
-	map.box_opened = box_opened
-	map.circles = circles
-	map.traps = traps
-	map.landmarks = landmarks
-	map.crack_reveal = roundi(RunState.mod("crack_reveal", 0.0))
-	return map
-
-func _hud_image(hud: Node, node_name: String, texture: Texture2D) -> TextureRect:
-	var rect := TextureRect.new()
-	rect.name = node_name
-	rect.texture = texture
-	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	rect.stretch_mode = TextureRect.STRETCH_SCALE
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(rect)
-	return rect
-
-## A full-screen glow painted on black (added, so the black vanishes), hidden until its moment.
-func _hud_overlay(hud: CanvasLayer, node_name: String, texture: Texture2D) -> TextureRect:
-	var overlay := _hud_image(hud, node_name, texture)
-	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var additive := CanvasItemMaterial.new()
-	additive.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
-	overlay.material = additive
-	overlay.visible = false
-	return overlay
-
-## The status plate (top right), icons instead of words: the floor count and its rule cards; the world and the
-## clock, the flip; the keys (then the chest they open) and the shards. Each icon is the delivered images/hud/ art
-## (assets/MISSING_ASSETS.md), else one of the menu's icons standing in.
-func _build_status(hud: Node) -> void:
-	var plate_art := Art.tex(Art.HUD + "hud_plate.png")
-	if plate_art != null:
-		var plate := _hud_image(hud, "Plate", plate_art)
-		plate.modulate.a = 0.85
-		_on_plate(plate, Vector4.ZERO)
-	var rows := VBoxContainer.new()
-	rows.name = "Status"
-	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rows.alignment = BoxContainer.ALIGNMENT_CENTER
-	rows.grow_horizontal = Control.GROW_DIRECTION_BEGIN  # a floor with many cards grows left, never off-screen
-	hud.add_child(rows)
-	_on_plate(rows, PLATE_INSET)
-	var menu_icons := MainMenu.ART + "ui_icons.png"
-	var death_icons := DeathScreen.ART + "gameover_icons.png"
-
-	floor_label = _plate_label(20, MainMenu.BONE)
-	floor_label.text = "%d/%d" % [rule.floor_in_act, StageRule.FLOORS_PER_ACT]
-	if RunState.is_daily():
-		floor_label.text = "%d/%d" % [RunState.daily_floor, Daily.FLOORS]
-	elif RunState.is_race():
-		floor_label.text = "#%d" % RunState.race_week
-	elif RunState.is_versus():
-		floor_label.text = "%d/2" % Versus.round_number  # the match's round
-	elif RunState.is_tutorial():
-		floor_label.text = "0/%d" % StageRule.FLOORS_PER_ACT  # before the first floor
-	elif rule.act == StageRule.ABYSS_ACT:
-		floor_label.text = str(rule.floor_in_act)  # the depth
-	var stairs := _hud_art("icon_floor.png", Art.cell(menu_icons, MainMenu.Icon.MAZE, MainMenu.ICON_CELL))
-	var chips: Array = []  # the floor's rule cards (its opening flash names them)
-	for id in RunState.floor_cards:
-		var card := CardChoice.art(id)
-		if card != null:
-			chips.append(_plate_icon(card, CARD_CHIP))
-	_plate_row(rows, [_plate_icon(stairs, Vector2.ONE * FLOOR_ICON), floor_label], chips)
-
-	var hourglass := Art.cell(death_icons, DeathScreen.Icon.HOURGLASS, DeathScreen.ICON_CELL)
-	world_icons.assign([_hud_art("icon_wake.png", hourglass), _hud_art("icon_nightmare.png", hourglass)])
-	world_icon = _plate_icon(world_icons[WAKE], Vector2.ONE * PLATE_ICON)
-	clock_label = _plate_label(28, Color.WHITE)
-	# Red, and only while Flipping Time holds you (_update_hud): there is no flip button to show.
-	flip_icon = _plate_icon(_hud_art("icon_flip.png", Art.cell(death_icons, DeathScreen.Icon.RETRY, DeathScreen.ICON_CELL)), Vector2.ONE * PLATE_ICON)
-	flip_icon.modulate = FLIP_BLOCKED
-	flip_icon.visible = false
-	flip_label = _plate_label(22, MainMenu.BONE)
-	_plate_row(rows, [world_icon, clock_label], [flip_icon, flip_label])
-
-	key_hud = KeyHud.new()
-	key_hud.name = "Keys"
-	key_hud.build(layout.sigils.size())
-	var chest := _hud_art("icon_chest.png", Art.cell(menu_icons, MainMenu.Icon.CHEST, MainMenu.ICON_CELL))
-	chest_icon = _plate_icon(chest, Vector2.ONE * PLATE_ICON)
-	chest_icon.visible = false
-	var gem := _hud_art("icon_shards.png", Art.cell(menu_icons, MainMenu.Icon.GEM, MainMenu.ICON_CELL))
-	shard_label = _plate_label(24, SHARD_COLOR)
-	_plate_row(rows, [key_hud, chest_icon], [_plate_icon(gem, Vector2.ONE * PLATE_ICON * 0.8), shard_label])
-
-## Pins `control` to the status plate's rect (top right), shrunk by `inset` (left, top, right, bottom).
-func _on_plate(control: Control, inset: Vector4) -> void:
-	control.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	control.offset_left = -PLATE_MARGIN.x - PLATE_SIZE.x + inset.x
-	control.offset_top = PLATE_MARGIN.y + inset.y
-	control.offset_right = -PLATE_MARGIN.x - inset.z
-	control.offset_bottom = PLATE_MARGIN.y + PLATE_SIZE.y - inset.w
-
-## The delivered images/hud/<file>, else `stand_in` until it arrives.
-func _hud_art(file: String, stand_in: Texture2D) -> Texture2D:
-	var art := Art.tex(Art.HUD + file)
-	return art if art != null else stand_in
-
-## An icon on the status plate, kept to its own shape inside `side`.
-func _plate_icon(texture: Texture2D, side: Vector2) -> TextureRect:
-	var icon := TextureRect.new()
-	icon.texture = texture
-	icon.custom_minimum_size = side
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return icon
-
-## A number on the status plate, outlined so it reads over the plate's smoke.
-func _plate_label(font_size: int, color: Color) -> Label:
-	var label := Label.new()
-	label.add_theme_font_override("font", DeathScreen.ui_font())
-	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_color", color)
-	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	label.add_theme_constant_override("outline_size", 6)
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	return label
-
-## One row of the status plate: `left` from its left edge, `right` against its right edge.
-func _plate_row(rows: VBoxContainer, left: Array, right: Array) -> void:
-	var row := HBoxContainer.new()
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 6)
-	rows.add_child(row)
-	for item: Control in left:
-		row.add_child(item)
-	var gap := Control.new()
-	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(gap)
-	for item: Control in right:
-		row.add_child(item)
-
-## The controls along the bottom: each key on a keycap (once the art exists), then what it does.
-func _build_hints(hud: Node) -> void:
-	var row := HBoxContainer.new()
-	row.name = "Hints"
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	row.offset_left = 24
-	row.offset_top = -42
-	row.offset_bottom = -10
-	row.add_theme_constant_override("separation", 8)
-	hud.add_child(row)
-	var cap := Art.tex(Art.HUD + "keycap.png")
-	var wide_cap := Art.tex(Art.HUD + "keycap_wide.png")
-	for hint: Array in _key_hints():
-		var key: String = hint[0]
-		var label := Label.new()
-		label.text = key
-		label.add_theme_font_override("font", DeathScreen.ui_font())
-		label.add_theme_font_size_override("font_size", 14)
-		label.add_theme_color_override("font_color", MainMenu.BONE)
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		if cap != null:
-			var art := TextureRect.new()
-			art.texture = wide_cap if key.length() > 1 else cap
-			art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			art.stretch_mode = TextureRect.STRETCH_SCALE
-			art.custom_minimum_size = Vector2(maxf(32.0, 13.0 * key.length() + 26.0), 32)
-			art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-			art.add_child(label)
-			row.add_child(art)
-		else:
-			row.add_child(label)
-		var word: String = "RUN IT AGAIN" if key == "R R" and (RunState.is_race() or RunState.is_tutorial()) else hint[1]
-		var icon := Art.cell(Art.HUD + "hint_icons.png", HINT_CELLS[word], 256) if HINT_CELLS.has(word) else null
-		if icon != null:  # the icon instead of the word (user: HUD = icons + numbers)
-			row.add_child(_plate_icon(icon, HINT_ICON))
-			continue
-		var action := Label.new()
-		action.text = word + "   "
-		action.add_theme_font_override("font", DeathScreen.ui_font())
-		action.add_theme_font_size_override("font_size", 15)
-		action.add_theme_color_override("font_color", QUIET_COLOR)
-		action.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.add_child(action)
-
-func _format_time(seconds: float) -> String:
-	var total := int(seconds)
-	@warning_ignore("integer_division")
-	return "%d:%02d" % [total / 60, total % 60]
-
-func _update_hud() -> void:
-	clock_label.text = Race.format(elapsed) if RunState.is_race() or RunState.is_tutorial() else _format_time(maxf(time_left, 0.0))
-	clock_label.modulate = Color(1.0, 0.35, 0.3, 0.6 + 0.4 * absf(sin(elapsed * 6.0))) if panic else Color.WHITE
-	# The flip icon shows only while Flipping Time holds you, red, with the seconds until your controls come back.
-	flip_icon.visible = flip.forced_active
-	flip_label.text = str(ceili(maxf(flip.forced_left, 0.0))) if flip.forced_active else ""
-	var winded := rest_left > 0.0  # red, refilling over the rest
-	stamina_bar.value = 1.0 - rest_left / feel.sprint_recover_time if winded else stamina
-	stamina_bar.visible = stamina < 1.0
-	stamina_bar.modulate = FLIP_BLOCKED if winded else Color.WHITE
-	chest_icon.visible = exit_open
-	open_prompt.visible = _box_in_reach() >= 0
-	if touch_controls != null:
-		touch_controls.can_open = open_prompt.visible
-	shard_label.text = str(MetaState.shards + floor_shards)
-	if warning_label.visible:
-		warning_label.text = "%s%d\nCONTROLS WILL INVERT" % [warning_words, maxi(ceili(flip.next_forced_in), 0)]
-		warning_label.modulate.a = 0.55 + 0.45 * sin(elapsed * 18.0)
-
-## Heartbeat inside heartbeat_tiles (louder as it closes), its breath inside DEVIL_NEAR_DISTANCE.
-func _update_devil_audio() -> void:
-	var d := _devil_distance() if devil_active else 999
-	if nightmare_overlay != null:
-		nightmare_overlay.modulate.a = lerpf(NIGHTMARE_OVERLAY_ALPHA.y, NIGHTMARE_OVERLAY_ALPHA.x, clampf(float(d) / heartbeat_tiles, 0.0, 1.0))
-	if d <= heartbeat_tiles:
-		heartbeat_player.volume_db = lerpf(-4.0, -22.0, float(d) / heartbeat_tiles)
-		if not heartbeat_player.playing:
-			heartbeat_player.play()
-	elif heartbeat_player.playing:
-		heartbeat_player.stop()
-	var should_play := d <= DEVIL_NEAR_DISTANCE
-	if should_play and not devil_approach_playing:
-		devil_approach_player.play()
-		devil_approach_playing = true
-	elif not should_play and devil_approach_playing:
-		devil_approach_player.stop()
-		devil_approach_playing = false
-
-## Your breath, low unless you sprint (user, 20 Oct 2026): the calm loop at a walk, panting while you sprint, and that
-## panting at the calm loop's level once you stop, while your breath comes back. Each fade takes feel.breath_fade_time.
-func _update_breath(delta: float) -> void:
-	var winded := stamina < 1.0
-	var sprinting := winded and rest_left <= 0.0  # stamina only drains mid-sprint
-	var low := db_to_linear(feel.breath_volume_db)
-	var panting := db_to_linear(feel.breath_heavy_volume_db)
-	var step := panting * delta / feel.breath_fade_time
-	breath_calm.volume_linear = move_toward(breath_calm.volume_linear, 0.0 if winded else low, step)
-	breath_heavy.volume_linear = move_toward(breath_heavy.volume_linear, (panting if sprinting else low) if winded else 0.0, step)
-
-func _stop_tension_audio() -> void:
-	for audio in [devil_approach_player, heartbeat_player, alarm_player, breath_calm, breath_heavy]:
-		audio.stop()
-	devil_approach_playing = false
-	warning_label.visible = false
-	if warning_overlay != null:
-		warning_overlay.visible = false
-
-## Floor clear (2D): a short overlay, then the next floor with a new maze and a fresh clock.
-## The Gate (F10) clears the act instead: the next act opens for good and the run ends at the menu.
-func _win_game() -> void:
-	if game_state == "won":
-		return
-	game_state = "won"
-	win_player.play()
-	_stop_tension_audio()
-	if RunState.is_race():
-		_finish_race()
-		return
-	if RunState.is_tutorial():
-		_finish_tutorial()
-		return
-	var grade := StageRule.grade(elapsed, tour_m, feel.walk_speed, floor_revives, chased_time)
-	var pay := MetaState.floor_clear_shards(rule.floor_in_act, grade)
-	if rule.is_gate:
-		pay += MetaState.act_clear_shards(rule.act)
-	_earn(pay, "GRADE " + grade, Art.cell(Art.HUD + "grades.png", StageRule.GRADES.find(grade), 512))  # 2x2: S A / B C
-	_count("floors")
-	if grade == "S":
-		_count("grade_s")
-	if rule.is_sanctuary:
-		floor_finds.append("note")  # the Sanctuary's lore note (plans/06 A4)
-		_pop("+1  " + MetaState.CHEST_TEXT["note"])
-	var last_daily := RunState.is_daily() and RunState.daily_floor == Daily.FLOORS
-	if RunState.is_daily() and fixed_seed == 0:
-		RunState.note_daily(Daily.mark(grade, chased_time), elapsed)
-	elif fixed_seed == 0:
-		MetaState.note_clear(rule.floor_number)
-	if last_daily and RunState.mode == "daily":
-		_count("daily_clears")
-		_earn(Daily.CLEAR_SHARDS, "DAILY")
-	var earned := "GRADE %s   ·   +%d SHARDS" % [grade, floor_shards]
-	# Read before this clear is banked: an ending plays the first time only.
-	var ending := _gate_ending() if rule.is_gate and fixed_seed == 0 else ""
-	if fixed_seed == 0:
-		RunState.note_floor(grade, sprinted)
-		earned += _season_floor()
-		RunState.log_event("floor", {"floor": rule.floor_number, "act": rule.act, "mode": RunState.mode, "grade": grade,
-				"time": snappedf(elapsed, 0.1), "cards": RunState.floor_cards})
-	_bank()
-	if last_daily:
-		if fixed_seed == 0:
-			RunState.end_run()
-		_show_message("%s\n%s" % [_daily_name(), earned], "floor_cleared")
-		get_tree().create_timer(FLOOR_CLEAR_TIME).timeout.connect(_finish_daily)
-		return
-	# Save progress now (with the picks it owes), so quitting during the overlay still lands past this floor.
-	if not rule.is_gate:
-		if fixed_seed == 0:
-			RunState.advance_floor()
-		_show_message("%s   ·   %s to spare\n%s" % [_where(rule), _format_time(time_left), earned], "floor_cleared")
-		get_tree().create_timer(FLOOR_CLEAR_TIME).timeout.connect(_offer_picks)
-		return
-	if fixed_seed == 0:
-		for line in RunState.master_act(grade):
-			_pop(line)
-		RunState.clear_gate()
-	if rule.act == StageRule.ACT_COUNT:
-		_show_message("YOU ESCAPED THE DESCENT\n" + earned)
-	elif rule.act >= LiveOps.released_acts:
-		_show_message("ACT %d ARRIVES SOON\n%s" % [rule.act + 1, earned], "act_cleared")
-	else:
-		_show_message("ACT %d  ·  %s  UNLOCKED\n%s" % [rule.act + 1, StageRule.ACT_NAMES[rule.act].to_upper(), earned], "act_cleared")
-	_show_act_cleared()
-	var title := "THE TRUE ENDING" if ending == Lore.TRUE_ENDING else "ACT %s  ·  %s" % [MainMenu.ROMAN[rule.act - 1], rule.act_name.to_upper()]
-	get_tree().create_timer(ACT_CLEAR_TIME).timeout.connect(_offer_picks if ending.is_empty() else _show_ending.bind(title, ending))
-
-## A floor escaped, for the season (plans/14 §3-4): a Daily's escape lights its Lantern; a ranked Daily floor pays its
-## medal as the Daily's own date; a campaign floor pays when its season record climbs (a seal Gate's first escape breaks
-## its seal). Returns the floor-clear line's season words ("" when nothing moved).
-func _season_floor() -> String:
-	var got := Season.medal(elapsed, tour_m / feel.walk_speed, floor_revives > 0)
-	var was := Season.tier()
-	var was_name := Season.tier_name()
-	var day := Season.today()
-	var paid := 0
-	var words := ""
-	if RunState.is_daily():
-		day = RunState.daily_date
-		_light_lantern("escape")
-		if RunState.mode == "daily":
-			paid = Season.daily(got, RunState.daily_floor == Daily.FLOORS, day)
-	elif RunState.is_campaign():
-		var first := Season.best(rule.floor_number).is_empty()
-		paid = Season.record(RunState.run_season, rule.floor_number, got)
-		if paid > 0:
-			words = "   ·   SEASON " + Season.best(rule.floor_number).to_upper()
-			if first and rule.floor_number in [Season.gate_floor(1), Season.gate_floor(3), Season.gate_floor(5)]:
-				_pop("SEAL BROKEN")
-	if paid == 0:
-		return words
-	words += "   ·   +%d DREAD%s" % [paid, "  ×%s" % Season.LANTERN if Season.lit(day) else ""]
-	if Season.tier() > was:
-		_pop("TIER UP  ·  " + Season.tier_name())
-	elif Season.tier_name() != was_name:
-		_pop(Season.tier_name())
-	return words
-
-## The Lantern (plans/14 §1): real play on today's Daily, ranked or practice, lights it once (the Daily owns its date).
-func _light_lantern(by: String) -> void:
-	if fixed_seed == 0 and RunState.is_daily() and Season.light(RunState.daily_date, by, elapsed):
-		_pop("LANTERN LIT  ·  ×%s TODAY" % Season.LANTERN)
-
-## The season under a death (plans/14 §4): your tier, the way to the next one (or the seal in the way), today's dread and
-## the Lantern.
-func _season_status() -> String:
-	var line := Season.tier_name()
-	if not Season.next_words().is_empty():
-		line += "   ·   " + Season.next_words()
-	line += "   ·   TODAY %+d DREAD" % Season.gained_today()
-	if Season.lit(RunState.daily_date if RunState.is_daily() else Season.today()):
-		line += "   ·   LANTERN ×%s" % Season.LANTERN
-	return line
-
-## The ladder's move since a result page last showed it (Season.take_move: what each road landed, rank by rank), played
-## once by LeagueProgress over `parent`: the VERSUS round's page, an ending's page, the death screen. Nothing when the
-## ladder hasn't moved. It only shows: the dread was paid where it was earned.
-func _show_ladder(parent: Node) -> Control:
-	var move := Season.take_move()
-	if move.is_empty() or not is_instance_valid(parent):
-		return null
-	var screen := LeagueProgress.new()
-	screen.move = move
-	parent.add_child(screen)
-	return screen
-
-## The run's ladder over the death screen once its verdict has landed: not if you've already revived or gone.
-func _ladder_over_death() -> void:
-	if game_state == "lost" and death_screen.visible:
-		_show_ladder(get_node("Overlays"))
-
-## The ending this Gate plays (plans/06 §2): the true one on a first run from floor 1 through the last Gate, else
-## the act's own the first time it falls ("" once seen).
-func _gate_ending() -> String:
-	if rule.act == StageRule.ACT_COUNT and RunState.start_floor == 1 and MetaState.stat("deep_runs") == 0:
-		return Lore.TRUE_ENDING
-	return Lore.ACT_ENDINGS[rule.act - 1] if MetaState.stat("clears_act_%d" % rule.act) == 0 else ""
-
-## An ending on a dark page (its art behind, once it exists): read it, then carry on to the Gate's choice.
-func _daily_name() -> String:
-	return "DAILY #%d" % Daily.number(RunState.daily_date)
-
-## The Daily's last floor is cleared: a ranked run ends on its result, ready to copy and paste anywhere.
-func _finish_daily() -> void:
-	if RunState.mode != "daily":
-		_show_ending(_daily_name() + "  ·  PRACTICE", "Practice cleared. Today's ranked result stands, and tomorrow brings a new maze.")
-		return
-	var cleared := Daily.result.filter(func(square: String) -> bool: return square != "died").size()
-	_show_ending(_daily_name() + "  ·  CLEARED", "%d / %d floors in %s. Copy your result and paste it anywhere: Discord, X, a group chat. Tomorrow brings a new maze." % [
-			cleared, Daily.FLOORS, _format_time(Daily.result_time)], Daily.share_text(RunState.daily_date, Daily.result, Daily.result_time))
-
-## The tutorial's chest: what the real floors add, then the dashboard (the menu marks it done).
-func _finish_tutorial() -> void:
-	RunState.end_run()
-	_show_message("YOU ESCAPED")
-	get_tree().create_timer(FLOOR_CLEAR_TIME).timeout.connect(_show_ending.bind("TUTORIAL COMPLETE",
-			"That's a floor: read the map, open the boxes, take every key, then reach the chest. Real floors add a " +
-			"clock (top right): escape before it runs out. Each act is ten floors, and dying starts the act over. " +
-			"Press PLAY to begin Act I. The Guide (the helmet, top right of the menu) plays this again."))
-
-## The Long Night (plans/11): the medals' par, and the week's best run walking beside you once there is one.
-## VERSUS (plans/12): the round's glue on both machines; it holds the floor until both players are in.
-func _start_versus() -> void:
-	versus = VersusMatch.new()
-	versus.name = "Versus"
-	add_child(versus)
-	versus.begin(self)
-
-func _start_race() -> void:
-	race_par = Race.par(layout, feel.walk_speed)
-	Race.fetch_rival(RunState.race_week, _on_rival)
-	var samples := Race.load_ghost(RunState.race_week)
-	if not samples.is_empty():
-		race_ghost = _add_ghost("RaceGhost", samples, RaceGhost.LOOK)
-
-## v2: the run just ahead of yours on the board runs with you too, ember red under its name and time.
-func _on_rival(rival: Variant) -> void:
-	var samples := Race.tape_of(rival)
-	if samples.is_empty() or game_state not in ["playing", "waking"]:
-		return  # the run ended before the rival arrived
-	rival_ghost = _add_ghost("RivalGhost", samples, RaceGhost.RIVAL_LOOK)
-	var line := "%s  %s" % [str(rival["name"]).to_upper(), Race.format(float(rival["ms"]) / 1000.0)]
-	rival_ghost.tag(line, WALL_HEIGHT * PLAYER_HEIGHT_RATIO, HANDS_LAYER)
-	if state_label != null and state_label.text.is_empty():
-		_flash_message("YOUR RIVAL RUNS WITH YOU:  " + line)
-
-## A pale copy of your body that walks `samples` (RaceGhost): you see it, the Devil Cams never do.
-func _add_ghost(ghost_name: String, samples: PackedFloat32Array, look: Color) -> RaceGhost:
-	var ghost := RaceGhost.new()
-	ghost.name = ghost_name
-	ghost.samples = samples
-	ghost.look = look
-	ghost.position.y = PLAYER_HEIGHT
-	add_child(ghost)
-	ghost.build(player_model, WALL_HEIGHT * PLAYER_HEIGHT_RATIO, PLAYER_MESH_Y, PLAYER_MESH_YAW, feel.walk_speed,
-			feel.walk_speed * feel.sprint_multiplier, HANDS_LAYER)
-	return ghost
-
-## Every race frame: this run's ghost sample when one is due, and the ghosts where their runs were by now.
-func _tick_race(delta: float) -> void:
-	if RaceGhost.due(race_tape.size(), elapsed):
-		race_tape.append_array([player.global_position.x, player.global_position.z, yaw + body_turn])
-	for ghost: RaceGhost in [race_ghost, rival_ghost]:
-		if ghost != null:
-			ghost.seek(elapsed, delta, player.global_position)
-
-## A key taken in the Long Night: its split, against the best run's at the same key (the last one under the exit's call).
-func _race_split() -> void:
-	race_splits.append(elapsed)
-	var n := race_splits.size()
-	var line := "%d/%d   %s" % [n, layout.sigils.size(), Race.format(elapsed)]
-	if Race.splits.size() >= n:
-		line += "   %+.1f" % (elapsed - Race.splits[n - 1])
-	if exit_open:
-		_show_message("GET TO THE CHEST\n" + line, "keys_found")
-	else:
-		_flash_message(line)
-
-## Out of the Long Night: the time and medal kept (Race.finish), a new best's ghost saved and sent to the board (with
-## a server, sent there to be verified first), then its page once the chest has opened.
-func _finish_race() -> void:
-	race_tape.append_array([player.global_position.x, player.global_position.z, yaw + body_turn])
-	var was := Race.best
-	var had := Race.medals.duplicate()
-	var result := Race.finish(RunState.race_week, elapsed, race_splits, race_par, race_breach)
-	# Each medal new to this week pays the season once, and the first breaks the Diamond seal (plans/14 §4).
-	result["dread"] = Season.night(Race.medals.filter(func(id: String) -> bool: return not had.has(id)))
-	if result["best"]:
-		Race.save_ghost(RunState.race_week, race_tape)
-		if RunState.race_week == Race.this_week():  # a run begun before Monday's reset stays off the new board
-			if Race.server.is_empty():
-				Portal.submit_time(roundi(elapsed * 1000.0))
-			else:
-				Race.sync(Callable())
-	RunState.end_run()
-	RunState.log_event("race", {"week": RunState.race_week, "time": snappedf(elapsed, 0.1), "medal": result["medal"],
-			"best": result["best"], "keys": layout.sigils.size()})
-	_show_message("ESCAPED  ·  %s" % Race.format(elapsed))
-	get_tree().create_timer(FLOOR_CLEAR_TIME).timeout.connect(_show_race_result.bind(result, was))
-
-func _show_race_result(result: Dictionary, was: float) -> void:
-	var got: String = result["medal"]
-	var lines: Array[String] = []
-	if not result["best"]:
-		lines.append("%s. Your best this week stands: %s." % [Race.format(elapsed), Race.format(Race.best)])
-	elif was > 0.0:
-		lines.append("%s: a new best, %.1f s faster." % [Race.format(elapsed), was - elapsed])
-	else:
-		lines.append("%s: your first time this week." % Race.format(elapsed))
-	lines.append("%s medal%s." % [got.to_upper(), ": +%d shards" % result["shards"] if result["shards"] > 0 else ""])
-	if int(result.get("dread", 0)) > 0:
-		lines.append("+%d dread for your season: %s." % [result["dread"], Season.tier_name()])
-	var times := Race.medal_times(race_par)
-	for id: String in ["silver", "gold", "devil"]:
-		if elapsed > times[id]:
-			lines.append("Next: %s at %s." % [id.to_upper(), Race.format(times[id])])
-			break
-	if result["best"] and not Race.server.is_empty():
-		lines.append(Race.board_note())
-	elif result["best"] and Portal.ready():
-		lines.append("On the CrazyGames board: the top 3 and the top 1%, 5% and 10% earn trophies when the week ends.")
-	lines.append("Your ghost runs your best with you next time. A new maze opens every Monday.")
-	_show_ending("THE LONG NIGHT  #%d  ·  %s" % [RunState.race_week, got.to_upper()], "\n".join(lines),
-			Race.share_text(RunState.race_week, Race.best, Race.top_medal()), _restart_game)
-
-## `again` (optional) adds RUN IT AGAIN, focused first: the Long Night's next try.
-func _show_ending(title: String, text: String, share := "", again := Callable()) -> void:
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	_show_message("")
-	# A cinematic page (user, 24 Oct 2026: top-tier UI): the ending art under ink, letterbox bars, and the words on a
-	# framed card in the game's own face (it fell back to the engine's default font before).
-	var page := ColorRect.new()
-	page.name = "Ending"
-	page.color = Color(MainMenu.INK, 0.96)
-	page.set_anchors_preset(Control.PRESET_FULL_RECT)
-	get_node("Overlays").add_child(page)
-	if ResourceLoader.exists(ENDING_ART):
-		var art := TextureRect.new()
-		art.texture = load(ENDING_ART)
-		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		art.modulate.a = 0.5
-		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		art.set_anchors_preset(Control.PRESET_FULL_RECT)
-		page.add_child(art)
-	for edge: Control.LayoutPreset in [Control.PRESET_TOP_WIDE, Control.PRESET_BOTTOM_WIDE]:
-		var bar := ColorRect.new()
-		bar.color = Color.BLACK
-		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		bar.set_anchors_and_offsets_preset(edge)
-		if edge == Control.PRESET_TOP_WIDE:
-			bar.offset_bottom = ENDING_LETTERBOX
-		else:
-			bar.offset_top = -ENDING_LETTERBOX
-		page.add_child(bar)
-	var card := PanelContainer.new()
-	card.name = "Card"
-	var style := MainMenu.card_style()
-	style.bg_color.a = 0.84
-	card.add_theme_stylebox_override("panel", style)
-	card.set_anchors_preset(Control.PRESET_CENTER)
-	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	card.grow_vertical = Control.GROW_DIRECTION_BOTH
-	page.add_child(card)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 18)
-	card.add_child(column)
-	var display := FontVariation.new()
-	display.base_font = DeathScreen.ui_font()
-	display.spacing_glyph = 3
-	var heading := Label.new()
-	heading.text = title
-	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	heading.add_theme_font_override("font", display)
-	heading.add_theme_font_size_override("font_size", 34)
-	heading.add_theme_color_override("font_color", GOLD)
-	heading.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	heading.add_theme_constant_override("outline_size", 6)
-	column.add_child(heading)
-	MainMenu.rule(column, 0.0, true)
-	var words := Label.new()
-	words.text = text
-	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	words.custom_minimum_size.x = ENDING_WIDTH
-	words.add_theme_font_override("font", DeathScreen.ui_font())
-	words.add_theme_font_size_override("font_size", 19)
-	words.add_theme_constant_override("line_spacing", 6)
-	words.add_theme_color_override("font_color", MainMenu.BONE)
-	column.add_child(words)
-	var buttons := HBoxContainer.new()
-	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
-	buttons.add_theme_constant_override("separation", 16)
-	column.add_child(buttons)
-	var carry_on := _ending_button(buttons, "CarryOn", TouchControls.keyless("CARRY ON   [ENTER]"), not again.is_valid())
-	carry_on.pressed.connect(func() -> void:
-		page.queue_free()
-		_offer_picks())
-	if not share.is_empty():
-		var copy := _ending_button(buttons, "CopyResult", "COPY RESULT", false)
-		copy.pressed.connect(func() -> void:
-			Daily.copy(share)
-			copy.text = "COPIED")
-		buttons.move_child(copy, 0)
-	carry_on.grab_focus()
-	if again.is_valid():
-		var retry := _ending_button(buttons, "RunAgain", "RUN IT AGAIN", true)
-		retry.pressed.connect(func() -> void:
-			page.queue_free()
-			again.call())
-		buttons.move_child(retry, carry_on.get_index())
-		retry.grab_focus()
-	MainMenu.corners(page, card)
-	page.modulate.a = 0.0
-	page.create_tween().tween_property(page, "modulate:a", 1.0, 0.6)
-	_show_ladder(page)  # the run's ladder first (a Long Night medal, a Daily, a Gate's seal), then this page
-
-## A button on the ending's card: a UI-kit chip (`primary` lit in blood), the pointer's hover its focus.
-func _ending_button(parent: Control, node_name: String, text: String, primary: bool) -> Button:
-	var button := Button.new()
-	button.name = node_name
-	button.text = text
-	button.custom_minimum_size.x = 220
-	button.add_theme_font_override("font", DeathScreen.ui_font())
-	button.add_theme_font_size_override("font_size", 19)
-	MainMenu.chip(button, primary)
-	button.mouse_entered.connect(button.grab_focus)
-	parent.add_child(button)
-	return button
-
-## What the run owes before the next floor, one card picker at a time (plans/06 P4): an omen after a
-## Shrine or the Sanctuary, the next floor's door (A2), RETURN or DESCEND after a Gate, a run's curse and
-## start kit. Then on to the next floor, or the menu once the run is over. A debug floor just reloads.
-func _offer_picks() -> void:
-	if fixed_seed != 0:
-		if rule.is_gate:
-			_to_menu()
-		else:
-			_next_floor()
-		return
-	if RunState.picks.is_empty():
-		if RunState.run_over:
-			_to_menu()
-		else:
-			_next_floor()
-		return
-	var ids := RunState.pick_options()
-	if ids.is_empty():
-		RunState.take("")  # every omen in the pool is already yours
-		_offer_picks()
-		return
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	_show_message("")
-	card_choice.offer(_pick_title(), ids)
-
-func _take_pick(id: String) -> void:
-	RunState.take(id)
-	_offer_picks()
-
-func _pick_title() -> String:
-	if RunState.picks[0] == "door":
-		return "CHOOSE YOUR DOOR  ·  " + _where(StageRule.for_floor(RunState.current_floor))
-	return PICK_TITLES.get(RunState.picks[0], "")
-
-## Picks owed before this floor plays (a run's curse and start kit, or one a quit left open): offered on a
-## dark screen; the floor then loads with them.
-func _choose_before_floor() -> void:
-	game_state = "choosing"
-	var overlays := CanvasLayer.new()
-	overlays.name = "Overlays"
-	overlays.layer = 10
-	add_child(overlays)
-	var dark := ColorRect.new()
-	dark.color = Color.BLACK
-	dark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	overlays.add_child(dark)
-	card_choice = CardChoice.new()
-	card_choice.name = "CardChoice"
-	card_choice.picked.connect(_take_pick)
-	overlays.add_child(card_choice)
-	_offer_picks()
-
-func _next_floor() -> void:
-	get_tree().reload_current_scene()
-
-func _to_menu() -> void:
-	if RunState.is_versus():
-		Net.leave()  # the other player hears you left (the relay tells them)
-	get_tree().paused = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	get_tree().change_scene_to_file(DeathScreen.MENU_SCENE)
-
-## The act-clear moment in gold; the burst art (once it lands in assets/images/menu/) flares behind it.
-func _show_act_cleared() -> void:
-	state_label.add_theme_color_override("font_color", GOLD)
-	if not ResourceLoader.exists(ACT_CLEARED_ART):
-		return
-	var burst := TextureRect.new()
-	burst.name = "ActClearedBurst"
-	burst.texture = load(ACT_CLEARED_ART)
-	burst.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	burst.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	burst.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	var additive := CanvasItemMaterial.new()
-	additive.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD  # painted on black: the black vanishes
-	burst.material = additive
-	burst.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	burst.offset_left = -480
-	burst.offset_right = 480
-	burst.offset_top = 10
-	burst.offset_bottom = 330
-	burst.pivot_offset = Vector2(480, 160)
-	state_label.add_sibling(burst)
-	state_label.get_parent().move_child(burst, title_art.get_index())  # behind the title and the words
-	var tween := burst.create_tween().set_parallel().set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
-	tween.tween_property(burst, "modulate:a", 1.0, 0.3).from(0.0)
-	tween.tween_property(burst, "scale", Vector2.ONE, 0.6).from(Vector2.ONE * 1.4)
 
 const DEATH_TEXT := {
 	"devil": ["THE DEVIL GOT YOU", "It always finds you, but up close it is slower than your walk: keep moving. It is slower in WAKE, and a safe circle holds it off."],
@@ -4155,190 +2262,6 @@ func _lose_game(cause: String = "devil") -> void:
 	if cause == "devil" and tape.size() >= 5:
 		_start_devil_cam()
 
-func _record_tape(delta: float) -> void:
-	_tape_clock += delta
-	if _tape_clock < TAPE_STEP or not devil_active:
-		return
-	_tape_clock = 0.0
-	tape.append([devil.position, devil.rotation.y, player.global_position, kneel_box, open_t, kneel_w, map_w,
-			yaw + body_turn, gait_speed])
-	if tape.size() > roundi(TAPE_SECONDS / TAPE_STEP):
-		tape.pop_front()
-
-## Devil Cam (plans/06 C6): the last seconds again, through its eyes, in a corner of the death screen. Clip bait.
-func _start_devil_cam() -> void:
-	devil_cam = _devil_view()
-	devil_cam.name = "DevilCam"
-	devil_cam.position = Vector2(16, 16)
-	devil_cam.size = DEVIL_CAM_SIZE
-	death_screen.add_child(devil_cam)
-	_frame_feed(devil_cam)
-	var tag := Label.new()
-	tag.name = "DevilCamTag"
-	tag.text = "DEVIL CAM"
-	tag.position = Vector2(30, 24)
-	tag.add_theme_font_override("font", DeathScreen.ui_font())
-	tag.add_theme_font_size_override("font_size", 16)
-	tag.add_theme_color_override("font_color", MainMenu.BLOOD)
-	death_screen.add_child(tag)
-	_replay_time = 0.0
-	_replay(0.0)
-
-## One frame of the Devil Cam: both of you where you were (looping, a little slowed), its eye on you.
-func _replay(delta: float) -> void:
-	_replay_time = fmod(_replay_time + delta * REPLAY_SPEED, TAPE_STEP * (tape.size() - 1))
-	var at := _replay_time / TAPE_STEP
-	var i := mini(floori(at), tape.size() - 2)
-	var t := at - i
-	var a: Array = tape[i]
-	var b: Array = tape[i + 1]
-	devil.position = (a[0] as Vector3).lerp(b[0], t)
-	devil.rotation.y = lerp_angle(a[1], b[1], t)
-	player.global_position = (a[2] as Vector3).lerp(b[2], t)
-	if player_rig != null:
-		# Your body as it was: the way it faced and walked, glancing back at it, a box it knelt at (its lid swinging
-		# again), the map up. The mesh turns, not the body, so your camera stays put.
-		player_mesh.rotation.y = deg_to_rad(PLAYER_MESH_YAW) + lerp_angle(a[7], b[7], t) - player.rotation.y
-		var box: int = (a if t < 0.5 else b)[3]
-		var since: float = lerpf(a[4], b[4], t)
-		if box >= 0 and box_nodes[box].is_open:
-			box_nodes[box].lid.rotation.x = KeyBox.lid_angle(since - KeyBox.GRIP_AT)
-		var y := player_rig.flee(lerpf(a[8], b[8], t), delta, 1.0, 0.0, Vector2.ZERO, true)
-		_pose_body(y, box, since, lerpf(a[5], b[5], t), lerpf(a[6], b[6], t))
-	devil_mesh.position.y = -DEVIL_Y + devil_rig.prowl(((b[0] as Vector3) - a[0]).length() / TAPE_STEP, delta, Vector3.INF, 0.0)
-	_aim_devil_eye(_devil_eye(devil_cam))
-
-## A window out of the Devil's eyes: its own camera on the shared maze, blind to its own skull, seeing in the dark by
-## its red glare (the eye's only child: a real light, so the maze shows it too).
-func _devil_view() -> SubViewportContainer:
-	var frame := SubViewportContainer.new()
-	frame.stretch = true
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var view := SubViewport.new()
-	view.world_3d = get_viewport().find_world_3d()
-	frame.add_child(view)
-	var eye := Camera3D.new()
-	eye.cull_mask = 0xFFFFF & ~DEVIL_LAYER & ~HANDS_LAYER
-	eye.fov = 70.0
-	eye.environment = _devil_sight()
-	var glare := SpotLight3D.new()
-	glare.light_color = Color(1.0, 0.3, 0.25)
-	glare.light_energy = DEVIL_GLARE.x
-	glare.spot_range = DEVIL_GLARE.y
-	glare.spot_angle = DEVIL_GLARE.z
-	eye.add_child(glare)
-	view.add_child(eye)
-	eye.current = true
-	return frame
-
-## A Devil Cam dressed as a monitor (the UI kit's): a blood hairline round the feed, brass corners, and a red dot that
-## pulses like a recording light (an icon, not a word: HUD = icons + numbers). The pieces ride the feed, so they hide
-## and leave with it.
-func _frame_feed(view: Control) -> void:
-	var edge := Panel.new()
-	edge.name = "Edge"
-	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var line := StyleBoxFlat.new()
-	line.draw_center = false
-	line.border_color = Color(MainMenu.BLOOD, 0.6)
-	line.set_border_width_all(1)
-	edge.add_theme_stylebox_override("panel", line)
-	edge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	view.add_child(edge)
-	MainMenu.corners(view, view, 28.0)
-	var dot := Panel.new()
-	dot.name = "RecDot"
-	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var lamp := StyleBoxFlat.new()
-	lamp.bg_color = MainMenu.BLOOD
-	lamp.set_corner_radius_all(5)
-	dot.add_theme_stylebox_override("panel", lamp)
-	dot.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	dot.offset_left = -20
-	dot.offset_right = -10
-	dot.offset_top = 10
-	dot.offset_bottom = 20
-	view.add_child(dot)
-	var blink := dot.create_tween().set_loops().set_trans(Tween.TRANS_SINE)
-	blink.tween_property(dot, "modulate:a", 0.25, 0.6)
-	blink.tween_property(dot, "modulate:a", 1.0, 0.6)
-
-func _devil_eye(frame: SubViewportContainer) -> Camera3D:
-	return frame.get_child(0).get_child(0) as Camera3D
-
-## This world's look, brighter and with thinner fog: it sees in the dark.
-func _devil_sight() -> Environment:
-	var sight := env.duplicate() as Environment
-	sight.ambient_light_energy = env.ambient_light_energy * DEVIL_SIGHT.x
-	sight.tonemap_exposure = env.tonemap_exposure * DEVIL_SIGHT.y
-	sight.fog_density = env.fog_density * DEVIL_SIGHT.z
-	return sight
-
-## Its eyes on you while it can see you; round a corner, on the way ahead.
-func _aim_devil_eye(eye: Camera3D) -> void:
-	eye.global_position = devil.global_position + Vector3(0, DEVIL_EYE - DEVIL_Y, 0)
-	var target := eye.global_position + Vector3(sin(devil.rotation.y), -0.1, cos(devil.rotation.y))
-	if DevilBrain.line_of_sight(layout, world, world_to_cell(devil.global_position), world_to_cell(player.global_position)):
-		target = player.global_position + Vector3(0, 0.3, 0)
-	var gap := target - eye.global_position
-	if Vector2(gap.x, gap.z).length() > 0.1:  # never straight down at you mid-lunge: look_at can't aim along UP
-		eye.look_at(target)
-
-## The top-left corner while it hunts (user, 9 Oct 2026): a live Devil Cam, and under it the Devil's icon and how far
-## it is along the corridors. Hidden while nothing hunts.
-func _build_devil_corner(hud: Node) -> void:
-	devil_corner = VBoxContainer.new()
-	devil_corner.name = "DevilCorner"
-	devil_corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	devil_corner.position = Vector2(16, 16)
-	devil_corner.visible = false
-	hud.add_child(devil_corner)
-	live_cam = _devil_view()
-	live_cam.name = "LiveCam"
-	live_cam.custom_minimum_size = LIVE_CAM_SIZE
-	devil_corner.add_child(live_cam)
-	_frame_feed(live_cam)
-	var row := HBoxContainer.new()
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	devil_corner.add_child(row)
-	var demon := Art.cell(MainMenu.ART + "ui_icons.png", MainMenu.Icon.DEMON, MainMenu.ICON_CELL)
-	row.add_child(_plate_icon(_hud_art("icon_devil.png", demon), Vector2.ONE * PLATE_ICON))
-	devil_meter = _plate_label(26, Color.WHITE)  # tinted by its row: bone, amber, then red
-	row.add_child(devil_meter)
-
-## Its live eyes and its distance, which pulse faster, amber then red, as it closes in. Only while it hunts on a live
-## floor: its glare lights the real maze, so it goes out with the corner.
-func _update_devil_corner() -> void:
-	var on := devil_active and game_state == "playing" and not (versus != null and Versus.hard)  # Hard: no Devil Cam
-	devil_corner.visible = on
-	var eye := _devil_eye(live_cam)
-	(eye.get_child(0) as SpotLight3D).visible = on
-	if not on:
-		return
-	_aim_devil_eye(eye)
-	var d := _devil_distance()
-	var metres := d * CELL_SIZE
-	devil_meter.text = "%d m" % roundi(metres) if d < 999 else "--"
-	var color := MainMenu.BONE
-	if metres <= DEVIL_METER_WARN.x:
-		color = MainMenu.BLOOD
-	elif metres <= DEVIL_METER_WARN.y:
-		color = Color(1.0, 0.6, 0.2)
-	var urgency := clampf(1.0 - metres / DEVIL_METER_WARN.y, 0.0, 1.0)
-	(devil_meter.get_parent() as Control).modulate = Color(color, 0.55 + 0.45 * absf(sin(elapsed * (2.0 + 8.0 * urgency))))
-
-func _stop_devil_cam() -> void:
-	if devil_cam == null:
-		return
-	for node: Node in [devil_cam, death_screen.get_node_or_null("DevilCamTag")]:
-		if node != null:
-			death_screen.remove_child(node)
-			node.queue_free()
-	devil_cam = null
-	devil.position = _devil_world_position()
-	for box in box_nodes:
-		if box.is_open:
-			box.lid.rotation.x = KeyBox.lid_angle(KeyBox.LID_TIME)  # the replay swung it
 
 ## How far the next act's shortcut is (just the Gate once that act is open; the escape in the last act; your deepest
 ## in the Abyss).
@@ -4628,3 +2551,223 @@ func cell_to_world(cell: Vector2i) -> Vector3:
 
 func world_to_cell(position: Vector3) -> Vector2i:
 	return Vector2i(round(position.x / CELL_SIZE), round(position.z / CELL_SIZE))
+
+# --- FloorWorld entry points (bodies in floor_world.gd) --------------------
+
+func _build_environment() -> void:
+	builder._build_environment()
+
+
+func _build_audio() -> void:
+	builder._build_audio()
+
+
+func _build_devil_fx() -> void:
+	builder._build_devil_fx()
+
+
+func _build_maze() -> void:
+	builder._build_maze()
+
+
+func _dress(material: StandardMaterial3D, surface: String, look: int) -> void:
+	builder._dress(material, surface, look)
+
+
+func _build_player() -> void:
+	builder._build_player()
+
+
+func _build_goal() -> void:
+	builder._build_goal()
+
+
+func _set_exit_look() -> void:
+	builder._set_exit_look()
+
+
+func _build_detour_chests() -> void:
+	builder._build_detour_chests()
+
+
+func _build_altar() -> void:
+	builder._build_altar()
+
+
+func _build_dressing() -> void:
+	builder._build_dressing()
+
+
+func _build_landmarks() -> void:
+	builder._build_landmarks()
+
+
+func _flicker_landmark() -> void:
+	builder._flicker_landmark()
+
+
+func _build_boxes() -> void:
+	builder._build_boxes()
+
+
+func _build_circles() -> void:
+	builder._build_circles()
+
+
+func _build_traps() -> void:
+	builder._build_traps()
+
+
+func _build_devil() -> void:
+	builder._build_devil()
+
+
+func _update_ghost_glow() -> void:
+	builder._update_ghost_glow()
+
+# --- FloorHud entry points (bodies in floor_hud.gd) --------------------
+
+func _build_hud() -> void:
+	hud_ui._build_hud()
+
+
+func _hud_label(hud: Node, node_name: String, font_size: int, preset: Control.LayoutPreset, align: HorizontalAlignment) -> Label:
+	return hud_ui._hud_label(hud, node_name, font_size, preset, align)
+
+
+func _hud_art(file: String, stand_in: Texture2D) -> Texture2D:
+	return hud_ui._hud_art(file, stand_in)
+
+
+func _plate_icon(texture: Texture2D, side: Vector2) -> TextureRect:
+	return hud_ui._plate_icon(texture, side)
+
+
+func _plate_label(font_size: int, color: Color) -> Label:
+	return hud_ui._plate_label(font_size, color)
+
+
+func _format_time(seconds: float) -> String:
+	return hud_ui._format_time(seconds)
+
+
+func _update_hud() -> void:
+	hud_ui._update_hud()
+
+
+func _update_devil_audio() -> void:
+	hud_ui._update_devil_audio()
+
+
+func _update_breath(delta: float) -> void:
+	hud_ui._update_breath(delta)
+
+
+func _stop_tension_audio() -> void:
+	hud_ui._stop_tension_audio()
+
+# --- FloorEndings entry points (bodies in floor_endings.gd) --------------------
+
+func _win_game() -> void:
+	endings._win_game()
+
+
+func _season_floor() -> String:
+	return endings._season_floor()
+
+
+func _light_lantern(by: String) -> void:
+	endings._light_lantern(by)
+
+
+func _season_status() -> String:
+	return endings._season_status()
+
+
+func _show_ladder(parent: Node) -> Control:
+	return endings._show_ladder(parent)
+
+
+func _ladder_over_death() -> void:
+	endings._ladder_over_death()
+
+
+func _gate_ending() -> String:
+	return endings._gate_ending()
+
+
+func _daily_name() -> String:
+	return endings._daily_name()
+
+
+func _finish_daily() -> void:
+	endings._finish_daily()
+
+
+func _start_versus() -> void:
+	endings._start_versus()
+
+
+func _start_race() -> void:
+	endings._start_race()
+
+
+func _tick_race(delta: float) -> void:
+	endings._tick_race(delta)
+
+
+func _race_split() -> void:
+	endings._race_split()
+
+
+func _show_race_result(result: Dictionary, was: float) -> void:
+	endings._show_race_result(result, was)
+
+
+func _show_ending(title: String, text: String, share := "", again := Callable()) -> void:
+	endings._show_ending(title, text, share, again)
+
+
+func _take_pick(id: String) -> void:
+	endings._take_pick(id)
+
+
+func _choose_before_floor() -> void:
+	endings._choose_before_floor()
+
+
+func _to_menu() -> void:
+	endings._to_menu()
+
+# --- DevilCam entry points (bodies in devil_cam.gd) --------------------
+
+func _record_tape(delta: float) -> void:
+	cam_tape._record_tape(delta)
+
+
+func _start_devil_cam() -> void:
+	cam_tape._start_devil_cam()
+
+
+func _replay(delta: float) -> void:
+	cam_tape._replay(delta)
+
+
+func _devil_eye(frame: SubViewportContainer) -> Camera3D:
+	return cam_tape._devil_eye(frame)
+
+
+func _devil_sight() -> Environment:
+	return cam_tape._devil_sight()
+
+
+func _build_devil_corner(hud: Node) -> void:
+	cam_tape._build_devil_corner(hud)
+
+
+func _update_devil_corner() -> void:
+	cam_tape._update_devil_corner()
+
+
+func _stop_devil_cam() -> void:
+	cam_tape._stop_devil_cam()
