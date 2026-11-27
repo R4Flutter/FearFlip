@@ -3,9 +3,10 @@ extends Control
 ## from LHS to RHS ... show all friends, invite them, offline online and all their profiles"). A tab on the dashboard's
 ## left edge, its chevron at the screen's middle height; pressed (or tapped, or Esc to shut), a panel slides out from the
 ## left over the menu column, the tab riding its edge with the chevron turned round. In it: invites waiting for you
-## (JOIN), your friends online first (a green dot, INVITE to your VERSUS room, PROFILE to compare), and a bar to find
-## players and ADD them (Profile.friends). The dashboard says "here" every Profile.HERE_EVERY s meanwhile, so friends
-## see you online and their invites reach you; a new one nudges the tab and shows a toast beside it.
+## (JOIN), who added you (ADD BACK, or × to wave it off: user, 24 Nov 2026, a friend list both sides see), your friends
+## online first (a green dot, INVITE to your VERSUS room, PROFILE to compare), and a bar to find players and ADD them
+## (Profile.friends). The dashboard says "here" every Profile.HERE_EVERY s meanwhile, so friends see you online and
+## their invites and adds reach you; a new one nudges the tab and shows a toast beside it.
 ## Built by MainMenu (preloaded, like LobbyStage) only where VERSUS has a relay: no server, no friends.
 
 const PANEL_W := 420.0
@@ -72,6 +73,7 @@ var _toast_tween: Tween
 ## What the list was last built from (Profile's friends, presence and invites): a "here" that changed nothing leaves it.
 var _painted := ""
 var _invites_seen: Array[String] = []
+var _adds_seen: Array[String] = []
 
 
 func _ready() -> void:
@@ -276,8 +278,9 @@ func _paint_handle() -> void:
 	_handle_count.text = str(online)
 	_handle_count.visible = online > 0
 	_handle_dot.visible = online > 0
-	_badge.visible = not Profile.invites.is_empty()
-	_badge_label.text = str(Profile.invites.size())
+	var waiting := Profile.invites.size() + Profile.added.size()  # invites, and players to add back
+	_badge.visible = waiting > 0
+	_badge_label.text = str(waiting)
 
 
 ## A new invite came: the tab nudges out twice and its badge pops.
@@ -304,15 +307,16 @@ func _build_toast() -> void:
 	_toast.position = Vector2(-TOAST.x, 0)
 
 
-func _show_toast(invite: Dictionary) -> void:
+## `card`'s name over `line` (what they did) beside the tab, for a few seconds; pressed, the drawer opens.
+func _show_toast(card: Dictionary, line: String) -> void:
 	if is_open:
 		return
 	for child in _toast.get_children():
 		if child.name != "Plate":
 			child.queue_free()
-	var name_label := menu._fit(menu._label(_toast, _name(invite), 16, Color.WHITE), TOAST.x - 28)
+	var name_label := menu._fit(menu._label(_toast, _name(card), 16, Color.WHITE), TOAST.x - 28)
 	name_label.position = Vector2(16, 6)
-	menu._label(_toast, "INVITES YOU TO VERSUS  ·  OPEN", 11, MainMenu.GOLD).position = Vector2(17, 30)
+	menu._label(_toast, line, 11, MainMenu.GOLD).position = Vector2(17, 30)
 	_toast.visible = true
 	if _toast_tween != null:
 		_toast_tween.kill()
@@ -444,7 +448,8 @@ func _paint_list(force := false) -> void:
 	_online_label.text = "%d ONLINE" % online if online > 0 else ""
 	_sub_label.text = "%d FRIEND%s  ·  INVITE ONE TO A VERSUS ROOM" % [Profile.friends.size(), "" if Profile.friends.size() == 1 else "S"]
 	_paint_filters(online)
-	var key := "%s|%s|%s|%s|%s|%s|%s" % [Profile.friends, Profile.presence, Profile.invites, _online_only, _query, _found, _status]
+	var key := "%s|%s|%s|%s|%s|%s|%s|%s|%s" % [Profile.friends, Profile.presence, Profile.invites, Profile.added, _online_only,
+			_query, _found, _status, [menu._friend_in, Versus.peer_card.get("id", "")]]
 	if not force and key == _painted:
 		return
 	_painted = key
@@ -486,6 +491,11 @@ func _fill_friends() -> void:
 		_section("INVITES", MainMenu.BLOOD)
 		for invite: Dictionary in Profile.invites:
 			_invite_row(invite)
+	if not Profile.added.is_empty():
+		_section("ADDED YOU", MainMenu.GOLD)
+		for card: Dictionary in Profile.added:
+			_added_row(card)
+	if not Profile.invites.is_empty() or not Profile.added.is_empty():
 		_section("FRIENDS", MainMenu.DIM)
 	var shown := Profile.friends_by_status().filter(func(friend: Dictionary) -> bool:
 		return not _online_only or Profile.is_online(friend["id"]))
@@ -493,7 +503,9 @@ func _fill_friends() -> void:
 		_friend_row(friend)
 	if Profile.friends.is_empty():
 		_empty(EMPTY, EMPTY_HINT)
-		var met := Profile.rivals.filter(func(rival: Dictionary) -> bool: return not Profile.is_friend(rival["id"]))
+		var met := Profile.rivals.filter(func(rival: Dictionary) -> bool:
+			return not Profile.is_friend(rival["id"]) and not Profile.added.any(func(card: Dictionary) -> bool:
+				return card["id"] == rival["id"]))
 		if not met.is_empty():
 			_section("PLAYERS YOU FACED", MainMenu.DIM)
 			for rival: Dictionary in met:
@@ -534,8 +546,10 @@ func _friend_row(friend: Dictionary) -> void:
 	menu._label(status, "LV %d" % int(friend.get("level", 0)), 11, MainMenu.GOLD)
 	var width := _row_width()
 	var sent: bool = _sent.has(friend_id) and Time.get_ticks_msec() - int(_sent[friend_id]) < SENT_FOR
-	var invite := _chip(row, "Invite_%s" % friend_id, "SENT" if sent else "INVITE", Vector2(width - CHIP.x * 2.0 - 16.0, 18), online)
-	invite.disabled = not online or sent
+	var with_you: bool = menu._friend_in and Versus.peer_card.get("id", "") == friend_id  # already in your room
+	var words := "IN ROOM" if with_you else ("SENT" if sent else "INVITE")
+	var invite := _chip(row, "Invite_%s" % friend_id, words, Vector2(width - CHIP.x * 2.0 - 16.0, 18), online and not with_you)
+	invite.disabled = not online or sent or with_you
 	invite.pressed.connect(_invite.bind(friend))
 	var profile := _chip(row, "Profile_%s" % friend_id, "PROFILE", Vector2(width - CHIP.x - 8.0, 18), false)
 	profile.pressed.connect(_open_profile.bind(friend))
@@ -560,6 +574,29 @@ func _invite_row(invite: Dictionary) -> void:
 		_paint_handle()
 		_paint_list(true))
 	row.pressed.connect(_join.bind(invite))
+
+
+## Someone who added you: ADD BACK (your friend too then, both lists hold each other) or × (off this list for good).
+func _added_row(card: Dictionary) -> void:
+	var card_id: String = card["id"]
+	var row := _row("Added_%s" % card_id, card, card.get("online", false) == true, false)
+	var line := "ADDED YOU  ·  LV %d" % int(card.get("level", 0))
+	menu._label(row, line, 11, MainMenu.GOLD).position = Vector2(AVATAR + 18.0, 38)
+	var width := _row_width()
+	var add := _chip(row, "AddBack_%s" % card_id, "ADD BACK", Vector2(width - CHIP.x - 44.0, 18), true)
+	add.pressed.connect(func() -> void:
+		if Profile.add_friend(card):
+			_paint_handle()
+			_paint_list(true)
+			_say_here())
+	var later := menu._text_button(row, "×", 22)
+	later.name = "Ignore_%s" % card_id
+	menu._place(later, Vector2(width - 38.0, 14), Vector2(32, 40))
+	later.pressed.connect(func() -> void:
+		Profile.ignore_add(card_id)
+		_paint_handle()
+		_paint_list(true))
+	row.pressed.connect(_open_profile.bind(card))
 
 
 ## A find (or a rival): ADD (ADDED once they're a friend, YOU for yourself) and PROFILE.
@@ -700,6 +737,8 @@ func _invite(friend: Dictionary) -> void:
 	if Net.code.is_empty():
 		_say(Net.problem if not Net.problem.is_empty() else "VERSUS IS OUT OF REACH")
 		return
+	if not menu._room_invites.has(friend["id"]):  # asked again if the room has to move to another code
+		menu._room_invites.append(friend["id"])
 	_sent[friend["id"]] = Time.get_ticks_msec()
 	_paint_list(true)
 	Profile.invite(friend["id"], Net.code, _invited.bind(friend))
@@ -716,15 +755,21 @@ func _invited(why: String, friend: Dictionary) -> void:
 		close()
 
 
-## JOIN: into the friend's room on the VERSUS page (out of any room you were in).
+## JOIN: into the friend's room on the VERSUS page (out of a room you wait in alone; not out of one a friend is in with
+## you, which would leave them standing there). Already in that room: just the VERSUS page.
 func _join(invite: Dictionary) -> void:
 	if menu._leaving or menu._versus_starting:
+		return
+	var here_already: bool = menu._in_room() and Net.code == invite["room"]
+	if menu._in_room() and menu._friend_in and not here_already:
+		_say("LEAVE YOUR ROOM FIRST  ·  %s IS IN IT" % Versus.peer())
 		return
 	Profile.answer_invite(invite)
 	_paint_handle()
 	close()
 	menu._show_page(2)
-	menu._open_room(invite["room"], false)
+	if not here_already:
+		menu._open_room(invite["room"], false)
 
 
 func _open_profile(card: Dictionary) -> void:
@@ -788,8 +833,16 @@ func _heard(ok: bool) -> void:
 		if not _invites_seen.has(key):
 			_invites_seen.append(key)
 			fresh.append(invite)
-	if not fresh.is_empty():
+	var adds: Array[Dictionary] = []
+	for card: Dictionary in Profile.added:
+		if not _adds_seen.has(card["id"]):
+			_adds_seen.append(card["id"])
+			adds.append(card)
+	if not fresh.is_empty():  # an invite comes first: it won't wait
 		_nudge()
-		_show_toast(fresh[0])
+		_show_toast(fresh[0], "INVITES YOU TO VERSUS  ·  OPEN")
+	elif not adds.is_empty():
+		_nudge()
+		_show_toast(adds[0], "ADDED YOU AS A FRIEND  ·  OPEN")
 	if is_open:
 		_paint_list()

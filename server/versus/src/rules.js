@@ -7,6 +7,27 @@ export const PLAYERS = 2;
 export const MAX_BYTES = 256;
 export const MAX_PER_SECOND = 30;
 
+// Why a game may not come into a room, as {error, code} (the notice it gets, then the close), or null to let it in.
+// `ids` = the FearFlip IDs of the players in the room ('' for a game that sent none), `as` = what the game came to do
+// ('make': CREATE, a fresh room; 'join': a friend's code or invite; anything else: an older game, let in as before),
+// `id` = its own FearFlip ID (user, 24 Nov 2026: people could create a room and join it themselves). A room that's
+// full is full; nobody plays their own profile; a code someone is already in can't be made again (both games would
+// think they host); a code nobody is in has no room to join (the guest would wait alone, with no host to start).
+export const REFUSALS = {
+	full: { error: 'full', code: 4001 },
+	taken: { error: 'taken', code: 4004 },
+	closed: { error: 'closed', code: 4005 },
+	self: { error: 'self', code: 4006 },
+};
+
+export function refusal(ids, as, id) {
+	if (ids.length >= PLAYERS) return REFUSALS.full;
+	if (id && ids.includes(id)) return REFUSALS.self;
+	if (as === 'make' && ids.length > 0) return REFUSALS.taken;
+	if (as === 'join' && ids.length === 0) return REFUSALS.closed;
+	return null;
+}
+
 // A browser page's Origin must be a listed hostname or under one; no Origin (desktop builds, tests) is fine.
 export function originAllowed(origin, list = '') {
 	if (!origin) return true;

@@ -1322,6 +1322,28 @@ func test_a_sprint_is_heard_down_the_corridors_unless_soft_soles() -> void:
 	assert_eq(soft.brain.mode(), "patrol", "Soft Soles: a sprint is as quiet as a walk")
 
 
+## User, 24 Nov 2026: "Devil will listen to map opening, sprint, and walking (sprinting makes more sound)". The map
+## won't open inside its heartbeat, so its rustle must carry past that or it's never heard once the Devil wakes.
+func test_the_devil_hears_the_map_open_from_past_its_heartbeat() -> void:
+	var main := _stalked_floor()
+	assert_gt(DevilBrain.NOISE_MAP, main.HEARTBEAT_TILES, "the map is never heard if it can't open that near")
+	assert_gt(DevilBrain.HEAR_SPRINT_TILES, DevilBrain.NOISE_WALK, "a sprint carries further than a walk")
+	assert_eq(Versus.NOISE_MAP, DevilBrain.NOISE_MAP, "a player's Devil hears it as far")
+	main.devil_cell = _cell_at_distance(main, main.HEARTBEAT_TILES + 1)
+	main.devil.position = main._devil_world_position()
+	assert_false(main._map_unsafe(), "far enough off to open the map")
+	main._play_footstep(false)
+	assert_eq(main.brain.mode(), "patrol", "a walk that far off goes unheard")
+	main._toggle_map()
+	assert_true(main.paper_map.opening, "the map comes out")
+	assert_eq(main.brain.mode(), "chase", "and it heard the rustle: it comes at a run")
+	var far := _stalked_floor()
+	far.devil_cell = _cell_at_distance(far, DevilBrain.NOISE_MAP + 2)
+	far.devil.position = far._devil_world_position()
+	far._toggle_map()
+	assert_eq(far.brain.mode(), "patrol", "past %d tiles the map is quiet enough" % DevilBrain.NOISE_MAP)
+
+
 func test_echo_step_sends_it_after_an_echo() -> void:
 	var main := _stalked_floor()
 	main.devil_cell = _cell_at_distance(main, 3)

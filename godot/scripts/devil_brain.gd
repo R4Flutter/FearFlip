@@ -19,9 +19,15 @@ const RAGE_CAP_TILES := 8
 ## Straight-corridor sight range (tiles); a flashlight beam pointed at it is seen from farther (plans/06 P7).
 const SIGHT_TILES := 5
 const BEAM_TILES := 7
-## How far a noise carries along corridors (path tiles, master plan §7).
+## How far a noise carries along corridors (path tiles, master plan §7). It listens for your steps and the map (user,
+## 24 Nov 2026: "Devil will listen to map opening, sprint, and walking (sprinting makes more sound)"), in the campaign
+## and in VERSUS alike: a walking step is quiet, a sprinting step carries three times as far. The map's rustle must
+## carry past main.gd's HEARTBEAT_TILES (8): the map won't open any nearer to the Devil than that (nor inside its
+## 5 s ETA, ~9 tiles at a peak chase), so a shorter reach (it was 4) was never heard once it woke. Opened up to 12 tiles
+## (two rooms past the heartbeat) from it, the map gives you away.
 const HEAR_SPRINT_TILES := 6
 const NOISE_WALK := 2
+const NOISE_MAP := 12
 const NOISE_FLIP := 6
 ## A box lid creaking open (keys hide in boxes).
 const NOISE_BOX := 6

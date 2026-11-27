@@ -113,7 +113,15 @@ static var gained := 0
 static var versus_day := ""
 static var versus_rounds := 0
 static var versus_rivals := {}
+## The VERSUS rounds paid today, by round key: a round reported twice pays once.
+static var versus_paid: Array = []
 static var skip_logged := ""
+## The ladder's last move, for the result screens (LeagueProgress): where it stood before the first change since a
+## result screen last showed it, what each road landed since, and why a round moved nothing ("ward", "safe", "capped").
+## Memory only, and take_move() clears it: a move is shown once, and showing it never pays.
+static var _moved_from := {}
+static var _moved_by := {}
+static var _move_notes: Array[String] = []
 
 
 static func now() -> float:
@@ -218,6 +226,7 @@ static func record(n: int, floor_number: int, got: String) -> int:
 	var had := int(medals.get(floor_number, 0))
 	if rank <= had:
 		return 0
+	_mark()  # before the medal lands: a Gate's seal breaks with it
 	medals[floor_number] = rank
 	var base := RECORD_DREAD[rank] - RECORD_DREAD[had]
 	if had == 0 and floor_number == gate_floor(StageRule.act_of(floor_number)):
@@ -314,8 +323,124 @@ static func sub_tier() -> int:
 
 ## "GOLD III"; MINOTAUR has no sub-tiers.
 static func tier_name() -> String:
-	var i := tier()
-	return TIERS[i]["name"] if i == TIERS.size() - 1 else "%s %s" % [TIERS[i]["name"], SUB_NUMERALS[sub_tier()]]
+	return rank_name(tier(), sub_tier())
+
+
+## --- Ranks: each sub-tier (GOLD V .. GOLD I) is one rank, and MINOTAUR, the top, is the last -----------------------
+
+static func top_tier() -> int:
+	return TIERS.size() - 1
+
+
+## Tier `t` sub-tier `s` in words: "GOLD III", or the top tier's bare name.
+static func rank_name(t: int, s: int) -> String:
+	return TIERS[t]["name"] if t == top_tier() else "%s %s" % [TIERS[t]["name"], SUB_NUMERALS[s]]
+
+
+## Ranks in ladder order: BRONZE V is 0, MINOTAUR the last.
+static func rank_order(t: int, s: int) -> int:
+	return t * SUB_NUMERALS.size() + (0 if t == top_tier() else s)
+
+
+## The rank above [t, s], or [] at the top.
+static func rank_above(t: int, s: int) -> Array[int]:
+	var up: Array[int] = []
+	if t < top_tier():
+		up.assign([t, s + 1] if s < SUB_NUMERALS.size() - 1 else [t + 1, 0])
+	return up
+
+
+## The rank below [t, s], or [] at the bottom.
+static func rank_below(t: int, s: int) -> Array[int]:
+	var down: Array[int] = []
+	if t == top_tier() or (s == 0 and t > 0):
+		down.assign([t - 1, SUB_NUMERALS.size() - 1])
+	elif s > 0:
+		down.assign([t, s - 1])
+	return down
+
+
+## The dread rank [t, s] spans, from (x) to the next rank's start (y); x == y at the top, which has no rank above.
+static func rank_band(t: int, s: int) -> Vector2i:
+	var from := int(TIERS[t]["from"]) + (0 if t == top_tier() else s * SUB_TIER)
+	if t == top_tier():
+		return Vector2i(from, from)
+	var next_tier := int(TIERS[t + 1]["from"])
+	return Vector2i(from, next_tier if s == SUB_NUMERALS.size() - 1 else mini(from + SUB_TIER, next_tier))
+
+
+## How far through rank [t, s] `points` dread is (0..1): full at the top, and held full while a seal stops you.
+static func rank_fill(t: int, s: int, points: float) -> float:
+	var band := rank_band(t, s)
+	if band.y <= band.x:
+		return 1.0
+	return clampf((points - band.x) / float(band.y - band.x), 0.0, 1.0)
+
+
+## The ladder as it stands: the season, dread, the rank (tier, sub-tier, its name) and the way to the next one: its
+## name, the dread still to earn, and the seal that stops you there ("" for none; "next" is "" at the top).
+static func snapshot() -> Dictionary:
+	var t := tier()
+	var s := 0 if t == top_tier() else sub_tier()
+	var shot := {"season": held, "dread": dread, "tier": t, "sub": s, "name": rank_name(t, s), "next": "", "need": 0, "seal": ""}
+	var up := rank_above(t, s)
+	if not up.is_empty():
+		shot["next"] = rank_name(up[0], up[1])
+		shot["need"] = maxi(rank_band(t, s).y - dread, 0)
+		if up[0] > t and not seal_broken(TIERS[up[0]].get("seal", "")):
+			shot["seal"] = SEALS[TIERS[up[0]]["seal"]]
+	return shot
+
+
+## The way from snapshot `from` to snapshot `to`, one rank at a time, as a result screen plays it: each step is a rank,
+## its ring from and to (0..1, clockwise; a loss runs it back), the dread shown from and to, and how it ends: "up"
+## (promoted to the next step's rank), "down" (demoted) or "" (the last). Overflow carries into the rank after.
+static func steps(from: Dictionary, to: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var at: Array[int] = [int(from["tier"]), int(from["sub"])]
+	var goal := rank_order(int(to["tier"]), int(to["sub"]))
+	var points := float(from["dread"])
+	var last := float(to["dread"])
+	while rank_order(at[0], at[1]) != goal:
+		var up := rank_order(at[0], at[1]) < goal
+		var band := rank_band(at[0], at[1])
+		var edge := maxf(points, band.y) if up else minf(points, band.x)
+		out.append({"tier": at[0], "sub": at[1], "ring_from": rank_fill(at[0], at[1], points), "ring_to": 1.0 if up else 0.0,
+				"points_from": points, "points_to": edge, "end": "up" if up else "down"})
+		points = edge
+		at = rank_above(at[0], at[1]) if up else rank_below(at[0], at[1])
+		if at.is_empty():
+			break  # a snapshot off the ladder: stop where it ends
+	if not at.is_empty():
+		out.append({"tier": at[0], "sub": at[1], "ring_from": rank_fill(at[0], at[1], points),
+				"ring_to": rank_fill(at[0], at[1], last), "points_from": points, "points_to": last, "end": ""})
+	return out
+
+
+## The ladder's move since a result screen last showed it ({} for none): {"from", "to": snapshot()s, "roads": road ->
+## dread landed, "notes"}. Taking it clears it, so a move is shown once; a move from a season that has ended is dropped.
+static func take_move() -> Dictionary:
+	if _moved_from.is_empty():
+		return {}
+	var move := {"from": _moved_from, "to": snapshot(), "roads": _moved_by, "notes": _move_notes}
+	_moved_from = {}
+	_moved_by = {}
+	_move_notes = []
+	return move if int(move["from"]["season"]) == held else {}
+
+
+## Where the ladder stands before a change, kept until a result screen takes the move (a stale season's starts over).
+static func _mark() -> void:
+	if _moved_from.is_empty() or int(_moved_from["season"]) != held:
+		_moved_from = snapshot()
+		_moved_by = {}
+		_move_notes = []
+
+
+static func _note(why: String) -> void:
+	_mark()
+	if why not in _move_notes:
+		_move_notes.append(why)
 
 
 ## Toward the next tier: its name, the dread still to earn, how far through this tier you are (0..1), and the seal that
@@ -369,12 +494,14 @@ static func pay(road: String, base: int, day := "") -> int:
 	if n <= 0 or base == 0:
 		return 0
 	refresh(n)
+	_mark()
 	if day.is_empty():
 		day = today()
 	var was := tier()
 	var before := dread
 	dread = maxi(dread + (roundi(base * LANTERN) if base > 0 and lit(day) else base), int(TIERS[was]["from"]) if base < 0 else 0)
 	var landed := dread - before
+	_moved_by[road] = int(_moved_by.get(road, 0)) + landed
 	if gain_day != today():
 		gain_day = today()
 		gained = 0
@@ -400,6 +527,7 @@ static func night(ids: Array) -> int:
 	if n <= 0 or ids.is_empty():
 		return 0
 	refresh(n)
+	_mark()  # before the Diamond seal breaks
 	if not night_seal:
 		night_seal = true
 		RunState.log_event("seal_broken", {"seal": "night", "season": n})
@@ -410,8 +538,9 @@ static func night(ids: Array) -> int:
 
 
 ## A VERSUS round against `rival` (their FearFlip ID): a win pays VERSUS_WIN; a loss costs VERSUS_LOSS from PLATINUM up,
-## unless a Ward takes it. Only VERSUS_ROUNDS rounds a UTC day count, VERSUS_RIVAL_ROUNDS against any one rival.
-static func versus(won: bool, rival: String) -> int:
+## unless a Ward takes it. Only VERSUS_ROUNDS rounds a UTC day count, VERSUS_RIVAL_ROUNDS against any one rival. `key`
+## names the round (Versus.round_key): one already paid today pays nothing again.
+static func versus(won: bool, rival: String, key := "") -> int:
 	var n := current()
 	if n <= 0:
 		return 0
@@ -419,17 +548,30 @@ static func versus(won: bool, rival: String) -> int:
 		versus_day = today()
 		versus_rounds = 0
 		versus_rivals = {}
+		versus_paid = []
+	if not key.is_empty() and key in versus_paid:
+		return 0
+	refresh(n)
 	if versus_rounds >= VERSUS_ROUNDS or int(versus_rivals.get(rival, 0)) >= VERSUS_RIVAL_ROUNDS:
+		_note("capped")
 		return 0
 	versus_rounds += 1
 	versus_rivals[rival] = int(versus_rivals.get(rival, 0)) + 1
-	refresh(n)
+	if not key.is_empty():
+		versus_paid.append(key)
+	_mark()
 	if won:
 		return pay("versus", VERSUS_WIN)
 	if tier() >= LOSSES_FROM and ward:
 		ward = false
+		_note("ward")
 	elif tier() >= LOSSES_FROM:
-		return pay("versus", -VERSUS_LOSS)
+		var lost := pay("versus", -VERSUS_LOSS)
+		if lost == 0:
+			_note("floor")  # at the tier's floor already: you never drop a tier
+		return lost
+	else:
+		_note("safe")
 	_save()
 	return 0
 
@@ -471,6 +613,7 @@ static func load_state(cfg: ConfigFile) -> void:
 	versus_day = cfg.get_value("season", "versus_day", "")
 	versus_rounds = cfg.get_value("season", "versus_rounds", 0)
 	versus_rivals = cfg.get_value("season", "versus_rivals", {})
+	versus_paid = cfg.get_value("season", "versus_paid", [])
 	skip_logged = cfg.get_value("season", "skip_logged", "")
 
 
@@ -490,6 +633,7 @@ static func save_state(cfg: ConfigFile) -> void:
 	cfg.set_value("season", "versus_day", versus_day)
 	cfg.set_value("season", "versus_rounds", versus_rounds)
 	cfg.set_value("season", "versus_rivals", versus_rivals)
+	cfg.set_value("season", "versus_paid", versus_paid)
 	cfg.set_value("season", "skip_logged", skip_logged)
 
 

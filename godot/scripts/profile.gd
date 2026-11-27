@@ -77,8 +77,14 @@ static var play_time := 0.0
 static var rivals: Array[Dictionary] = []
 ## Your friends (user, 24 Nov 2026: a drawer on the dashboard's left edge, online and offline, invite them, their
 ## profiles): their cards as rivals keep them (CARD_KEYS + "name"), in the order added, refreshed by every here().
-## One-sided, like following: adding a friend asks nothing of them (there are no accounts to ask through yet).
+## Adding a friend asks nothing of them, but they hear of it (user, 24 Nov 2026: a friend list both sides see): your
+## list goes up with every here(), and theirs shows you under ADDED YOU with ADD BACK (`added`).
 static var friends: Array[Dictionary] = []
+## Players who added you that you haven't added back (or waved off, `ignored`), as the last here() said: their cards
+## with "online" and "ago". Not saved.
+static var added: Array[Dictionary] = []
+## The IDs whose add you waved off (×): never shown under ADDED YOU again, unless you add them yourself. Saved.
+static var ignored: Array[String] = []
 ## What the last here() said of each friend, by ID: {"online": bool, "ago": seconds since their game last said "here",
 ## -1 for never}. Not saved: an ID missing here is unknown, shown offline.
 static var presence := {}
@@ -98,8 +104,10 @@ static func load_state(cfg: ConfigFile) -> bool:
 	play_time = cfg.get_value("profile", "play_time", 0.0)
 	rivals.assign(cfg.get_value("profile", "rivals", []))
 	friends.assign(cfg.get_value("profile", "friends", []))
+	ignored.assign(cfg.get_value("profile", "ignored", []))
 	presence = {}
 	invites.clear()
+	added.clear()
 	var minted := id.is_empty() or secret.is_empty()
 	if id.is_empty():
 		id = new_id()
@@ -116,6 +124,7 @@ static func save_state(cfg: ConfigFile) -> void:
 	cfg.set_value("profile", "play_time", play_time)
 	cfg.set_value("profile", "rivals", rivals)
 	cfg.set_value("profile", "friends", friends)
+	cfg.set_value("profile", "ignored", ignored)
 
 
 ## "FF-" and six digits, minted once per profile. Random: the player directory turns away an ID another game put up
@@ -412,8 +421,20 @@ static func add_friend(card: Dictionary) -> bool:
 	for key in CARD_KEYS:
 		kept[key] = card.get(key, "" if Versus.SHAPES[Versus.CARD][CARD_KEYS.find(key)] == TYPE_STRING else 0)
 	friends.append(kept)
+	ignored.erase(friend_id)
+	if card.has("online"):  # an ADD BACK: they were here a moment ago, so show them as the answer said
+		presence[friend_id] = {"online": card["online"] == true, "ago": _whole(card.get("ago"), -1)}
+	added.assign(added.filter(func(other: Dictionary) -> bool: return other["id"] != friend_id))
 	MetaState.save()
 	return true
+
+
+## × on someone who added you: off ADDED YOU for good (they stay a player you can find and add).
+static func ignore_add(player_id: String) -> void:
+	if not ignored.has(player_id):
+		ignored.append(player_id)
+	added.assign(added.filter(func(other: Dictionary) -> bool: return other["id"] != player_id))
+	MetaState.save()
 
 
 static func remove_friend(friend_id: String) -> void:
@@ -493,6 +514,17 @@ static func take_here(answer: Variant) -> bool:
 		invite["ago"] = _whole(entry.get("ago"), 0)
 		waiting.append(invite)
 	invites = waiting
+	var adders: Array[Dictionary] = []
+	var new_adds: Array = answer["added"] if answer.get("added") is Array else []  # an older relay sends none
+	for entry: Variant in new_adds:
+		var cards := _cards([entry])
+		if cards.is_empty() or cards[0]["id"] == id or is_friend(cards[0]["id"]) or ignored.has(cards[0]["id"]):
+			continue
+		var adder: Dictionary = cards[0]
+		adder["online"] = entry.get("online", false) == true
+		adder["ago"] = _whole(entry.get("ago"), -1)
+		adders.append(adder)
+	added = adders
 	return true
 
 

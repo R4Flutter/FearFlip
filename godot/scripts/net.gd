@@ -6,21 +6,33 @@ extends RefCounted
 ## loads; the relay's notices come through it as Versus.PEER_JOINED / PEER_LEFT. Text on the socket is only ever the
 ## relay's own.
 
-## The deployed relay ("" until `npm run deploy` in server/versus prints it, as wss://...). Debug builds without it use
-## the local one (`npm run dev` there; wrangler.jsonc's dev port: not wrangler's usual 8787, which another tool on this
-## machine holds, so every room closed as "out of reach").
-const SERVER := ""
+## The deployed relay (Cloudflare Workers free plan, `npm run deploy` in server/versus; user, 24 Nov 2026: "deploy
+## it"): every real game uses it, a release or a debug run from the editor alike, so friends and rooms reach other PCs
+## and phones. Tests and scratch `-s` scripts never do (they would put test players in the live directory), nor a debug
+## run started with `-- --local-relay` (a web debug page: `?local-relay` in its address): those use the local one
+## (`npm run dev` there; wrangler.jsonc's dev port: not wrangler's usual 8787, which another tool on this machine holds).
+const SERVER := "wss://fearflip-versus.naikraj116.workers.dev"
 const DEV_SERVER := "ws://127.0.0.1:8790"
 ## A room code: five of these (no 0/O or 1/I, which look alike read out), as the relay checks.
 const CODE_CHARS := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const CODE_LENGTH := 5
-## Why the link closed, for the page to say.
-const PROBLEMS := {4001: "THAT ROOM IS FULL", 4002: "THE GAME SENT TOO MUCH", 4003: "THE GAME SENT TOO FAST"}
+## Why the link closed, for the page to say. The relay refuses (server/versus rules.js refusal, user 24 Nov 2026:
+## "people can create and join in their game only"): a room someone is in can't be made again (TAKEN: the menu makes
+## another code), a room nobody is in can't be joined, and nobody joins a room their own profile is in.
+const TAKEN := 4004
+const PROBLEMS := {4001: "THAT ROOM IS FULL", 4002: "THE GAME SENT TOO MUCH", 4003: "THE GAME SENT TOO FAST",
+		TAKEN: "THAT CODE IS TAKEN", 4005: "NO ROOM WITH THAT CODE  ·  IT MAY HAVE CLOSED", 4006: "THAT'S YOUR OWN ROOM"}
+## The relay's {"error": ...} notices, by the close code that follows them.
+const REFUSED := {"full": 4001, "taken": TAKEN, "closed": 4005, "self": 4006}
 
 static var code := ""
 static var peer_here := false
 ## Why the link closed ("" while it's fine).
 static var problem := ""
+## The relay said the room's code was someone else's room (TAKEN): whoever made it makes another.
+static var taken := false
+## A debug run asked for the local relay (1) or not (0); -1 until first asked (_local_relay).
+static var _asked_local := -1
 static var _socket: WebSocketPeer
 static var _opened := false
 static var _inbox: Array[Array] = []
@@ -29,7 +41,23 @@ static var _sent_at := 0.0
 
 
 static func server() -> String:
+	if _local_relay():
+		return DEV_SERVER
 	return SERVER if not SERVER.is_empty() else (DEV_SERVER if OS.is_debug_build() else "")
+
+
+## A debug build on the local relay: under tests or a scratch script, or asked for (--local-relay, ?local-relay).
+static func _local_relay() -> bool:
+	if not OS.is_debug_build():
+		return false
+	if not RunState.is_game():
+		return true
+	if _asked_local < 0:
+		var asked := OS.get_cmdline_user_args().has("--local-relay")
+		if OS.has_feature("web"):  # JavaScriptBridge hands a JS boolean back as 0/1
+			asked = asked or int(JavaScriptBridge.eval("location.search.indexOf('local-relay') >= 0")) == 1
+		_asked_local = 1 if asked else 0
+	return _asked_local == 1
 
 
 ## The relay's address for plain requests (the player directory: Profile.publish, Profile.search): https:// for its
@@ -79,14 +107,18 @@ static func clean_code(text: String) -> String:
 	return typed
 
 
-## Into room `room`, leaving any other. False (with `problem` saying why) if it can't even try.
-static func join(room: String) -> bool:
+## Into room `room`, leaving any other: one you `making` (CREATE: the relay refuses a code someone is in), else one
+## someone made (it refuses a room nobody is in), as your FearFlip ID (it refuses a room your own profile is in).
+## False (with `problem` saying why) if it can't even try.
+static func join(room: String, making := false) -> bool:
 	leave()
+	taken = false
 	if server().is_empty():
 		problem = "VERSUS HAS NO SERVER IN THIS BUILD YET"
 		return false
 	_socket = WebSocketPeer.new()
-	if _socket.connect_to_url("%s/room/%s" % [server(), room]) != OK:
+	var url := "%s/room/%s?as=%s&id=%s" % [server(), room, "make" if making else "join", Profile.id.uri_encode()]
+	if _socket.connect_to_url(url) != OK:
 		_socket = null
 		problem = "THE VERSUS SERVER IS OUT OF REACH"
 		return false
@@ -159,7 +191,9 @@ static func poll() -> void:
 				_inbox.append(msg)
 	elif state == WebSocketPeer.STATE_CLOSED:
 		var why := _socket.get_close_code()
-		problem = PROBLEMS.get(why, "THE CONNECTION DROPPED" if _opened else "THE VERSUS SERVER IS OUT OF REACH")
+		taken = taken or why == TAKEN
+		if problem.is_empty():  # else a refusal's notice already said why
+			problem = PROBLEMS.get(why, "THE CONNECTION DROPPED" if _opened else "THE VERSUS SERVER IS OUT OF REACH")
 		if peer_here:
 			_inbox.append([Versus.PEER_LEFT])
 		peer_here = false
@@ -179,8 +213,10 @@ static func _notice(text: String) -> void:
 		"left":
 			peer_here = false
 			_inbox.append([Versus.PEER_LEFT])
-	if notice.get("error", "") == "full":
-		problem = PROBLEMS[4001]
+	var refused: int = REFUSED.get(notice.get("error", ""), 0)
+	if refused != 0:
+		problem = PROBLEMS[refused]
+		taken = taken or refused == TAKEN
 
 
 static func _now() -> float:

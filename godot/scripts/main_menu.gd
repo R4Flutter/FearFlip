@@ -94,9 +94,11 @@ const DRAG_FOLLOW := 0.6
 ## The 3D hero's view: centred in the gap between the menu column and the right side. A press that moves less than
 ## TAP_SLOP px on him is a tap.
 const LOBBY := Rect2(268, 0, 560, 720)
-## VERSUS's room: the key art sinks under this crimson dark (alpha ROOM_VEIL, over ROOM_VEIL_TIME s) while the Devil
-## stands behind your body (LobbyStage.set_room).
+## VERSUS's room: the key art sinks under this crimson dark (alpha ROOM_VEIL, over ROOM_VEIL_TIME s) while a room is
+## open (LobbyStage.set_room); the Devil only stands behind your body once your friend is in (set_friend).
 const ROOM_DARK := Color(0.06, 0.0, 0.015)
+## A room made on a code the relay says is taken moves to a new code, at most this many times in a row.
+const ROOM_TRIES := 3
 ## The room's name plates (BGMI's squad plates): yours and the Devil's (your friend), each this big, PLATE_GAP px apart,
 ## PLATE_DROP px under your platter's near rim.
 const PLATE_SIZE := Vector2(200, 62)
@@ -310,6 +312,11 @@ var _versus_starting := false
 ## you is them, and the host's big button reads PLAY.
 var _versus_join: Control
 var _friend_in := false
+## The friends asked into the room you made (FriendsDrawer._invite): asked again if the relay says its code was taken
+## and the room moves to another.
+var _room_invites: Array[String] = []
+## Rooms made in a row whose code the relay said was taken: past ROOM_TRIES, it stops trying.
+var _room_tries := 0
 ## The room's name plates under the platters (_paint_plates), and what they were last painted from.
 var _plates: Control
 var _plate_key := ""
@@ -358,6 +365,7 @@ func _ready() -> void:
 	if not RunState.is_campaign():
 		RunState.leave_daily()  # the menu always holds the campaign (back from a race, its page shows)
 	Net.leave()  # a room lives only through its match
+	Season.take_move()  # the season plate shows the ladder as it stands: a move no result page played is old news
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_body = _base_font()
 	_display = _tracked(_body, 1)
@@ -1723,12 +1731,19 @@ func _name_plate(slot: int, title: String, card: Dictionary, leads: bool) -> But
 	return plate
 
 
-func _open_room(code: String, made: bool) -> void:
+## Into room `code`: one you `made` (CREATE, INVITE: you host it), else a friend's (their code or invite). `again`: the
+## relay said the last code you made was taken, so the friends you'd asked in are asked into this one instead.
+func _open_room(code: String, made: bool, again := false) -> void:
 	Versus.reset()
 	_friend_in = false
 	Versus.host = made
-	if Net.join(code) and made:
+	if not again:
+		_room_invites.clear()
+		_room_tries = 0
+	if Net.join(code, made) and made:
 		Portal.show_invite(code)
+		for friend_id in _room_invites:
+			Profile.invite(friend_id, code)
 	_paint_versus()
 
 
@@ -1805,6 +1820,10 @@ func _tick_versus_room() -> void:
 	if Net.code.is_empty() or _versus_starting:
 		return
 	Net.poll()
+	if Net.taken and Versus.host and _room_tries < ROOM_TRIES:  # someone already plays on that code: make another
+		_room_tries += 1
+		_open_room(Net.new_code(), true, true)
+		return
 	for msg in Net.drain():
 		match msg[0]:
 			Versus.PEER_JOINED:
@@ -1812,6 +1831,14 @@ func _tick_versus_room() -> void:
 				Net.send([Versus.HELLO, Versus.PROTOCOL, Versus.my_name])
 			Versus.CARD:
 				Versus.peer_card = Profile.read_card(msg)
+				if Versus.peer_card["id"] == Profile.id:  # your own profile in another window (an older relay let it in)
+					Net.leave()
+					Net.problem = Net.PROBLEMS[4006]
+					Versus.reset()
+					_friend_in = false
+					Portal.hide_invite()
+					_paint_versus()
+					return
 			Versus.HELLO:
 				if msg[1] != Versus.PROTOCOL:
 					Net.leave()

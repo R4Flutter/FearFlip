@@ -276,6 +276,10 @@ const POP_BADGE := 34.0
 ## (a wire change) once two heroes ship.
 var player_model: PackedScene = load(MetaState.hero_model())
 const DEVIL_MODEL = preload("res://assets/character/skleton_added_devil.glb")
+## The ladder's move after a match (plans/14 §4): every result page plays it once (_show_ladder).
+const LeagueProgress := preload("res://scripts/league_progress.gd")
+## The death screen's verdict lands first; the run's ladder move follows it.
+const DEATH_LADDER_AFTER := 1.6
 const FOOTSTEP_PATHS: Array[String] = [
 	"res://assets/audio/sfx_footstep_1.mp3",
 	"res://assets/audio/sfx_footstep_2.mp3",
@@ -3723,6 +3727,23 @@ func _season_status() -> String:
 		line += "   ·   LANTERN ×%s" % Season.LANTERN
 	return line
 
+## The ladder's move since a result page last showed it (Season.take_move: what each road landed, rank by rank), played
+## once by LeagueProgress over `parent`: the VERSUS round's page, an ending's page, the death screen. Nothing when the
+## ladder hasn't moved. It only shows: the dread was paid where it was earned.
+func _show_ladder(parent: Node) -> Control:
+	var move := Season.take_move()
+	if move.is_empty() or not is_instance_valid(parent):
+		return null
+	var screen := LeagueProgress.new()
+	screen.move = move
+	parent.add_child(screen)
+	return screen
+
+## The run's ladder over the death screen once its verdict has landed: not if you've already revived or gone.
+func _ladder_over_death() -> void:
+	if game_state == "lost" and death_screen.visible:
+		_show_ladder(get_node("Overlays"))
+
 ## The ending this Gate plays (plans/06 §2): the true one on a first run from floor 1 through the last Gate, else
 ## the act's own the first time it falls ("" once seen).
 func _gate_ending() -> String:
@@ -3947,6 +3968,7 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 	MainMenu.corners(page, card)
 	page.modulate.a = 0.0
 	page.create_tween().tween_property(page, "modulate:a", 1.0, 0.6)
+	_show_ladder(page)  # the run's ladder first (a Long Night medal, a Daily, a Gate's seal), then this page
 
 ## A button on the ending's card: a UI-kit chip (`primary` lit in blood), the pointer's hover its focus.
 func _ending_button(parent: Control, node_name: String, text: String, primary: bool) -> Button:
@@ -4129,6 +4151,7 @@ func _lose_game(cause: String = "devil") -> void:
 		business += "\n" + "   ·   ".join(news)
 	death_screen.show_death(DEATH_TEXT[cause][0], DEATH_TEXT[cause][1], detail, revive_text, can_revive, retry, business, share)
 	get_node("HUD").visible = false  # the death screen stands alone
+	get_tree().create_timer(DEATH_LADDER_AFTER).timeout.connect(_ladder_over_death)
 	if cause == "devil" and tape.size() >= 5:
 		_start_devil_cam()
 
@@ -4439,6 +4462,7 @@ func _toggle_map() -> void:
 				map_opened_at = elapsed
 				if versus != null:
 					versus.heard(Versus.Sound.MAP, Versus.NOISE_MAP)  # it rustles: a player's Devil hears that
+				_noise(player_cell, DevilBrain.NOISE_MAP)  # and so does the Devil of the campaign
 				_refresh_minimap()
 				if fixed_seed == 0:
 					RunState.log_event("map_open", {"floor": rule.floor_number, "act": rule.act, "world": world,

@@ -7,11 +7,14 @@ extends Node
 ## shows the rest from those reports: the runner's body on a puppet, what it hears as 3D sound and a ripple through the
 ## walls, the flips, the lids, the keys and the clock. Then both show the round, and after round 2 the match.
 
-## A heard sound's ripple: how long it lasts, its radius from and to (m), its colour; the map's carries wider.
+## A heard sound's ripple: how long it lasts, its radius from and to (m), its colour. Louder sounds read louder
+## (user, 24 Nov 2026: "sprinting makes more sound"): per Versus.Sound (STEP, SPRINT, MAP), the ripple spreads this many
+## times as wide and the sound plays this many dB up.
 const RIPPLE_TIME := 1.0
 const RIPPLE_SIZE := Vector2(0.3, 1.8)
 const RIPPLE_COLOR := Color(1.0, 0.25, 0.2, 0.85)
-const RIPPLE_WIDE := 1.5
+const RIPPLE_WIDE: Array[float] = [1.0, 2.0, 1.5]
+const HEARD_DB: Array[float] = [0.0, 6.0, 2.0]
 ## Heard is heard: a sound it hears plays loud enough from wherever it came.
 const HEARD_UNIT := 8.0
 ## The runner's puppet goes out of sight this long after the last SEEN.
@@ -336,7 +339,7 @@ func _hear(cell: Vector2i, kind: int) -> void:
 	sound.stream = load(PaperMap.OPEN_SOUND) if kind == Versus.Sound.MAP else _steps
 	sound.bus = Settings.SFX_BUS
 	sound.unit_size = HEARD_UNIT
-	sound.volume_db = 4.0 if kind == Versus.Sound.SPRINT else 0.0
+	sound.volume_db = HEARD_DB[clampi(kind, 0, HEARD_DB.size() - 1)]
 	sound.position = at + Vector3(0, 0.2, 0)
 	main.add_child(sound)
 	sound.finished.connect(sound.queue_free)
@@ -356,7 +359,7 @@ func _hear(cell: Vector2i, kind: int) -> void:
 	ring.position = at + Vector3(0, 0.05, 0)
 	ring.scale = Vector3.ONE * RIPPLE_SIZE.x
 	main.add_child(ring)
-	var wide := RIPPLE_SIZE.y * (RIPPLE_WIDE if kind != Versus.Sound.STEP else 1.0)
+	var wide := RIPPLE_SIZE.y * RIPPLE_WIDE[clampi(kind, 0, RIPPLE_WIDE.size() - 1)]
 	var tween := ring.create_tween().set_parallel()
 	tween.tween_property(ring, "scale", Vector3.ONE * wide, RIPPLE_TIME).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	tween.tween_property(look, "albedo_color:a", 0.0, RIPPLE_TIME)
@@ -433,7 +436,8 @@ func _record(result: int, seconds: float) -> void:
 	Versus.results.append({"host_ran": runner == Versus.host, "result": result, "seconds": seconds})
 	Profile.note_round(runner, result)
 	if result < Versus.Result.RUNNER_LEFT:  # a forfeit counts for nobody's season (plans/14 §4.2)
-		Season.versus((result == Versus.Result.ESCAPED) == runner, str(Versus.peer_card.get("id", "")))
+		Season.versus((result == Versus.Result.ESCAPED) == runner, str(Versus.peer_card.get("id", "")),
+				"%d/%d" % [Versus.match_seed, Versus.round_number])  # the round's key: it pays once, however it's reported
 	RunState.log_event("versus", {"round": Versus.round_number, "runner": runner, "result": RESULT_NAMES[result],
 			"time": seconds, "hard": Versus.hard})
 
@@ -520,6 +524,8 @@ func _show_round() -> void:
 	_paint_status()
 	_page.modulate.a = 0.0
 	_page.create_tween().tween_property(_page, "modulate:a", 1.0, 0.4)
+	if started and not away:
+		main._show_ladder(_page)  # the round's dread on the ladder first; its CONTINUE gives NEXT ROUND the focus back
 
 
 func _title() -> String:

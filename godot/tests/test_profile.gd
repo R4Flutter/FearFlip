@@ -32,6 +32,8 @@ func _reset() -> void:
 	Profile.friends.clear()
 	Profile.presence = {}
 	Profile.invites.clear()
+	Profile.added.clear()
+	Profile.ignored.clear()
 	Profile.chosen_name = ""
 	Profile.portal_name = ""
 	Profile.play_time = 0.0
@@ -314,3 +316,26 @@ func test_friends_are_kept_and_a_here_answer_says_who_is_on() -> void:
 	Profile.remove_friend("FF-600002")
 	assert_false(Profile.is_friend("FF-600002"))
 	assert_false(Profile.is_online("FF-600002"))
+
+
+## User, 24 Nov 2026: a friend list both sides see. A "here" answer's `added` (players whose list holds you) waits
+## under ADDED YOU, minus friends, yourself and anyone you waved off (kept with the profile); ADD BACK takes them off it.
+func test_who_added_you_waits_until_you_add_back_or_wave_it_off() -> void:
+	Profile.add_friend(_card("FF-600011").merged({"name": "ROOK"}, true))
+	var answer := {"friends": [], "invites": [], "added": [_card("FF-600011").merged({"name": "ROOK"}, true),
+			_card(Profile.id), _card("FF-600012").merged({"name": "SAGE", "online": true, "ago": 2.0}, true),
+			_card("FF-600013").merged({"name": "TERN"}, true)]}
+	assert_true(Profile.take_here(answer))
+	assert_eq(Profile.added.map(func(card: Dictionary) -> String: return card["id"]), ["FF-600012", "FF-600013"],
+			"not a friend already, not yourself")
+	assert_true(Profile.added[0]["online"])
+	Profile.ignore_add("FF-600013")
+	MetaState.load_profile()
+	assert_true(Profile.ignored.has("FF-600013"), "kept with the profile")
+	assert_true(Profile.take_here(answer))
+	assert_eq(Profile.added.size(), 1, "waved off for good")
+	assert_true(Profile.add_friend(Profile.added[0]))
+	assert_true(Profile.added.is_empty(), "added back")
+	assert_true(Profile.is_online("FF-600012"), "online at once, as the answer said")
+	assert_true(Profile.take_here({"friends": [], "invites": []}), "an older relay sends no `added`")
+	assert_true(Profile.added.is_empty())

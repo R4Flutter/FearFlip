@@ -44,6 +44,8 @@ func teardown() -> void:
 	Profile.friends.clear()
 	Profile.presence = {}
 	Profile.invites.clear()
+	Profile.added.clear()
+	Profile.ignored.clear()
 
 
 func test_fresh_run_offers_play_only() -> void:
@@ -580,6 +582,133 @@ func test_the_drawer_lists_friends_online_first_with_their_invites() -> void:
 	assert_true(Profile.invites.is_empty(), "turned down")
 	assert_false(drawer._badge.visible)
 	drawer.close(true)
+
+
+## User, 24 Nov 2026: "when I click create room, devil directly comes, but it should come when player 2 accepts". The
+## room's floor shows at once (your platter, an empty one behind you); the Devil only when your friend is in, and it
+## goes when they do.
+func test_the_devil_comes_only_once_your_friend_is_in() -> void:
+	var menu := _spawn_menu(1)
+	var lobby = menu._lobby
+	if lobby._loading:  # take the body's threaded load here, as _process would
+		lobby._loading = false
+		lobby._build_body(ResourceLoader.load_threaded_get(lobby._model))
+	Versus.reset()
+	Versus.host = true
+	Net.code = "K7QMX"
+	Net.problem = ""
+	menu._paint_versus()
+	assert_true(lobby.in_room(), "CREATE: the room's floor shows, for the name plates")
+	assert_false(lobby._pair_goal, "but nobody stands behind you yet")
+	assert_true(lobby._devil_loading or lobby._grab != null, "the Devil's model loads meanwhile")
+	if lobby._devil_loading:  # its threaded load, as _process would take it
+		lobby._devil_loading = false
+		lobby._build_room(ResourceLoader.load_threaded_get(lobby.DEVIL_MODEL))
+	assert_false(lobby._pair_goal or lobby.devil_in(), "loaded, it still waits for your friend")
+	assert_true(_texts(menu._plates).has("INVITE A DEVIL"), str(_texts(menu._plates)))
+	Net.peer_here = true
+	Net._inbox.append([Versus.HELLO, Versus.PROTOCOL, "RustyCake"])
+	menu._tick_versus_room()
+	assert_true(lobby._pair_goal, "your friend is in: the Devil blinks in behind you")
+	lobby._swap()  # the blink's dark middle
+	assert_true(lobby.devil_in())
+	Net.peer_here = false
+	Net._inbox.append([Versus.PEER_LEFT])
+	menu._tick_versus_room()
+	assert_false(lobby._pair_goal, "they left: it blinks away")
+	lobby._swap()
+	assert_false(lobby.devil_in())
+	assert_true(lobby.in_room(), "and the room waits for the next one")
+	menu._leave_room()
+	assert_false(lobby._room)
+	Versus.reset()
+
+
+## User, 24 Nov 2026: "people can create and join in their game only". A second window on your own profile is no
+## opponent: if a relay let it in, the card gives it away and both leave.
+func test_your_own_profile_in_your_room_is_turned_away() -> void:
+	var menu := _spawn_menu(1)
+	Versus.reset()
+	Versus.host = true
+	Net.code = "K7QMX"
+	Net.problem = ""
+	Net.peer_here = true
+	Net._inbox.append(Profile.card())
+	Net._inbox.append([Versus.HELLO, Versus.PROTOCOL, "ME AGAIN"])
+	menu._tick_versus_room()
+	assert_false(menu._friend_in, "nobody plays themselves")
+	assert_true(Net.code.is_empty(), "out of the room")
+	assert_eq(Net.problem, Net.PROBLEMS[4006])
+	assert_true(_texts(menu._versus_room).has(Net.PROBLEMS[4006]), str(_texts(menu._versus_room)))
+	assert_false(Profile.rivals.any(func(rival: Dictionary) -> bool: return rival["id"] == Profile.id), "nor a rival")
+	Net.problem = ""
+	Versus.reset()
+
+
+## The relay says a code you made is someone else's room (both would think they host): the room moves to a new code,
+## and the friends you'd asked in are asked into that one.
+func test_a_taken_code_moves_the_room_and_its_invites() -> void:
+	var menu := _spawn_menu(1)
+	menu._open_room("K7QMX", true)
+	menu._room_invites.append("FF-500031")
+	Net._notice('{"error":"taken"}')
+	assert_true(Net.taken)
+	menu._tick_versus_room()
+	assert_ne(Net.code, "K7QMX", "a new code")
+	assert_false(Net.code.is_empty())
+	assert_true(Versus.host, "still yours")
+	assert_false(Net.taken)
+	assert_true(menu._room_invites.size() == 1 and menu._room_invites[0] == "FF-500031", "the invite goes along")
+	assert_eq(menu._room_tries, 1)
+	menu._leave_room()
+	Versus.reset()
+
+
+## User, 24 Nov 2026: a friend list both sides see. Who added you waits under ADDED YOU: ADD BACK, or × for good.
+func test_the_drawer_shows_who_added_you_and_adds_them_back() -> void:
+	var menu := _spawn_menu(1)
+	var drawer := menu._friends
+	Profile.added.assign([_friend("FF-500021", "WREN", {"online": true, "ago": 0}), _friend("FF-500022", "OWL")])
+	drawer._paint_handle()
+	assert_eq(drawer._badge_label.text, "2", "they wait on the tab's badge")
+	drawer.open()
+	assert_ne(drawer._list.find_child("Section_AddedYou", true, false), null)
+	(drawer._list.find_child("AddBack_FF-500021", true, false) as Button).pressed.emit()
+	assert_true(Profile.is_friend("FF-500021"), "added back")
+	assert_true(Profile.is_online("FF-500021"), "shown online, as the answer said")
+	assert_eq(drawer._list.find_child("AddBack_FF-500021", true, false), null, "off ADDED YOU")
+	assert_ne(drawer._list.find_child("Friend_FF-500021", true, false), null, "in your friends, ready to invite")
+	assert_false((drawer._list.find_child("Invite_FF-500021", true, false) as Button).disabled)
+	(drawer._list.find_child("Ignore_FF-500022", true, false) as Button).pressed.emit()
+	assert_true(Profile.ignored.has("FF-500022"))
+	assert_true(Profile.added.is_empty())
+	assert_false(drawer._badge.visible)
+	drawer.close(true)
+
+
+## JOIN on an invite never strands a friend already in your room with you; one for the room you're in just shows it.
+func test_join_keeps_a_friend_in_your_room() -> void:
+	var menu := _spawn_menu(1)
+	var drawer := menu._friends
+	Versus.reset()
+	Versus.host = true
+	Net.code = "K7QMX"
+	Net.problem = ""
+	menu._friend_in = true
+	Versus.peer_card = _friend("FF-500041", "LYNX")
+	drawer._join(_friend("FF-500042", "MOLE", {"room": "ABCDE"}))
+	assert_eq(Net.code, "K7QMX", "still in your room")
+	assert_true(drawer._note.text.begins_with("LEAVE YOUR ROOM FIRST"), drawer._note.text)
+	Profile.friends.assign([_friend("FF-500041", "LYNX")])
+	Profile.presence = {"FF-500041": {"online": true, "ago": 0}}
+	drawer.open()
+	var invite := drawer._list.find_child("Invite_FF-500041", true, false) as Button
+	assert_true(invite.disabled, "your friend is in your room already")
+	assert_true(_texts(invite).has("IN ROOM") or invite.text == "IN ROOM", str(_texts(invite)))
+	drawer.close(true)
+	menu._friend_in = false
+	Net.code = ""
+	Versus.reset()
 
 
 func _friend(id: String, called: String, more := {}) -> Dictionary:

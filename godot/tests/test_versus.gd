@@ -60,6 +60,28 @@ func test_untrusted_bytes_are_dropped() -> void:
 	assert_true(Versus.decode(var_to_bytes([Versus.HELLO, Versus.PROTOCOL, "x".repeat(400)])).is_empty(), "over MAX_BYTES")
 
 
+## User, 24 Nov 2026: "people can create and join in their game only". The relay turns away your own profile, a code
+## nobody is in (no host would ever start it) and a code someone is already in (two hosts); the page says why.
+func test_the_relay_says_why_a_room_turned_you_away() -> void:
+	for refused: String in ["full", "self", "closed", "taken"]:
+		Net.problem = ""
+		Net.taken = false
+		Net._notice(JSON.stringify({"error": refused}))
+		assert_eq(Net.problem, Net.PROBLEMS[Net.REFUSED[refused]], refused)
+		assert_eq(Net.taken, refused == "taken", "only a taken code is made again: " + refused)
+	assert_eq(Net.PROBLEMS[4006], "THAT'S YOUR OWN ROOM")
+	Net.problem = ""
+	Net.taken = false
+
+
+## The relay is deployed (user, 24 Nov 2026): a real game uses it, but tests never touch it, or every run would put
+## test players in the live directory.
+func test_tests_stay_on_the_local_relay() -> void:
+	assert_true(Net.SERVER.begins_with("wss://"), "a real game reaches the deployed relay")
+	assert_eq(Net.server(), Net.DEV_SERVER, "a test asks this PC's relay, never the live one")
+	assert_eq(Net.http_server(), "http" + Net.DEV_SERVER.substr(2))
+
+
 func test_the_runner_is_sent_only_where_the_devil_could_see_them() -> void:
 	var layout := FloorLayout.generate(7, 12, 2, 1)
 	var seen := 0

@@ -54,6 +54,29 @@ describe('the friends drawer', () => {
 		expect(nobody.status).toBe(404);
 	});
 
+	// User, 24 Nov 2026: a friend list both sides see. Adding someone tells them, until they add you back.
+	it('tells a player who added them, until they add back', async () => {
+		await publish('FF-300041', 'Hazel');
+		await publish('FF-300042', 'Iris', OTHER_KEY);
+		await here('FF-300041', ['FF-300042']); // Hazel adds Iris
+		let iris = await here('FF-300042', [], OTHER_KEY);
+		expect(iris.body.added).toEqual([{ ...STATS, id: 'FF-300041', name: 'HAZEL', online: true, ago: 0 }]);
+		expect((await here('FF-300041', ['FF-300042'])).body.added).toEqual([]); // Iris hasn't added Hazel
+		iris = await here('FF-300042', ['FF-300041'], OTHER_KEY); // Iris adds back
+		expect(iris.body.added).toEqual([]);
+		expect(iris.body.friends.map((friend) => friend.id)).toEqual(['FF-300041']);
+		await here('FF-300041', []); // Hazel takes Iris off her list
+		await here('FF-300042', [], OTHER_KEY);
+		expect((await here('FF-300042', [], OTHER_KEY)).body.added).toEqual([]);
+	});
+
+	it("never counts a list sent under someone else's ID", async () => {
+		await publish('FF-300051', 'Juno');
+		await publish('FF-300052', 'Kite', OTHER_KEY);
+		expect((await here('FF-300051', ['FF-300052'], OTHER_KEY)).status).toBe(409); // Kite's key, Juno's ID
+		expect((await here('FF-300052', [], OTHER_KEY)).body.added).toEqual([]);
+	});
+
 	it('turns away anything that is not a "here" or an invite', async () => {
 		const bad = [
 			['/here', { id: 'FF-300031', secret: 'x', friends: [] }],

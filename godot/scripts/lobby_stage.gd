@@ -83,11 +83,13 @@ const CAST_SHADOW := Vector3(0.8, 2.0, 0.65)
 const SHADOW := Vector2(0.95, 0.85)
 const FOOT_SHADOW := Vector3(0.22, 0.45, 1.0)
 const SOLE_CORE := 0.55
-## VERSUS's room (user, 17 Oct 2026): while a room is open the Devil stands behind the body with a claw on its shoulder
-## (GrabScene's tableau, with a body of its own: the showcase one hides), crimson rims, mist on the floor and a pool of
-## shadow under the Devil (across, along in metres, darkness). The camera backs off along its view ROOM_PULL times as
-## far (the pitch, so the horizon, stays) over ROOM_TIME s, and the drag no longer turns the body. It blinks in: the
-## view fades out and back over ROOM_BLINK s, and the Devil is there.
+## VERSUS's room (user, 17 Oct 2026): while a room is open the camera backs off along its view ROOM_PULL times as far
+## (the pitch, so the horizon, stays) over ROOM_TIME s, the squad's platters light on the floor and the drag no longer
+## turns the body. Once your friend is in (user, 24 Nov 2026: "it should come when player 2 accepts", not on CREATE),
+## the Devil stands behind the body with a claw on its shoulder (GrabScene's tableau, with a body of its own: the
+## showcase one hides), crimson rims, mist on the floor and a pool of shadow under the Devil (across, along in metres,
+## darkness). It blinks in: the view fades out and back over ROOM_BLINK s, and the Devil is there; it blinks away when
+## they go.
 const DEVIL_MODEL := "res://assets/character/skleton_added_devil.glb"
 const ROOM_PULL := 1.6
 const ROOM_TIME := 0.9
@@ -139,13 +141,17 @@ var _look := Vector2.ZERO
 var _fear := 0.0
 var _fear_goal := 0.0
 ## VERSUS's room: the body's scene (the room's pair reuses it), whether a room is open, the camera's way back (0..1),
-## the pair once the Devil's model is in, the mist and the Devil's shadow shown with it.
+## the pair once the Devil's model is in, the room's floor (platters) and on it the Devil's own props (mist, shadow).
+## `_pair_goal`: the pair is (or, mid-blink, is about to be) what shows.
 var _scene: PackedScene
 var _room := false
 var _room_w := 0.0
 var _grab: GrabScene
 var _devil_loading := false
 var _room_props: Node3D
+var _devil_props: Node3D
+var _pair_goal := false
+var _blinking := false
 ## The squad: each slot's platter, and whether your friend (the Devil) is in.
 var _platters: Array[MeshInstance3D] = []
 var _friend_on := false
@@ -169,9 +175,12 @@ func _ready() -> void:
 	_room_props = Node3D.new()
 	_room_props.visible = false
 	_view.add_child(_room_props)
-	VersusIntro.add_mist(_room_props, 5, Vector3(4.0, 0.0, 3.2), ROOM_MIST)
+	_devil_props = Node3D.new()
+	_devil_props.visible = false
+	_room_props.add_child(_devil_props)
+	VersusIntro.add_mist(_devil_props, 5, Vector3(4.0, 0.0, 3.2), ROOM_MIST)
 	var under_devil := _shadow(Vector2(ROOM_SHADOW.x, ROOM_SHADOW.y), ROOM_SHADOW.z, 0.0)
-	under_devil.reparent(_room_props)
+	under_devil.reparent(_devil_props)
 	under_devil.position = Vector3(0.0, 0.003, -GrabScene.DEVIL_BEHIND)
 	_platters = [_platter(Vector3.ZERO, PLATTERS[0]), _platter(Vector3(0.0, 0.0, -GrabScene.DEVIL_BEHIND), PLATTERS[1])]
 	_turntable = Node3D.new()
@@ -219,8 +228,8 @@ func wear_hero(outfit := "") -> void:
 	if _grab != null:
 		_grab.queue_free()
 		_grab = null
-		_turntable.visible = true
-		_room_props.visible = false
+		_pair_goal = false
+		_swap()
 	if _room and not _devil_loading:
 		_devil_loading = ResourceLoader.load_threaded_request(DEVIL_MODEL) == OK
 	_load_hero(look)
@@ -264,17 +273,20 @@ func _process(delta: float) -> void:
 	if _devil_loading and _scene != null and ResourceLoader.load_threaded_get_status(DEVIL_MODEL) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		_devil_loading = false
 		_build_room(ResourceLoader.load_threaded_get(DEVIL_MODEL) as PackedScene)
-	var in_room := _grab != null and _grab.visible
-	_room_w = move_toward(_room_w, 1.0 if in_room else 0.0, delta / ROOM_TIME)
+	var pair := _grab != null and _grab.visible
+	_room_w = move_toward(_room_w, 1.0 if _room else 0.0, delta / ROOM_TIME)
 	var eye := AIM + (EYE - AIM) * lerpf(1.0, ROOM_PULL, smoothstep(0.0, 1.0, _room_w))
 	_camera.look_at_from_position(AIM + (eye - AIM).rotated(Vector3.UP, -parallax.x * ORBIT), AIM)
-	if in_room:
+	if not _room and _room_w <= 0.0 and not _blinking:
+		_room_props.visible = false  # the platters faded out with the room
+	if _room_props.visible:  # the platters fade in as the camera backs off, and breathe; the Devil's lights with it
+		var breath := (1.0 - PLATTER_PULSE * (0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.003))) * smoothstep(0.0, 1.0, _room_w)
+		for i in _platters.size():
+			var color := PLATTER_COLORS[i] if i == 0 or pair else PLATTER_EMPTY
+			(_platters[i].material_override as StandardMaterial3D).albedo_color = Color(color, color.a * breath)
+	if pair:
 		_grab.pose(-1.0, delta)
 		_track_feet(_grab.runner_rig)
-		var breath := 1.0 - PLATTER_PULSE * (0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.003))
-		for i in _platters.size():
-			var color := PLATTER_COLORS[i] if i == 0 or _friend_on else PLATTER_EMPTY
-			(_platters[i].material_override as StandardMaterial3D).albedo_color = Color(color, color.a * breath)
 		return
 	_alone += delta
 	if _alone > SPIN_RETURN_AFTER:  # back to face you, the short way round
@@ -323,25 +335,45 @@ func grabs(point: Vector2) -> bool:
 	return not _room and column.has_point(point)
 
 
-## VERSUS's room opens (the Devil blinks in behind the body, once its model is in) or closes (it blinks away).
+## VERSUS's room opens (the camera backs off, the squad's platters light, the Devil's empty; its model starts loading
+## for when your friend comes) or closes (a Devil there blinks away with it).
 func set_room(on: bool) -> void:
 	if on == _room:
 		return
 	_room = on
 	if on and _grab == null and not _devil_loading:
 		_devil_loading = ResourceLoader.load_threaded_request(DEVIL_MODEL) == OK
-	if _grab != null:
-		_blink()
+	_restage()
 
 
-## Your friend is in (the Devil's platter lights red) or not (it dims).
+## Your friend is in: the Devil blinks in behind you, its claw on your shoulder, and its platter lights red. Gone, it
+## blinks away and the platter dims.
 func set_friend(on: bool) -> void:
+	if on == _friend_on:
+		return
 	_friend_on = on
+	_restage()
 
 
-## True while the room's pair shows (the Devil's model is in and the blink has swapped it in).
+## True while the room's floor shows (the platters, with or without the Devil): the menu hangs the name plates there.
 func in_room() -> bool:
+	return _room and _room_props.visible
+
+
+## True while the Devil stands behind the body (your friend is in and the blink has swapped the pair in).
+func devil_in() -> bool:
 	return _grab != null and _grab.visible
+
+
+## The pair is due (a room, your friend in it, the Devil's model loaded) and wasn't: it blinks in (or away). Only the
+## room changed: the floor shows (or starts fading) at once, unless a blink is about to swap it anyway.
+func _restage() -> void:
+	var due := _room and _friend_on and _grab != null
+	if due != _pair_goal:
+		_pair_goal = due
+		_blink()
+	elif not _blinking:
+		_swap()
 
 
 ## Where your platter's near rim meets the screen (canvas): the menu's name plates hang under it, side by side.
@@ -350,7 +382,7 @@ func plate_point() -> Vector2:
 	return get_global_transform() * (at * size / Vector2(_view.size))
 
 
-## The room's pair, once the Devil's model is in: it shows at the next blink (now, if the room is still open).
+## The room's pair, once the Devil's model is in: it blinks in now if your friend already is.
 func _build_room(devil: PackedScene) -> void:
 	if devil == null:
 		return
@@ -358,8 +390,7 @@ func _build_room(devil: PackedScene) -> void:
 	_grab.visible = false
 	_view.add_child(_grab)
 	_grab.build(_scene, devil, HEIGHT)
-	if _room:
-		_blink()
+	_restage()
 
 
 ## A ring of light `across` metres wide lying on the floor at `at`: additive, so it glows on the painted floor and never darkens it.
@@ -387,23 +418,29 @@ func _platter(at: Vector3, across: float) -> MeshInstance3D:
 func _blink() -> void:
 	if _fade_tween:
 		_fade_tween.kill()
+	_blinking = true
 	_fade_tween = create_tween()
 	_fade_tween.tween_property(self, "modulate", Color.TRANSPARENT, ROOM_BLINK * 0.5)
 	_fade_tween.tween_callback(_swap)
 	_fade_tween.tween_property(self, "modulate", Color.WHITE, ROOM_BLINK * 0.5)
 
 
+## What shows now: the pair (`_pair_goal`) or the showcase body, the room's floor while a room is open (it fades out in
+## _process once shut), the Devil's mist, shadow and crimson rims only with the Devil.
 func _swap() -> void:
-	var room := _room and _grab != null
+	_blinking = false
+	var pair := _pair_goal and _grab != null
 	if _grab != null:
-		_grab.visible = room
-	_turntable.visible = not room
-	_room_props.visible = room
+		_grab.visible = pair
+	_turntable.visible = not pair
+	if _room:
+		_room_props.visible = true
+	_devil_props.visible = pair
 	if _world_tween:
 		_world_tween.kill()
 	for rim in _rims:
-		rim.light_color = ROOM_RIM if room else RIM
-		rim.light_energy = ROOM_RIM_ENERGY if room else RIM_ENERGY[1 if _fear_goal > 0.0 else 0]
+		rim.light_color = ROOM_RIM if pair else RIM
+		rim.light_energy = ROOM_RIM_ENERGY if pair else RIM_ENERGY[1 if _fear_goal > 0.0 else 0]
 
 
 func spin(pixels: float) -> void:
@@ -442,6 +479,8 @@ func thunder() -> void:
 func _appear() -> void:
 	if _fade_tween:
 		_fade_tween.kill()
+	if _blinking:  # a blink cut short still swaps what it was swapping
+		_swap()
 	_fade_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	_fade_tween.tween_property(self, "modulate", Color.WHITE, APPEAR_TIME)
 

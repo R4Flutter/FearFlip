@@ -1,10 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
-import { INVITE_MS, MAX_BODY, MAX_FOUND, ONLINE_MS, cleanCard, cleanHere, cleanInvite, hash, query } from './players.js';
-import { CODE, MAX_BYTES, MAX_PER_SECOND, PLAYERS, originAllowed } from './rules.js';
+import { ID, INVITE_MS, MAX_BODY, MAX_FOUND, ONLINE_MS, cleanCard, cleanHere, cleanInvite, hash, query } from './players.js';
+import { CODE, MAX_BYTES, MAX_PER_SECOND, originAllowed, refusal } from './rules.js';
 
-// VERSUS's relay (plans/12). Two players open /room/<CODE>; whatever one sends as binary (the game's own messages)
-// goes to the other. Text frames belong to the room: it tells players {"peer":"joined"|"left"} and {"error":"full"},
-// and a player's {"log":{...}} goes to the logs, never on. The runner's game is the referee, so the room only checks
+// VERSUS's relay (plans/12). Two players open /room/<CODE>?as=make|join&id=<FearFlip ID>; whatever one sends as binary
+// (the game's own messages) goes to the other. Text frames belong to the room: it tells players {"peer":"joined"|"left"}
+// and why one can't come in ({"error":"full"|"taken"|"closed"|"self"}, rules.js refusal), and a player's {"log":{...}}
+// goes to the logs, never on. The runner's game is the referee, so the room only checks
 // who comes in, how big and how fast (rules.js). Beside the rooms, the player directory: POST /player puts a
 // player's card up, GET /players?q= finds cards by the start of a name or by FearFlip ID (Directory), and the friends
 // drawer's two: POST /here (you're on the dashboard: your friends' cards with how long ago each was, and the invites
@@ -79,21 +80,29 @@ export class Directory extends DurableObject {
 			CREATE INDEX IF NOT EXISTS players_by_name ON players (name);
 			CREATE TABLE IF NOT EXISTS presence (id TEXT PRIMARY KEY, seen INTEGER NOT NULL);
 			CREATE TABLE IF NOT EXISTS invites (
-				to_id TEXT NOT NULL, from_id TEXT NOT NULL, room TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (to_id, from_id))`);
+				to_id TEXT NOT NULL, from_id TEXT NOT NULL, room TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (to_id, from_id));
+			CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, friends TEXT NOT NULL);
+			CREATE TABLE IF NOT EXISTS friendships (from_id TEXT NOT NULL, to_id TEXT NOT NULL, PRIMARY KEY (from_id, to_id));
+			CREATE INDEX IF NOT EXISTS friendships_to ON friendships (to_id)`);
 	}
 
 	// The game that holds `id` is on its dashboard now. Answers `friends`' cards (the IDs the directory has), each with
-	// `online` and `ago` (seconds since that game's last "here", -1 for never), and the invites waiting for `id` (its
-	// holder only), newest first; null when another game holds `id`. An ID with no card up yet still hears about its
-	// friends, but nobody sees it here until its card is up (Profile.publish comes first on the dashboard).
+	// `online` and `ago` (seconds since that game's last "here", -1 for never), the invites waiting for `id` (its holder
+	// only), newest first, and who `added` it: the players whose own list holds `id` while `friends` doesn't hold them
+	// (user, 24 Nov 2026: a friend list both sides see; the drawer offers ADD BACK). null when another game holds `id`.
+	// An ID with no card up yet still hears about its friends, but nobody sees it here until its card is up
+	// (Profile.publish comes first on the dashboard), and its list counts for nobody until then.
 	// ponytail: a "here" every 20 s from every open dashboard; past the free plan's requests, stretch Profile.HERE_EVERY
-	// while the drawer is shut.
+	// while the drawer is shut. A list is written only when it changed.
 	here(id, owner, friends) {
 		const sql = this.ctx.storage.sql;
 		const now = Date.now();
 		const held = sql.exec('SELECT owner FROM players WHERE id = ?', id).toArray()[0];
 		if (held && held.owner !== owner) return null;
-		if (held) sql.exec('INSERT INTO presence (id, seen) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET seen = excluded.seen', id, now);
+		if (held) {
+			sql.exec('INSERT INTO presence (id, seen) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET seen = excluded.seen', id, now);
+			this.keepList(id, friends);
+		}
 		sql.exec('DELETE FROM invites WHERE at < ?', now - INVITE_MS);
 		const rows = friends.length
 			? sql.exec(`SELECT players.id, name, card, seen FROM players LEFT JOIN presence ON presence.id = players.id
@@ -103,11 +112,27 @@ export class Directory extends DurableObject {
 			? sql.exec(`SELECT from_id, room, invites.at, name, card FROM invites JOIN players ON players.id = from_id
 				WHERE to_id = ? ORDER BY invites.at DESC`, id).toArray()
 			: [];
+		const adders = held
+			? sql.exec(`SELECT players.id, name, card, seen FROM friendships JOIN players ON players.id = from_id
+				LEFT JOIN presence ON presence.id = from_id WHERE to_id = ? ORDER BY name LIMIT ?`, id, MAX_FOUND).toArray()
+			: [];
 		const since = (at) => (at == null ? -1 : Math.max(0, Math.floor((now - at) / 1000)));
+		const card = (row) => ({ ...JSON.parse(row.card), id: row.id, name: row.name, online: row.seen != null && now - row.seen < ONLINE_MS, ago: since(row.seen) });
 		return {
-			friends: rows.map((row) => ({ ...JSON.parse(row.card), id: row.id, name: row.name, online: row.seen != null && now - row.seen < ONLINE_MS, ago: since(row.seen) })),
+			friends: rows.map(card),
 			invites: waiting.map((row) => ({ ...JSON.parse(row.card), id: row.from_id, name: row.name, room: row.room, ago: since(row.at) })),
+			added: adders.filter((row) => !friends.includes(row.id)).map(card),
 		};
+	}
+
+	// `id`'s friend list as its last "here" sent it, kept as who-added-whom rows (only when it changed).
+	keepList(id, friends) {
+		const sql = this.ctx.storage.sql;
+		const list = JSON.stringify([...friends].sort());
+		if (sql.exec('SELECT friends FROM lists WHERE id = ?', id).toArray()[0]?.friends === list) return;
+		sql.exec('DELETE FROM friendships WHERE from_id = ?', id);
+		for (const to of friends) sql.exec('INSERT OR IGNORE INTO friendships (from_id, to_id) VALUES (?, ?)', id, to);
+		sql.exec('INSERT INTO lists (id, friends) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET friends = excluded.friends', id, list);
 	}
 
 	// `id` (the game holding it) asks `to` into VERSUS room `room`; a second invite to the same friend replaces the
@@ -144,18 +169,22 @@ export class Directory extends DurableObject {
 }
 
 export class Room extends DurableObject {
-	async fetch() {
+	async fetch(request) {
+		const url = new URL(request.url);
+		const id = url.searchParams.get('id') ?? '';
+		const player = ID.test(id) ? id : '';
 		const [client, socket] = Object.values(new WebSocketPair());
-		const here = this.ctx.getWebSockets();
-		if (here.length >= PLAYERS) {
+		const here = this.others(null);
+		const refused = refusal(here.map((ws) => ws.deserializeAttachment()?.id ?? ''), url.searchParams.get('as'), player);
+		if (refused) {
 			socket.accept();
-			socket.send(JSON.stringify({ error: 'full' }));
-			socket.close(4001, 'full');
+			socket.send(JSON.stringify({ error: refused.error }));
+			socket.close(refused.code, refused.error);
 			return new Response(null, { status: 101, webSocket: client });
 		}
 		// Hibernation: a room waiting for a friend costs nothing.
 		this.ctx.acceptWebSocket(socket);
-		socket.serializeAttachment({ second: 0, count: 0 });
+		socket.serializeAttachment({ second: 0, count: 0, id: player });
 		if (here.length === 1) {
 			for (const ws of [here[0], socket]) ws.send(JSON.stringify({ peer: 'joined' }));
 		}

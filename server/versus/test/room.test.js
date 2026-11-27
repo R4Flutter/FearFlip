@@ -81,6 +81,38 @@ describe('a room', () => {
 		expect(await c.next()).toEqual({ close: 4001 });
 	});
 
+	// User, 24 Nov 2026: "people can create and join in their game only". A room knows who made it and who came.
+	it('turns away your own profile: nobody plays themselves', async () => {
+		const a = await join('SELFA?as=make&id=FF-100001');
+		const b = await join('SELFA?as=join&id=FF-100001');
+		expect(notice(await b.next())).toEqual({ error: 'self' });
+		expect(await b.next()).toEqual({ close: 4006 });
+		const c = await join('SELFA?as=join&id=FF-100002');
+		expect(notice(await a.next())).toEqual({ peer: 'joined' });
+		expect(notice(await c.next())).toEqual({ peer: 'joined' });
+	});
+
+	it('has no room to join where nobody is, and no room to make where someone is', async () => {
+		const lone = await join('EMPTY?as=join&id=FF-100011');
+		expect(notice(await lone.next())).toEqual({ error: 'closed' });
+		expect(await lone.next()).toEqual({ close: 4005 });
+		const host = await join('TAKEN?as=make&id=FF-100012');
+		const twin = await join('TAKEN?as=make&id=FF-100013');
+		expect(notice(await twin.next())).toEqual({ error: 'taken' });
+		expect(await twin.next()).toEqual({ close: 4004 });
+		const guest = await join('TAKEN?as=join&id=FF-100014');
+		expect(notice(await host.next())).toEqual({ peer: 'joined' });
+		expect(notice(await guest.next())).toEqual({ peer: 'joined' });
+	});
+
+	it('closes the room behind its last player: a code whose host left is gone', async () => {
+		const host = await join('GQNEH?as=make&id=FF-100021');
+		host.ws.close(1000, 'bye');
+		await host.next();
+		const late = await join('GQNEH?as=join&id=FF-100022');
+		expect(notice(await late.next())).toEqual({ error: 'closed' });
+	});
+
 	it('tells the other player when one leaves', async () => {
 		const a = await join('LEAVE');
 		const b = await join('LEAVE');

@@ -50,7 +50,7 @@ const HEAD_START := 20.0
 ## Hard has no map: the clock gives the runner a little more.
 const HARD_CLOCK := 1.2
 ## The map opening carries this far (path tiles); footsteps carry as in solo (DevilBrain.NOISE_WALK, HEAR_SPRINT_TILES).
-const NOISE_MAP := 4
+const NOISE_MAP := DevilBrain.NOISE_MAP
 ## The Devil sees the runner down a straight corridor this far (the fog hides farther), or anywhere this close by path.
 const SIGHT_TILES := 7
 const NEAR_TILES := 2
