@@ -1,4 +1,4 @@
-# FearFlip 3D Prototype
+# FearFlip 3D
 
 This is the first Godot 4 prototype for the FearFlip first-person horror maze.
 

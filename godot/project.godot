@@ -14,7 +14,7 @@ config/name="FearFlip"
 config/version="1.0.0"
 run/main_scene="res://scenes/main_menu.tscn"
 config/use_custom_user_dir=true
-config/custom_user_dir_name="Godot/app_userdata/FearFlip 3D Prototype"
+config/custom_user_dir_name="FearFlip"
 config/quit_on_go_back=false
 config/features=PackedStringArray("4.7")
 boot_splash/bg_color=Color(0.004, 0.006, 0.012, 1)
@@ -37,7 +37,7 @@ window/handheld/orientation=4
 
 [dotnet]
 
-project/assembly_name="FearFlip 3D Prototype"
+project/assembly_name="FearFlip"
 
 [editor_plugins]
 
