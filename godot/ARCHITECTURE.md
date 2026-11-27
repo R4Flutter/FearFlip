@@ -1,3 +1,7 @@
+| ~~2b~~ | ~~World Flip~~ | `floor_flip.gd` (`FloorFlip`) | Done 27 Nov 2026 |
+| ~~3~~ | ~~boxes, keys, exit, chest~~ | `floor_boxes.gd` (`FloorBoxes`) | Done 27 Nov 2026 |
+| ~~4~~ | ~~cells, circles, traps, fall~~ | `floor_hazards.gd` (`FloorHazards`) | Done 27 Nov 2026: `main.gd` 2,309 -> 1,930 |
+| 4b | `main.gd` death, revive, restart (`_lose_game` .. `_restart_game`, ~170 lines) and Fear Shards (`_earn` .. `_count`, ~90) | `floor_death.gd`, `floor_rewards.gd` | |
 # FearFlip 3D — architecture
 
 How the Godot game (`godot/`) is put together, which way dependencies may point, and where new code goes.
@@ -10,7 +14,7 @@ Dependencies point **down** only. A layer may use anything below it, never above
 | # | Layer | What lives here | Scripts |
 |---|-------|-----------------|---------|
 | 6 | **Scenes** (coordinators) | Own the node tree, the frame loop and the state the modules share. Thin: wiring, `_ready`, `_process`, input. | `main.gd` (`FloorScene`, one floor), `main_menu.gd` (`MainMenu`, the dashboard) |
-| 5 | **Scene modules** | One job of a scene each, as a `RefCounted` holding the scene in `m`. | Floor: `floor_world.gd` (`FloorWorld`: builds the maze, lights, props, Devil, audio), `floor_hud.gd` (`FloorHud`: HUD, status plate, hints, pause menu), `floor_endings.gd` (`FloorEndings`: win/lose, endings, Daily/Long Night/tutorial results, picks), `devil_cam.gd` (`DevilCam`: tape, replay, Devil Cam corner), `floor_devil.gd` (`FloorDevil`: the Devil's pace, steps, sight and hearing, the catch, the thin wall, waking and the wake cut, the circle retreat; its decisions stay in `DevilBrain`). Menu: `menu_hub.gd` (`MenuHub`: Daily, Altar, Mirror, Bestiary, Archive, Settings lists), `menu_versus.gd` (`MenuVersus`: the VERSUS page and rooms) |
+| 5 | **Scene modules** | One job of a scene each, as a `RefCounted` holding the scene in `m`. | Floor: `floor_world.gd` (`FloorWorld`: builds the maze, lights, props, Devil, audio), `floor_hud.gd` (`FloorHud`: HUD, status plate, hints, pause menu), `floor_endings.gd` (`FloorEndings`: win/lose, endings, Daily/Long Night/tutorial results, picks), `devil_cam.gd` (`DevilCam`: tape, replay, Devil Cam corner), `floor_devil.gd` (`FloorDevil`: the Devil's pace, steps, sight and hearing, the catch, the thin wall, waking and the wake cut, the circle retreat; its decisions stay in `DevilBrain`), `floor_flip.gd` (`FloorFlip`: the World Flip, the world swap, keeping the Devil fair), `floor_boxes.gd` (`FloorBoxes`: key boxes and the kneel, keys, exit, chest), `floor_hazards.gd` (`FloorHazards`: cells, safe circles, traps, the fall). Menu: `menu_hub.gd` (`MenuHub`: Daily, Altar, Mirror, Bestiary, Archive, Settings lists), `menu_versus.gd` (`MenuVersus`: the VERSUS page and rooms) |
 | 4 | **Widgets & presentation** | Self-contained screens and visuals, built by a scene, talking back by signals or callbacks. | `ui_kit.gd` (`UiKit`: palette + static widgets), `lobby_stage.gd`, `league_progress.gd`, `profile_screen.gd`, `wardrobe_screen.gd`, `friends_drawer.gd`, `death_screen.gd`, `card_choice.gd`, `gift_card.gd`, `tutorial.gd`, `versus_intro.gd`, `grab_scene.gd`, `paper_map.gd`, `minimap.gd`, `touch_controls.gd`, `safe_area.gd`, rigs (`devil_rig.gd`, `character_rig.gd`, `box_hands.gd`), props (`key_box.gd`, `race_ghost.gd`) |
 | 3 | **Platform services** | The outside world: network, portals, ads. Static, polled, no autoloads (`--check-only` can't see autoload names). | `net.gd` (`Net`, VERSUS relay + directory), `portal.gd` (`Portal`, CrazyGames), `ads.gd` (`Ads`) |
 | 2 | **Persistent state** | The only code that reads or writes `user://`. | `run_state.gd` (`RunState`, save.cfg), `meta_state.gd` (`MetaState`, profile.cfg), `profile.gd` (`Profile`), `settings.gd` (`Settings`, settings.cfg) |
@@ -62,5 +66,5 @@ func _init(host: FloorScene) -> void:
 | 3 | `main.gd` boxes, keys, exit, chest (~230 lines) | `floor_boxes.gd` | The kneel-and-open interaction |
 | 4 | `main.gd` cells, circles, traps, fall (~150 lines) | `floor_hazards.gd` | |
 | 5 | `main_menu.gd` right side, Long Night page, act picker | `menu_pages.gd`, `menu_acts.gd` | |
-| 6 | tests that call forwarders | call `main.<module>.<func>` | then delete the forwarders |
+| 6 | tests that call forwarders | call `main.<module>.<func>` | then delete the forwarders (~110 of them, ~440 lines of `main.gd`); this is what gets `main.gd` under the 1,500 budget |
 | 7 | player, Devil, goal as `.tscn` scenes | | plans/04 §2 |

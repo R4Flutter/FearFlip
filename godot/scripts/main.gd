@@ -12,6 +12,9 @@ var hud_ui := FloorHud.new(self)
 var endings := FloorEndings.new(self)
 var cam_tape := DevilCam.new(self)
 var devil_ai := FloorDevil.new(self)
+var world_flip := FloorFlip.new(self)
+var box_ctl := FloorBoxes.new(self)
+var hazards := FloorHazards.new(self)
 
 const CELL_SIZE := 2.4
 const WALL_HEIGHT := 2.8
@@ -492,7 +495,6 @@ var opening_box := -1
 var open_t := 0.0
 var kneel_box := -1
 var kneel_w := 0.0
-var key_in_box := -1
 var box_hands: BoxHands
 ## Your body in the Devil Cams: its turn from your view toward where it walks or the box (DevilRig.heading), its gait
 ## speed (negative backing away), how far the map is up (0..1).
@@ -1009,366 +1011,6 @@ func _build_footstep_stream() -> AudioStreamRandomizer:
 		randomizer.add_stream(-1, load(path) as AudioStream)
 	return randomizer
 
-# --- World Flip -------------------------------------------------------------
-
-## True if the player's capsule footprint is open in `target_world` (a flip would not land in a wall): no wall cell of
-## that world within PLAYER_RADIUS of you. A circle, not a square: rounding a corner, the pillar diagonal to you is clear.
-func _spot_open(target_world: int) -> bool:
-	var at := Vector2(player.global_position.x, player.global_position.z)
-	var here := world_to_cell(player.global_position)
-	for y in range(-1, 2):
-		for x in range(-1, 2):
-			var cell := here + Vector2i(x, y)
-			var low := (Vector2(cell) - Vector2(0.5, 0.5)) * CELL_SIZE
-			if not layout.is_open(target_world, cell) and at.distance_to(at.clamp(low, low + Vector2.ONE * CELL_SIZE)) < PLAYER_RADIUS:
-				return false
-	return true
-
-## The map stays in your hands through a flip (plans/10 §4: 20 of 52 closes were flips, 7 reopened within 3 s).
-## Only the Devil close (_map_unsafe) snaps it shut.
-func _on_flipped(new_world: int, forced: bool) -> void:
-	if versus != null:
-		versus.report(Versus.Event.FLIP, new_world)
-	_apply_world(new_world)
-	_stand_up()
-	if player_rig != null:
-		player_rig.startle(1.0)
-	if not flip_echo:
-		_noise(player_cell, DevilBrain.NOISE_FLIP)
-	elif _hears(player_cell, DevilBrain.NOISE_FLIP):
-		brain.sense_left = 0.0  # it heard the flip, but chases its echo instead of you
-		brain.investigate(_cell_near_player(ECHO_DISTANCE.x, ECHO_DISTANCE.y))
-	_count("flips")
-	if forced:
-		_count("forced_flips")
-	if new_world == WAKE:
-		_count("nightmares")  # a Flipping Time ridden out
-	flip_player.play()
-	warning_label.visible = false
-	if warning_overlay != null:
-		warning_overlay.visible = false
-	var tween := create_tween().set_parallel()
-	camera.rotation.z = 0.0
-	if not Settings.reduce_motion:
-		tween.tween_property(camera, "rotation:z", TAU, FLIP_ROLL_TIME).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	_screen_flash(Color(Unlocks.item(flip_flash).get("color", SIGIL_COLORS[new_world]), 0.6))
-	tween.tween_property(flash_rect, "color:a", 0.0, 0.3)
-	tween.chain().tween_callback(func() -> void: camera.rotation.z = 0.0)
-	# It follows you across worlds: re-path on the new walls, never a catch on the flip itself.
-	player_dist = layout.distances(world, player_cell)
-	catch_grace = FLIP_CATCH_GRACE
-	lunge_left = 0.0
-	_move_devil_into_world()
-	if not _breach_thin_wall() and forced:
-		_keep_devil_fair()
-
-func _on_flipping_time_warning() -> void:
-	if versus != null:
-		versus.report(Versus.Event.WARN, flip.next_forced_in)
-	warning_player.play()
-	warning_label.visible = true
-	if warning_overlay != null:
-		warning_overlay.visible = true
-
-## Swap everything that differs between worlds. Called on every flip and once at start.
-func _apply_world(new_world: int) -> void:
-	world = new_world
-	var nightmare := world == NIGHTMARE
-	player.collision_mask = LAYER_SHARED | (LAYER_NIGHTMARE if nightmare else LAYER_WAKE)
-	wake_walls.visible = not nightmare
-	nightmare_walls.visible = nightmare
-	env.fog_light_color = fog_colors[world]
-	env.fog_density = FOG_DENSITIES[world] * fog_factor * (night_fog if nightmare else 1.0)
-	env.ambient_light_color = ambient_colors[world]
-	trim_material.emission = glow_colors[world] * 0.3
-	light_material.emission = glow_colors[world] if light_energy > 0.0 else Color.BLACK
-	accent_material.emission = glow_colors[world] * 0.2
-	_dress(floor_material, "floor", world)
-	_dress(ceiling_material, "ceiling", world)
-	_dress(shared_wall_material, "wall", world)
-	if dressing != null:
-		dressing.visible = nightmare
-	if nightmare_overlay != null:
-		nightmare_overlay.visible = nightmare
-	for light in world_lights:
-		light.light_color = glow_colors[world]
-	devil.visible = devil_active
-	var tween := create_tween().set_parallel()
-	tween.tween_property(calm_player, "volume_db", -60.0 if nightmare else music_db, 0.6)
-	tween.tween_property(intense_player, "volume_db", music_db if nightmare else -60.0, 0.6)
-	world_icon.texture = world_icons[world]
-	clock_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4) if nightmare else Color(0.65, 0.95, 1.0))
-	_devil_eye(live_cam).environment = _devil_sight()  # the live Devil Cam sees this world's fog
-	_refresh_minimap()
-
-## Flipping Time warning: ceiling lights stutter.
-func _strobe_lights(on: bool) -> void:
-	var energy := light_energy * (0.25 if on and fmod(elapsed, 0.25) < 0.12 else 1.0)
-	for light in world_lights:
-		light.light_energy = energy
-
-func _keep_devil_fair() -> void:
-	if not devil_active:
-		return
-	var dist := player_dist
-	var devil_dist := dist[devil_cell.y * layout.size + devil_cell.x]
-	if devil_dist < 0 or devil_dist >= FAIR_FLIP_DISTANCE:
-		return
-	var options: Array[Vector2i] = []
-	for i in dist.size():
-		if dist[i] >= DEVIL_RETREAT_DISTANCE:
-			options.append(layout.cell_at(i))
-	if options.is_empty():
-		return
-	devil_cell = options[fair_rng.randi_range(0, options.size() - 1)]
-	devil.position = _devil_world_position()
-	if versus != null:
-		versus.snapped()
-
-## Only when NIGHTMARE_CHANGE > 0: if its cell is a wall in this world, it reappears on the nearest open one.
-func _move_devil_into_world() -> void:
-	if not devil_active or layout.is_open(world, devil_cell):
-		return
-	var best := devil_cell
-	var best_d := 1 << 30
-	for i in player_dist.size():
-		var cell := layout.cell_at(i)
-		var d := absi(cell.x - devil_cell.x) + absi(cell.y - devil_cell.y)
-		if player_dist[i] >= 0 and d < best_d:
-			best = cell
-			best_d = d
-	devil_cell = best
-	prev_devil_cell = best
-	devil.position = _devil_world_position()  # teleport: never glide through a wall
-	if versus != null:
-		versus.snapped()
-
-# --- Boxes, keys, exit, Devil ----------------------------------------------
-
-## The closed box in your cell that you're facing (within BOX_FACE_ANGLE of your view: the grid decides, not physics),
-## else -1. None while both hands hold the map.
-func _box_in_reach() -> int:
-	if versus != null and not versus.runner:
-		return -1  # the Devil's machine: your body is the Devil's
-	var i := layout.boxes.find(player_cell)
-	if i < 0 or box_opened[i] or paper_map.is_up():
-		return -1
-	var forward := -camera.global_transform.basis.z
-	var to_box := box_nodes[i].global_position - camera.global_position
-	return i if Vector2(forward.x, forward.z).normalized().dot(Vector2(to_box.x, to_box.z).normalized()) > cos(deg_to_rad(BOX_FACE_ANGLE)) else -1
-
-## Click: you kneel at it and your fist works the lid loose (_tick_box); _reveal_box shows what's inside. Reduce Motion
-## skips the kneel: the lid just comes up.
-func _open_box(i: int) -> void:
-	box_opened[i] = true
-	if Settings.reduce_motion:
-		_start_lid(i)
-		return
-	opening_box = i
-	kneel_box = i
-	open_t = 0.0
-
-## The lid creaks loose (it hears that, if it's awake and near) and swings up.
-func _start_lid(i: int) -> void:
-	box_nodes[i].open()
-	box_open_player.play()
-	if versus != null:
-		versus.report(Versus.Event.BOX, i, 1.0 if layout.sigils.has(layout.boxes[i]) else 0.0)
-	_noise(player_cell, DevilBrain.NOISE_BOX)
-
-## The lid is up: its key is yours (your left fist takes it if you're still kneeling there), or there's nothing but
-## dust.
-func _reveal_box(i: int) -> void:
-	var key := layout.sigils.find(layout.boxes[i])
-	if key >= 0:
-		if opening_box == i:
-			key_in_box = key
-		else:
-			_take_key(key)
-		return
-	box_nodes[i].puff()
-	box_empty_player.play()
-	_flash_message("EMPTY")
-	_refresh_minimap()
-
-## Kneeling at a box (KeyBox's beats; user, 15 Oct 2026): the lid starts when your right fist takes it, the key comes
-## up in your left and flies to the HUD from there. Your view sinks and turns to the box while your fists work, and
-## rises again once you're done or stand.
-func _tick_box(delta: float) -> void:
-	if opening_box >= 0:
-		open_t += delta
-		if open_t >= KeyBox.GRIP_AT and not box_nodes[opening_box].is_open:
-			_start_lid(opening_box)
-		if key_in_box >= 0 and open_t >= KeyBox.FLY_AT:
-			_take_key_from_fist()
-		if open_t >= KeyBox.END:
-			opening_box = -1
-	kneel_w = KeyBox.kneel_at(open_t) if opening_box >= 0 else move_toward(kneel_w, 0.0, delta / KNEEL_RISE)
-	if kneel_w <= 0.0:
-		kneel_box = -1
-	camera_pivot.position = Vector3(0.0, EYE_HEIGHT, 0.0)
-	if kneel_box < 0:
-		box_hands.visible = false
-		return
-	var box := box_nodes[kneel_box]
-	camera_pivot.position += Vector3.DOWN * KNEEL_DROP * kneel_w + player.global_basis.inverse() * (-box.global_basis.z * KNEEL_LEAN * kneel_w)
-	var aim := Basis.looking_at(box.inside_point() - camera.global_position)
-	camera.quaternion = camera.quaternion.slerp((camera_pivot.global_basis.inverse() * aim).get_rotation_quaternion(), kneel_w)
-	var holding := key_in_box >= 0 and open_t >= KeyBox.TAKE_AT
-	box_hands.pose(camera.global_transform, box, open_t, kneel_w, layout.sigils.has(layout.boxes[kneel_box]),
-			Color(SIGIL_COLORS[layout.sigil_worlds[key_in_box]], 1.0) if holding else Color(0, 0, 0, 0))
-
-## The key comes out of your fist: it pops there and flies to the HUD.
-func _take_key_from_fist() -> void:
-	var key := key_in_box
-	key_in_box = -1
-	if box_hands.visible:
-		sigil_nodes[key].global_position = box_hands.key_point()
-		sigil_nodes[key].scale = Vector3.ONE * HELD_KEY_SCALE
-	_take_key(key)
-
-## Up off your knees at once (you moved, it flipped, it lunged, the map came out): the lid still comes up and a key
-## in sight is still yours.
-func _stand_up() -> void:
-	if opening_box < 0:
-		return
-	var i := opening_box
-	opening_box = -1
-	if not box_nodes[i].is_open:
-		_start_lid(i)
-	if key_in_box >= 0:
-		_take_key_from_fist()
-
-## The floor stopped while you knelt (caught, fell): a lid your fist hadn't touched stays shut and the box can be
-## opened again after a revive; a key already in sight is yours, as when you stand.
-func _abandon_box() -> void:
-	if opening_box >= 0 and not box_nodes[opening_box].is_open:
-		box_opened[opening_box] = false
-		opening_box = -1
-	_stand_up()
-	kneel_box = -1
-	kneel_w = 0.0
-	if box_hands != null:
-		box_hands.visible = false
-
-## Onto your knees before the box: the body slides KNEEL_GAP before its front.
-func _kneel_glide() -> Vector3:
-	var box := box_nodes[opening_box]
-	var to := box.global_position + box.global_basis.z * KNEEL_GAP - player.global_position
-	return (Vector3(to.x, 0.0, to.z) * KNEEL_PULL).limit_length(feel.walk_speed)
-
-## Your body (the Devil Cams see it): it turns toward where it walks or backs away (DevilRig.heading), its head on
-## where you look; it kneels at a box with its hands on it and raises the map while you read.
-func _pose_player(velocity: Vector3, delta: float) -> void:
-	var fear := clampf(1.0 - float(_devil_distance()) / heartbeat_tiles, 0.0, 1.0) if devil_active else 0.0
-	var winded := 1.0 if rest_left > 0.0 else 1.0 - stamina
-	var gait := DevilRig.heading(player.global_basis.inverse() * velocity)
-	var turn := gait.x
-	if kneel_box >= 0:
-		turn = lerp_angle(turn, wrapf(box_nodes[kneel_box].rotation.y - yaw, -PI, PI), kneel_w)
-	body_turn = lerp_angle(body_turn, turn, clampf(DEVIL_TURN_SPEED * 0.5 * delta, 0.0, 1.0))
-	gait_speed = gait.y
-	map_w = move_toward(map_w, 1.0 if paper_map.is_up() else 0.0, delta * MAP_RAISE)
-	player_mesh.rotation.y = deg_to_rad(PLAYER_MESH_YAW) + body_turn
-	_pose_body(player_rig.flee(gait_speed, delta, fear, winded, Vector2(-body_turn, pitch)), kneel_box, open_t, kneel_w, map_w)
-
-## After the gait (`y`, its vertical offset): the kneel at box `i` (`t` s in, `w` down) and the map (`map_up`, 0..1).
-## Live and in the Devil Cam replay.
-func _pose_body(y: float, i: int, t: float, w: float, map_up: float) -> void:
-	player_rig.hold_map(map_up)
-	if i >= 0 and w > 0.0:
-		y = lerpf(y, player_rig.kneel(w), w)
-	player_mesh.position.y = PLAYER_MESH_Y + y  # before the reach: it aims from where the body really is
-	if i < 0 or w <= 0.0:
-		return
-	var box := box_nodes[i]
-	var left := KeyBox.left_hand(t, layout.sigils.has(layout.boxes[i]))
-	var held := box.inside_point().lerp(player_rig.before_eyes(), left.y)
-	player_rig.reach("Right", box.grip_point(), w * KeyBox.lid_reach(t))
-	player_rig.grip("Right", KeyBox.lid_grip(t))
-	player_rig.reach("Left", held, w * left.x)
-	player_rig.grip("Left", left.z)
-	player_rig.watch(held, w)
-
-func _take_key(i: int) -> void:
-	if sigil_collected[i]:
-		return
-	sigil_collected[i] = true
-	sigil_nodes[i].visible = true
-	(sigil_nodes[i] as KeyPickup).collect()
-	key_hud.fly_in(sigils_collected, _screen_point(sigil_nodes[i].global_position))
-	sigils_collected += 1
-	if versus != null:
-		versus.report(Versus.Event.KEY, i, sigils_collected)
-	_count("sigils")
-	_earn(MetaState.SIGIL_SHARDS)
-	_light_lantern("key")
-	sigil_player.pitch_scale = 1.0
-	sigil_player.play()
-	if sigils_collected == layout.sigils.size():
-		key_hud.all_found()
-		_open_exit()
-	if RunState.is_race():
-		_race_split()
-	_refresh_minimap()
-
-func _open_exit() -> void:
-	exit_open = true
-	enrage_left = DEVIL_ENRAGE_DURATION
-	if versus != null:
-		versus.report(Versus.Event.EXIT)
-	_noise(player_cell, 1 << 20)  # it hears the last key from anywhere
-	director.menace = maxf(director.menace, Director.PEAK_AT)
-	_set_exit_look()
-	_show_message("GET TO THE CHEST", "keys_found")
-	get_tree().create_timer(2.5).timeout.connect(func() -> void:
-		if game_state == "playing":
-			_show_message(""))
-
-## Where a world point is on screen (for the key flying to the HUD); behind you = low centre.
-func _screen_point(at: Vector3) -> Vector2:
-	if camera.is_position_behind(at):
-		return get_viewport().get_visible_rect().size * Vector2(0.5, 0.75)
-	return camera.unproject_position(at)
-
-## At the chest with every key: you stop facing it (clock and Devil freeze), the keys fly into its
-## locks, it opens, the floor is cleared.
-func _unlock_chest() -> void:
-	game_state = "unlocking"
-	_show_message("")
-	if versus != null:
-		versus.round_over(Versus.Result.ESCAPED)  # out: the chest is only the show
-	var exit_world := cell_to_world(layout.exit)
-	var arrival := cell_to_world(last_player_cell) - exit_world
-	arrival = arrival.normalized() if arrival.length() > 0.1 else chest.global_transform.basis.z
-	chest.rotation.y = atan2(arrival.x, arrival.z)
-	var stand := exit_world + arrival * CHEST_VIEW_DISTANCE
-	stand.y = player.global_position.y
-	yaw = player.rotation.y + wrapf(atan2(arrival.x, arrival.z) - player.rotation.y, -PI, PI)
-	var eye_y := stand.y + camera_pivot.position.y
-	pitch = -atan2(eye_y - TreasureChest.BASE_HEIGHT, CHEST_VIEW_DISTANCE)
-	var tween := create_tween().set_parallel()
-	tween.tween_property(player, "global_position", stand, 0.45).set_trans(Tween.TRANS_SINE)
-	tween.tween_property(player, "rotation:y", yaw, 0.45).set_trans(Tween.TRANS_SINE)
-	tween.tween_property(camera_pivot, "rotation:x", pitch, 0.45).set_trans(Tween.TRANS_SINE)
-	tween.chain().tween_callback(chest.unlock.bind(camera))
-
-func _on_key_turned(index: int) -> void:
-	key_hud.spend(index)
-	sigil_player.pitch_scale = 1.3 + 0.15 * index
-	sigil_player.play()
-
-## The lid is up: the chest pays its roll for this floor's seed (plans/06 C5), then the floor is cleared.
-func _on_chest_opened() -> void:
-	if versus != null:
-		return  # a versus round pays nothing and has no next floor (VersusMatch shows the round)
-	_pay_chest({"kind": "rare", "shards": MetaState.RARE_SHARDS} if rare_chest else MetaState.chest_roll(seed_value))
-	_screen_flash(Color(1.0, 0.85, 0.5, 0.55))
-	var tween := create_tween()
-	tween.tween_property(flash_rect, "color", Color(1.0, 0.85, 0.5, 0.0), 0.6)
-	tween.tween_callback(_win_game).set_delay(0.2)
-
-
 # --- Fear Shards (plans/06 P2) ------------------------------------------------------
 
 ## Shards for something you did: counted now, popped on the HUD, banked by _bank(). A `badge` picture, once its art
@@ -1468,140 +1110,8 @@ func _camera_flash() -> void:
 		lunge_left = 0.0
 		_flash_message("CAMERA FLASH  ·  it froze")
 
-# --- Cells, circles, traps ------------------------------------------------------
+# --- The clock's route budget --------------------------------------------------
 
-## Hysteresis: the new cell only counts once you're STEP_HYSTERESIS past its edge.
-func _update_player_cell() -> void:
-	var candidate := world_to_cell(player.global_position)
-	if candidate == player_cell or not layout.is_open(world, candidate):
-		return
-	var offset := Vector2(player.global_position.x, player.global_position.z) - Vector2(candidate) * CELL_SIZE
-	if maxf(absf(offset.x), absf(offset.y)) > CELL_SIZE * 0.5 - STEP_HYSTERESIS:
-		return
-	_enter_cell(candidate)
-
-func _enter_cell(cell: Vector2i) -> void:
-	last_player_cell = player_cell
-	player_cell = cell
-	player_dist = layout.distances(world, player_cell)
-	# Every step counts, walked before or not: after a revive (or a backtrack) every cell is old, and only counting new
-	# ones left it standing at its retreat spot for good.
-	steps_since_retreat += 1
-	if not visited.has(cell):
-		visited[cell] = true
-		circles.on_new_cell()
-		if visited.size() == Season.LANTERN_CELLS:
-			_light_lantern("cells")
-	brain.record(cell)
-	if bonus_chests.has(cell):
-		_open_detour_chest(cell)
-	if cell == layout.exit and not exit_open and (versus == null or versus.runner):
-		var missing := layout.sigils.size() - sigils_collected
-		_flash_message("THE CHEST IS LOCKED   find %d more key%s" % [missing, "" if missing == 1 else "s"])
-	if traps.creak(cell):
-		creak_player.play()
-	var holds := traps.holds
-	match traps.step(cell):
-		TrapField.State.CRACKED:
-			_noise(cell, DevilBrain.NOISE_CRACK)
-			_count("cracks")
-			crack_player.play()
-			trap_nodes[traps.index_at(cell)].crack()
-			create_tween().tween_method(_shake, 0.035, 0.0, 0.3)
-			_flash_message("FEATHER STEP  ·  it held, once" if traps.holds < holds else "The floor cracked. It won't hold you twice.")
-		TrapField.State.COLLAPSED:
-			_collapse(traps.index_at(cell))
-	if game_state == "playing" and circles.protects(cell):
-		_enter_circle()
-
-func _enter_circle() -> void:
-	_count("circles")
-	circle_player.play()
-	snapshot = {"cell": player_cell, "time_left": time_left, "traps": traps.states.duplicate(), "trail": brain.trail.size()}
-	if devil_active and not devil_retreating:
-		_start_retreat()
-
-func _refresh_circles() -> void:
-	for i in circles.cells.size():
-		var fill := circles.charge[i] / circles.capacity
-		if circle_decals:
-			circle_materials[i].albedo_color = Color(CIRCLE_COLOR * (0.15 + 1.1 * fill), 1.0)
-		else:
-			circle_materials[i].emission_energy_multiplier = 0.15 + 3.0 * fill
-		circle_lights[i].light_energy = 0.1 + 1.2 * fill
-
-func _refresh_traps() -> void:
-	for i in traps.cells.size():
-		trap_nodes[i].show_state(traps.states[i])
-
-## Second step on a cracked floor: it drops under you, a beat, then the camera lets go and stays at
-## the rim while your body tips back and falls flailing into the shaft. Then the death screen.
-func _collapse(index: int) -> void:
-	game_state = "dying"
-	fall_time = 0.0
-	trap_nodes[index].collapse(player.global_position)
-	fall_player.pitch_scale = 0.75
-	fall_player.play()
-	var start := player.global_position
-	var hole := cell_to_world(traps.cells[index])
-	# Toward where you came from: always open, so the rim camera never sits in a wall.
-	var back := cell_to_world(last_player_cell) - hole
-	back = back.normalized() if back.length() > 0.1 else player.global_transform.basis.z
-	var rim := hole + back * FALL_CAM_BACK + Vector3(0, FALL_CAM_HEIGHT, 0)
-	var t := create_tween().set_parallel()
-	t.tween_method(_shake, 0.08, 0.0, 0.45)
-	t.tween_property(player, "global_position:y", start.y - 0.08, 0.07).set_ease(Tween.EASE_OUT)
-	t.tween_callback(_release_camera).set_delay(FALL_BEAT)
-	t.tween_property(camera, "global_position", rim, FALL_CAM_MOVE).set_delay(FALL_BEAT + 0.01).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	t.tween_property(camera, "fov", feel.base_fov + FALL_FOV_ZOOM, FALL_TIME).set_delay(FALL_BEAT).set_trans(Tween.TRANS_SINE)
-	# The body: stumbles over the hole, twists back toward you, tips over backwards and drops.
-	t.tween_property(player, "global_position:x", lerpf(start.x, hole.x, 0.8), 0.35).set_delay(FALL_BEAT).set_trans(Tween.TRANS_SINE)
-	t.tween_property(player, "global_position:z", lerpf(start.z, hole.z, 0.8), 0.35).set_delay(FALL_BEAT).set_trans(Tween.TRANS_SINE)
-	t.tween_property(player, "rotation:y", _facing(back), 0.4).set_delay(FALL_BEAT).set_trans(Tween.TRANS_SINE)
-	t.tween_property(player, "rotation:x", FALL_TIP, FALL_TIME).set_delay(FALL_BEAT + 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	# Gravity: slow first, then gone.
-	t.tween_property(player, "global_position:y", start.y - FALL_DEPTH, FALL_TIME).set_delay(FALL_BEAT + 0.07).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	_screen_flash(Color(0.55, 0.05, 0.0, 0.35))
-	t.tween_property(flash_rect, "color", Color(0.55, 0.05, 0.0, 0.0), 0.25)
-	t.tween_property(flash_rect, "color", Color(0, 0, 0, 1), FALL_TIME * 0.5).set_delay(FALL_BEAT + FALL_TIME * 0.65).set_ease(Tween.EASE_IN)
-	t.tween_callback(_fall_impact).set_delay(FALL_BEAT + FALL_TIME)
-	t.tween_callback(_lose_game.bind("trap")).set_delay(FALL_END)
-
-## Yaw that makes the body (forward = -Z) face `direction`, unwrapped next to the current yaw.
-func _facing(direction: Vector3) -> float:
-	var target := atan2(-direction.x, -direction.z)
-	return player.rotation.y + wrapf(target - player.rotation.y, -PI, PI)
-
-## Camera stops following the body: it stays where it is in the world.
-func _release_camera() -> void:
-	var at := camera.global_transform
-	camera.top_level = true
-	camera.global_transform = at
-	camera.rotation.z = 0.0
-	camera.cull_mask |= PLAYER_LAYER  # from the rim it watches your body fall
-
-func _animate_fall(delta: float) -> void:
-	fall_time += delta
-	if player_rig != null and fall_time > FALL_BEAT:
-		player_rig.flail(fall_time - FALL_BEAT)
-	if camera.top_level:
-		camera.look_at(player.global_position + Vector3(0, 0.3, 0))
-
-func _fall_impact() -> void:
-	fall_player.pitch_scale = 0.45
-	fall_player.play()
-	_shake(0.12)
-
-## Camera shake via lens offset, so it never fights look, bob or flip roll. Reduce Motion stills it.
-func _shake(amount: float) -> void:
-	if Settings.reduce_motion:
-		amount = 0.0
-	camera.h_offset = randf_range(-amount, amount)
-	camera.v_offset = randf_range(-amount, amount)
-
-## A full-screen flash, dimmed by Reduce Flashing (the fall's fade to black isn't a flash and sets the rect itself).
-func _screen_flash(color: Color) -> void:
-	flash_rect.color = Color(color, Settings.flash(color.a))
 
 ## Spawn -> every box (nearest first) -> exit, in path tiles: what the clock budgets for. Every box, not just the
 ## keys': you can't know which hold them, so the clock is fair even when the last box you try is the one.
@@ -1620,7 +1130,7 @@ func _tour_tiles() -> int:
 		left.erase(pick)
 	return total + maxi(layout.distances(FloorLayout.ANY, at)[layout.exit.y * layout.size + layout.exit.x], 0)
 
-# --- Build ------------------------------------------------------------------
+# --- Death and revive, the paper map, messages and floor cards ----------------
 
 
 
@@ -2307,3 +1817,114 @@ func _echo_bus() -> StringName:
 
 func _start_retreat(distance := CIRCLE_RETREAT_DISTANCE) -> void:
 	devil_ai._start_retreat(distance)
+
+# --- FloorFlip entry points (bodies in floor_flip.gd) --------------------
+
+func _spot_open(target_world: int) -> bool:
+	return world_flip._spot_open(target_world)
+
+
+func _on_flipped(new_world: int, forced: bool) -> void:
+	world_flip._on_flipped(new_world, forced)
+
+
+func _on_flipping_time_warning() -> void:
+	world_flip._on_flipping_time_warning()
+
+
+func _apply_world(new_world: int) -> void:
+	world_flip._apply_world(new_world)
+
+
+func _strobe_lights(on: bool) -> void:
+	world_flip._strobe_lights(on)
+
+
+func _keep_devil_fair() -> void:
+	world_flip._keep_devil_fair()
+
+# --- FloorBoxes entry points (bodies in floor_boxes.gd) --------------------
+
+func _box_in_reach() -> int:
+	return box_ctl._box_in_reach()
+
+
+func _open_box(i: int) -> void:
+	box_ctl._open_box(i)
+
+
+func _reveal_box(i: int) -> void:
+	box_ctl._reveal_box(i)
+
+
+func _tick_box(delta: float) -> void:
+	box_ctl._tick_box(delta)
+
+
+func _stand_up() -> void:
+	box_ctl._stand_up()
+
+
+func _abandon_box() -> void:
+	box_ctl._abandon_box()
+
+
+func _kneel_glide() -> Vector3:
+	return box_ctl._kneel_glide()
+
+
+func _pose_player(velocity: Vector3, delta: float) -> void:
+	box_ctl._pose_player(velocity, delta)
+
+
+func _pose_body(y: float, i: int, t: float, w: float, map_up: float) -> void:
+	box_ctl._pose_body(y, i, t, w, map_up)
+
+
+func _take_key(i: int) -> void:
+	box_ctl._take_key(i)
+
+
+func _unlock_chest() -> void:
+	box_ctl._unlock_chest()
+
+
+func _on_key_turned(index: int) -> void:
+	box_ctl._on_key_turned(index)
+
+
+func _on_chest_opened() -> void:
+	box_ctl._on_chest_opened()
+
+# --- FloorHazards entry points (bodies in floor_hazards.gd) --------------------
+
+func _update_player_cell() -> void:
+	hazards._update_player_cell()
+
+
+func _enter_cell(cell: Vector2i) -> void:
+	hazards._enter_cell(cell)
+
+
+func _refresh_circles() -> void:
+	hazards._refresh_circles()
+
+
+func _refresh_traps() -> void:
+	hazards._refresh_traps()
+
+
+func _release_camera() -> void:
+	hazards._release_camera()
+
+
+func _animate_fall(delta: float) -> void:
+	hazards._animate_fall(delta)
+
+
+func _shake(amount: float) -> void:
+	hazards._shake(amount)
+
+
+func _screen_flash(color: Color) -> void:
+	hazards._screen_flash(color)
