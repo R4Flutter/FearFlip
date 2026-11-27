@@ -39,7 +39,7 @@ func _start_devil_cam() -> void:
 	tag.position = Vector2(30, 24)
 	tag.add_theme_font_override("font", DeathScreen.ui_font())
 	tag.add_theme_font_size_override("font_size", 16)
-	tag.add_theme_color_override("font_color", MainMenu.BLOOD)
+	tag.add_theme_color_override("font_color", UiKit.BLOOD)
 	m.death_screen.add_child(tag)
 	_replay_time = 0.0
 	_replay(0.0)
@@ -103,17 +103,17 @@ func _frame_feed(view: Control) -> void:
 	edge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var line := StyleBoxFlat.new()
 	line.draw_center = false
-	line.border_color = Color(MainMenu.BLOOD, 0.6)
+	line.border_color = Color(UiKit.BLOOD, 0.6)
 	line.set_border_width_all(1)
 	edge.add_theme_stylebox_override("panel", line)
 	edge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	view.add_child(edge)
-	MainMenu.corners(view, view, 28.0)
+	UiKit.corners(view, view, 28.0)
 	var dot := Panel.new()
 	dot.name = "RecDot"
 	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var lamp := StyleBoxFlat.new()
-	lamp.bg_color = MainMenu.BLOOD
+	lamp.bg_color = UiKit.BLOOD
 	lamp.set_corner_radius_all(5)
 	dot.add_theme_stylebox_override("panel", lamp)
 	dot.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
@@ -187,9 +187,9 @@ func _update_devil_corner() -> void:
 	var d := m._devil_distance()
 	var metres := d * FloorScene.CELL_SIZE
 	m.devil_meter.text = "%d m" % roundi(metres) if d < 999 else "--"
-	var color := MainMenu.BONE
+	var color := UiKit.BONE
 	if metres <= FloorScene.DEVIL_METER_WARN.x:
-		color = MainMenu.BLOOD
+		color = UiKit.BLOOD
 	elif metres <= FloorScene.DEVIL_METER_WARN.y:
 		color = Color(1.0, 0.6, 0.2)
 	var urgency := clampf(1.0 - metres / FloorScene.DEVIL_METER_WARN.y, 0.0, 1.0)

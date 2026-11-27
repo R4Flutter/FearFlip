@@ -236,7 +236,7 @@ func _advance() -> void:
 	if was["end"] == "up":
 		_banner_words("TIER UP" if int(now["tier"]) > int(was["tier"]) else "PROMOTED", ANTIQUE)
 	else:
-		_banner_words("DEMOTED", MainMenu.BLOOD)
+		_banner_words("DEMOTED", UiKit.BLOOD)
 
 
 func _banner_words(words: String, color: Color) -> void:
@@ -263,7 +263,7 @@ func _settle(skipped: bool) -> void:
 	var to := Season.rank_order(int(move["to"]["tier"]), int(move["to"]["sub"]))
 	if skipped and to != from:
 		_banner_words("DEMOTED" if to < from else ("TIER UP" if int(move["to"]["tier"]) > int(move["from"]["tier"]) else "PROMOTED"),
-				MainMenu.BLOOD if to < from else ANTIQUE)
+				UiKit.BLOOD if to < from else ANTIQUE)
 		_banner.modulate.a = 1.0
 		_banner.scale = Vector2.ONE
 	_gain_box.pivot_offset = _gain_box.size * 0.5
@@ -357,7 +357,7 @@ func _reveal() -> Animation:
 	var calm := Settings.reduce_motion
 	var anim := Animation.new()
 	anim.length = REVEAL_TIME
-	_track(anim, "Scrim:color", [[0.0, Color(MainMenu.INK, 0.0)], [0.3, Color(MainMenu.INK, 0.97)]])
+	_track(anim, "Scrim:color", [[0.0, Color(UiKit.INK, 0.0)], [0.3, Color(UiKit.INK, 0.97)]])
 	_track(anim, "Stage/Glow:modulate:a", [[0.05, 0.0], [0.7, 1.0, 0.4]])
 	_track(anim, "Stage/Glow:scale", [[0.05, Vector2.ONE * (0.95 if calm else 0.7)], [0.9, Vector2.ONE, 0.3]])
 	_track(anim, "Stage/Halo:modulate:a", [[0.2, 0.0], [0.55, 0.8], [0.9, 0.35]])
@@ -478,7 +478,7 @@ func _build() -> void:
 	_dot = _radial(Color.WHITE, Color(1, 1, 1, 0), 32)
 	_scrim = ColorRect.new()
 	_scrim.name = "Scrim"
-	_scrim.color = Color(MainMenu.INK, 0.0)
+	_scrim.color = Color(UiKit.INK, 0.0)
 	_scrim.mouse_filter = MOUSE_FILTER_IGNORE
 	_scrim.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	add_child(_scrim)
@@ -527,11 +527,11 @@ func _build() -> void:
 	_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_art.size = CREST
 	_crest.add_child(_art)
-	_numeral = _label(_crest, "", 46, MainMenu.BONE, _display, 9)
+	_numeral = _label(_crest, "", 46, UiKit.BONE, _display, 9)
 	_numeral.size = CREST
 	_numeral.position.y = 8.0
 	_numeral.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_sparks = _particles("Sparks", 44, 0.55, _ramp([Color(1.0, 0.86, 0.55, 1.0), Color(MainMenu.EMBER, 0.85), Color(CRIMSON, 0.0)]))
+	_sparks = _particles("Sparks", 44, 0.55, _ramp([Color(1.0, 0.86, 0.55, 1.0), Color(UiKit.EMBER, 0.85), Color(CRIMSON, 0.0)]))
 	_sparks.spread = 55.0
 	_sparks.initial_velocity_min = 50.0
 	_sparks.initial_velocity_max = 150.0
@@ -543,7 +543,7 @@ func _build() -> void:
 	_sparks.local_coords = false
 	_sparks.emitting = false
 	for spec: Array in [[72, 1.15, 180.0, 340.0, 0.16, 0.36, [Color(1.0, 0.9, 0.62, 1.0), Color(ANTIQUE, 0.8), Color(ANTIQUE, 0.0)]],
-			[44, 0.7, 260.0, 460.0, 0.06, 0.15, [Color(1.0, 0.5, 0.3, 1.0), Color(MainMenu.BLOOD, 0.8), Color(CRIMSON, 0.0)]]]:
+			[44, 0.7, 260.0, 460.0, 0.06, 0.15, [Color(1.0, 0.5, 0.3, 1.0), Color(UiKit.BLOOD, 0.8), Color(CRIMSON, 0.0)]]]:
 		var burst := _particles("Burst", spec[0], spec[1], _ramp(spec[6]))
 		burst.position = CENTRE
 		burst.one_shot = true
@@ -576,7 +576,7 @@ func _build() -> void:
 	_centre_line(_banner, BANNER_TOP)
 	_banner.pivot_offset = _banner.size * 0.5
 	_banner.modulate.a = 0.0
-	_name = _label(_stage, "", 36, MainMenu.BONE, _display, 6)
+	_name = _label(_stage, "", 36, UiKit.BONE, _display, 6)
 	_name.name = "Name"
 	_centre_line(_name, NAME_TOP)
 	_gain_box = HBoxContainer.new()
@@ -587,12 +587,12 @@ func _build() -> void:
 	_gain_box.size = Vector2(VIEW.x, 60)
 	_gain_box.position = Vector2(0, GAIN_TOP)
 	_stage.add_child(_gain_box)
-	_gain = _label(_gain_box, "+0", 52, MainMenu.GOLD, _numbers, 7)
+	_gain = _label(_gain_box, "+0", 52, UiKit.GOLD, _numbers, 7)
 	var unit := _label(_gain_box, "DREAD", 15, ASH, _display)
 	unit.size_flags_vertical = Control.SIZE_SHRINK_END
 	unit.custom_minimum_size.y = 46
 	unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_total = _label(_stage, "", 17, MainMenu.BONE, _numbers)
+	_total = _label(_stage, "", 17, UiKit.BONE, _numbers)
 	_total.name = "Total"
 	_centre_line(_total, TOTAL_TOP)
 	_roads = _label(_stage, _roads_words(), 12, ASH, _display)
@@ -622,7 +622,7 @@ func _corner_button(safe: Control, node_name: String, text: String, primary: boo
 	button.text = text
 	button.add_theme_font_override("font", _display)
 	button.add_theme_font_size_override("font_size", 18)
-	MainMenu.chip(button, primary)
+	UiKit.chip(button, primary)
 	button.set_anchors_preset(PRESET_BOTTOM_RIGHT)
 	button.offset_left = -MARGIN - BUTTON_SIZE.x
 	button.offset_top = -MARGIN - BUTTON_SIZE.y
@@ -838,15 +838,15 @@ class Ring extends Control:
 		var outer := r + RING_W * 0.5 + 7.0
 		var inner := r - RING_W * 0.5 - 7.0
 		draw_arc(c, r, 0.0, TAU, 96, Color(0.0, 0.0, 0.0, 0.55), RING_W + 6.0, true)
-		draw_arc(c, r, 0.0, TAU, 96, Color(MainMenu.BRASS, 0.14), RING_W, true)
-		draw_arc(c, outer, 0.0, TAU, 96, Color(MainMenu.BRASS, 0.38), 1.0, true)
-		draw_arc(c, inner, 0.0, TAU, 96, Color(MainMenu.BRASS, 0.22), 1.0, true)
+		draw_arc(c, r, 0.0, TAU, 96, Color(UiKit.BRASS, 0.14), RING_W, true)
+		draw_arc(c, outer, 0.0, TAU, 96, Color(UiKit.BRASS, 0.38), 1.0, true)
+		draw_arc(c, inner, 0.0, TAU, 96, Color(UiKit.BRASS, 0.22), 1.0, true)
 		for i in TICKS:
 			var a := TAU * i / TICKS - PI * 0.5
 			var long := i % 4 == 0
 			var dir := Vector2.from_angle(a)
 			draw_line(c + dir * (outer + 3.0), c + dir * (outer + (11.0 if long else 6.0)),
-					Color(MainMenu.BRASS, 0.5 if long else 0.26), 1.5 if long else 1.0, true)
+					Color(UiKit.BRASS, 0.5 if long else 0.26), 1.5 if long else 1.0, true)
 		for i in 4:
 			var at: Vector2 = c + Vector2.from_angle(TAU * i / 4.0 - PI * 0.5) * (outer + 17.0)
 			_diamond(at, 4.5, Color(ANTIQUE, 0.85))
@@ -1014,7 +1014,7 @@ class Hairlines extends Control:
 			for i in 24:
 				var t0 := i / 24.0
 				var t1 := (i + 1) / 24.0
-				draw_line(Vector2(lerpf(near, far, t0), 0), Vector2(lerpf(near, far, t1), 0), Color(MainMenu.BRASS, 0.4 * (1.0 - t0)), 1.0)
+				draw_line(Vector2(lerpf(near, far, t0), 0), Vector2(lerpf(near, far, t1), 0), Color(UiKit.BRASS, 0.4 * (1.0 - t0)), 1.0)
 			var at := Vector2(near - side * 10.0, 0)
 			draw_colored_polygon(PackedVector2Array([at + Vector2(0, -3.5), at + Vector2(3.5, 0), at + Vector2(0, 3.5), at + Vector2(-3.5, 0)]),
 					Color(ANTIQUE, 0.8))

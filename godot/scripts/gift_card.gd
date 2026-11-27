@@ -48,13 +48,13 @@ func _ready() -> void:
 	var rays := ShaderMaterial.new()
 	rays.shader = Shader.new()
 	rays.shader.code = RAYS_SHADER
-	rays.set_shader_parameter("tint", tint.lerp(MainMenu.GOLD, 0.5))
+	rays.set_shader_parameter("tint", tint.lerp(UiKit.GOLD, 0.5))
 	_rays.material = rays
 	_rays.size = Vector2.ONE * RAYS_SIZE
 	add_child(_rays)
 
 	_card = PanelContainer.new()
-	var style := MainMenu.card_style()
+	var style := UiKit.card_style()
 	style.set_content_margin_all(0)
 	style.border_color = Color(tint, 0.7)
 	style.shadow_color = Color(tint, 0.25)
@@ -69,7 +69,7 @@ func _ready() -> void:
 	_card.add_child(row)
 	_build_art(row, item, tint)
 	_build_words(row, item, tint)
-	MainMenu.corners(self, _card)
+	UiKit.corners(self, _card)
 	resized.connect(_centre)
 	_centre()
 	# In: the card rises out of the dark, a touch large, and settles.
@@ -104,15 +104,15 @@ func _build_art(row: Control, item: Dictionary, tint: Color) -> void:
 	if splash != null:
 		menu._image(_art, splash, TextureRect.STRETCH_KEEP_ASPECT_COVERED, true)
 	# Its foot and right edge fade into the card, so the words read as one piece with the picture.
-	var foot := menu._gradient(Color(MainMenu.INK, 0.0), Color(MainMenu.INK, 0.9), Vector2(0, 1))
+	var foot := menu._gradient(Color(UiKit.INK, 0.0), Color(UiKit.INK, 0.9), Vector2(0, 1))
 	foot.fill_from = Vector2(0, 0.6)
 	menu._image(_art, foot, TextureRect.STRETCH_SCALE, true)
-	var edge := menu._gradient(Color(MainMenu.INK, 0.0), Color(0.045, 0.028, 0.042, 1.0), Vector2(1, 0))
+	var edge := menu._gradient(Color(UiKit.INK, 0.0), Color(0.045, 0.028, 0.042, 1.0), Vector2(1, 0))
 	edge.fill_from = Vector2(0.78, 0)
 	menu._image(_art, edge, TextureRect.STRETCH_SCALE, true)
-	var ribbon := _plate(_art, "SEASON %d GIFT" % item["gift"], MainMenu.BLOOD, 14)
+	var ribbon := _plate(_art, "SEASON %d GIFT" % item["gift"], UiKit.BLOOD, 14)
 	ribbon.position = Vector2(18, 18)
-	var stamp := menu._label(_art, "", 54, MainMenu.GOLD, menu._tracked(menu._body, 6))
+	var stamp := menu._label(_art, "", 54, UiKit.GOLD, menu._tracked(menu._body, 6))
 	stamp.name = "Stamp"
 	stamp.add_theme_constant_override("outline_size", 10)
 	stamp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -133,20 +133,20 @@ func _build_words(row: Control, item: Dictionary, tint: Color) -> void:
 	column.add_theme_constant_override("separation", 8)
 	pad.add_child(column)
 	var width := CARD.x - ART_W - 2 * PAD
-	menu._label(column, "A GIFT FOR SEASON %d" % item["gift"], 13, MainMenu.BRASS.lightened(0.25), menu._tracked(menu._body, 3))
-	var title := menu._fit(menu._label(column, item["name"], 46, tint.lerp(MainMenu.GOLD, 0.6)), width)
+	menu._label(column, "A GIFT FOR SEASON %d" % item["gift"], 13, UiKit.BRASS.lightened(0.25), menu._tracked(menu._body, 3))
+	var title := menu._fit(menu._label(column, item["name"], 46, tint.lerp(UiKit.GOLD, 0.6)), width)
 	title.add_theme_constant_override("outline_size", 8)
 	_plate(column, "%s OUTFIT" % item.get("rarity", "COMMON"), tint, 12).size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	MainMenu.rule(column, width)
-	var words := menu._label(column, item["text"], 15, MainMenu.BONE, menu._body)
+	UiKit.rule(column, width)
+	var words := menu._label(column, item["text"], 15, UiKit.BONE, menu._body)
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	words.custom_minimum_size.x = width
 	for part: String in item.get("includes", []):
 		var line := HBoxContainer.new()
 		line.add_theme_constant_override("separation", 10)
 		column.add_child(line)
-		menu._image(line, MainMenu.diamond(tint, 10), TextureRect.STRETCH_KEEP_CENTERED).custom_minimum_size = Vector2(10, 18)
-		menu._label(line, part, 14, MainMenu.BONE)
+		menu._image(line, UiKit.diamond(tint, 10), TextureRect.STRETCH_KEEP_CENTERED).custom_minimum_size = Vector2(10, 18)
+		menu._label(line, part, 14, UiKit.BONE)
 	var room := Control.new()
 	room.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	room.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -167,7 +167,7 @@ func _offer(main: Array, other: Array) -> void:
 		var button := menu._text_button(_buttons, pick[0], 22 if i == 0 else 16)
 		button.name = String(pick[0]).capitalize().replace(" ", "")
 		button.add_theme_font_override("font", menu._tracked(menu._body, 3))
-		MainMenu.chip(button, i == 0)
+		UiKit.chip(button, i == 0)
 		button.custom_minimum_size.y = 54 if i == 0 else 46
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL if i == 0 else Control.SIZE_SHRINK_END
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER

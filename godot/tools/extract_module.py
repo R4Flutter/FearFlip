@@ -94,8 +94,10 @@ def locals_of(body):
     sig = body.split('\n', 1)[0]
     mm = re.search(r'\((.*)\)', sig)
     params = mm.group(1) if mm else ''
-    for p in re.finditer(r'([A-Za-z_][A-Za-z_0-9]*)\s*(?::|=|,|$)', params):
-        names.add(p.group(1))
+    for p in params.split(','):  # only each parameter's own name, never its type (`icon: Icon`)
+        mp = re.match(r'\s*([A-Za-z_][A-Za-z_0-9]*)', p)
+        if mp:
+            names.add(mp.group(1))
     for v in re.finditer(r'\bvar\s+([A-Za-z_][A-Za-z_0-9]*)', body):
         names.add(v.group(1))
     for v in re.finditer(r'\bconst\s+([A-Za-z_][A-Za-z_0-9]*)', body):

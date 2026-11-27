@@ -419,7 +419,7 @@ func test_the_dashboard_shows_the_season_and_its_card_once() -> void:
 	menu._close_season_card()
 	var pips := menu._acts.find_child("Act1", true, false).find_child("SeasonMedals", true, false) as Control
 	assert_eq(pips.get_child_count(), StageRule.FLOORS_PER_ACT)
-	assert_eq((pips.get_node("F2") as ColorRect).color, MainMenu.GOLD, "floor 2's gold")
+	assert_eq((pips.get_node("F2") as ColorRect).color, UiKit.GOLD, "floor 2's gold")
 	menu._open_season()
 	var texts: Array = menu._screen.find_children("*", "Label", true, false).map(func(label: Label) -> String: return label.text)
 	assert_true(texts.has("YOUR RECORD  ·  MEDALS 3 / 200"), str(texts))

@@ -307,7 +307,7 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 	# framed card in the game's own face (it fell back to the engine's default font before).
 	var page := ColorRect.new()
 	page.name = "Ending"
-	page.color = Color(MainMenu.INK, 0.96)
+	page.color = Color(UiKit.INK, 0.96)
 	page.set_anchors_preset(Control.PRESET_FULL_RECT)
 	m.get_node("Overlays").add_child(page)
 	if ResourceLoader.exists(FloorScene.ENDING_ART):
@@ -331,7 +331,7 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 		page.add_child(bar)
 	var card := PanelContainer.new()
 	card.name = "Card"
-	var style := MainMenu.card_style()
+	var style := UiKit.card_style()
 	style.bg_color.a = 0.84
 	card.add_theme_stylebox_override("panel", style)
 	card.set_anchors_preset(Control.PRESET_CENTER)
@@ -353,7 +353,7 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 	heading.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	heading.add_theme_constant_override("outline_size", 6)
 	column.add_child(heading)
-	MainMenu.rule(column, 0.0, true)
+	UiKit.rule(column, 0.0, true)
 	var words := Label.new()
 	words.text = text
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -362,7 +362,7 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 	words.add_theme_font_override("font", DeathScreen.ui_font())
 	words.add_theme_font_size_override("font_size", 19)
 	words.add_theme_constant_override("line_spacing", 6)
-	words.add_theme_color_override("font_color", MainMenu.BONE)
+	words.add_theme_color_override("font_color", UiKit.BONE)
 	column.add_child(words)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -386,7 +386,7 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 			again.call())
 		buttons.move_child(retry, carry_on.get_index())
 		retry.grab_focus()
-	MainMenu.corners(page, card)
+	UiKit.corners(page, card)
 	page.modulate.a = 0.0
 	page.create_tween().tween_property(page, "modulate:a", 1.0, 0.6)
 	_show_ladder(page)  # the run's ladder first (a Long Night medal, a Daily, a Gate's seal), then this page
@@ -400,7 +400,7 @@ func _ending_button(parent: Control, node_name: String, text: String, primary: b
 	button.custom_minimum_size.x = 220
 	button.add_theme_font_override("font", DeathScreen.ui_font())
 	button.add_theme_font_size_override("font_size", 19)
-	MainMenu.chip(button, primary)
+	UiKit.chip(button, primary)
 	button.mouse_entered.connect(button.grab_focus)
 	parent.add_child(button)
 	return button

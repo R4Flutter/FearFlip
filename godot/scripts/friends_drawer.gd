@@ -194,8 +194,8 @@ func _build_handle() -> void:
 	_handle.size = HANDLE
 	_handle.custom_minimum_size = HANDLE
 	_handle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	var looks := {"normal": [Color(MainMenu.INK, 0.9), Color(MainMenu.BRASS, 0.6)],
-			"hover": [Color(0.09, 0.06, 0.08, 0.95), MainMenu.GOLD], "pressed": [Color(0.03, 0.02, 0.03, 0.95), MainMenu.GOLD]}
+	var looks := {"normal": [Color(UiKit.INK, 0.9), Color(UiKit.BRASS, 0.6)],
+			"hover": [Color(0.09, 0.06, 0.08, 0.95), UiKit.GOLD], "pressed": [Color(0.03, 0.02, 0.03, 0.95), UiKit.GOLD]}
 	looks["focus"] = looks["hover"]
 	looks["hover_pressed"] = looks["hover"]
 	for state: String in looks:
@@ -230,13 +230,13 @@ func _build_handle() -> void:
 	_chevron_line.points = PackedVector2Array([Vector2(0.38, 0.22) * CHEVRON, Vector2(0.64, 0.5) * CHEVRON,
 			Vector2(0.38, 0.78) * CHEVRON])
 	_chevron_line.width = 3.0
-	_chevron_line.default_color = MainMenu.BONE
+	_chevron_line.default_color = UiKit.BONE
 	_chevron_line.joint_mode = Line2D.LINE_JOINT_ROUND
 	_chevron_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	_chevron_line.end_cap_mode = Line2D.LINE_CAP_ROUND
 	_chevron.add_child(_chevron_line)
 	# FRIENDS up the tab, under the chevron.
-	var word := menu._label(_handle, "FRIENDS", 10, MainMenu.DIM, menu._tracked(menu._body, 2))
+	var word := menu._label(_handle, "FRIENDS", 10, UiKit.DIM, menu._tracked(menu._body, 2))
 	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	word.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	word.size = Vector2(44, 14)
@@ -247,8 +247,8 @@ func _build_handle() -> void:
 	_badge = Panel.new()
 	_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var round := StyleBoxFlat.new()
-	round.bg_color = MainMenu.BLOOD
-	round.border_color = MainMenu.INK
+	round.bg_color = UiKit.BLOOD
+	round.border_color = UiKit.INK
 	round.set_border_width_all(2)
 	round.set_corner_radius_all(11)
 	_badge.add_theme_stylebox_override("panel", round)
@@ -269,7 +269,7 @@ func _build_handle() -> void:
 ## Hovered or focused, the chevron lights gold and leans out a little.
 func _lift_handle(on: bool) -> void:
 	var tween := menu._retarget(_chevron_line)
-	tween.tween_property(_chevron_line, "default_color", MainMenu.GOLD if on else MainMenu.BONE, MainMenu.FOCUS_TIME)
+	tween.tween_property(_chevron_line, "default_color", UiKit.GOLD if on else UiKit.BONE, MainMenu.FOCUS_TIME)
 	tween.tween_property(_chevron_line, "position:x", 3.0 if on and not is_open else 0.0, MainMenu.FOCUS_TIME)
 
 
@@ -301,7 +301,7 @@ func _build_toast() -> void:
 	_toast.name = "InviteToast"
 	_toast.size = TOAST
 	_toast.visible = false
-	MainMenu.chip(_toast, true)
+	UiKit.chip(_toast, true)
 	_toast.pressed.connect(open)
 	add_child(_toast)
 	_toast.position = Vector2(-TOAST.x, 0)
@@ -316,7 +316,7 @@ func _show_toast(card: Dictionary, line: String) -> void:
 			child.queue_free()
 	var name_label := menu._fit(menu._label(_toast, _name(card), 16, Color.WHITE), TOAST.x - 28)
 	name_label.position = Vector2(16, 6)
-	menu._label(_toast, line, 11, MainMenu.GOLD).position = Vector2(17, 30)
+	menu._label(_toast, line, 11, UiKit.GOLD).position = Vector2(17, 30)
 	_toast.visible = true
 	if _toast_tween != null:
 		_toast_tween.kill()
@@ -344,7 +344,7 @@ func _build_panel() -> void:
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var look := StyleBoxFlat.new()
 	look.bg_color = Color(0.04, 0.025, 0.038, 0.97)
-	look.border_color = Color(MainMenu.BRASS, 0.55)
+	look.border_color = Color(UiKit.BRASS, 0.55)
 	look.border_width_right = 1
 	look.shadow_color = Color(0, 0, 0, 0.65)
 	look.shadow_size = 30
@@ -352,19 +352,19 @@ func _build_panel() -> void:
 	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	back.offset_left = -BLEED
 	_panel.add_child(back)
-	var glow := menu._image(_panel, menu._gradient(Color(MainMenu.BLOOD, 0.0), Color(MainMenu.BLOOD, 0.1), Vector2(1, 0)),
+	var glow := menu._image(_panel, menu._gradient(Color(UiKit.BLOOD, 0.0), Color(UiKit.BLOOD, 0.1), Vector2(1, 0)),
 			TextureRect.STRETCH_SCALE)  # a faint ember along the open edge
 	glow.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
 	glow.offset_left = -90
 	# Heading: FRIENDS, how many are on, how many there are.
-	var title := menu._label(_panel, "FRIENDS", 26, MainMenu.BONE)
+	var title := menu._label(_panel, "FRIENDS", 26, UiKit.BONE)
 	title.position = Vector2(PAD, 18)
 	_online_label = menu._label(_panel, "", 12, ONLINE)
 	_online_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	menu._place(_online_label, Vector2(PAD, 30), Vector2(PANEL_W - PAD * 2.0, 0))
-	_sub_label = menu._label(_panel, "", 11, MainMenu.DIM)
+	_sub_label = menu._label(_panel, "", 11, UiKit.DIM)
 	_sub_label.position = Vector2(PAD + 1, 56)
-	var rule := MainMenu.rule(_panel, PANEL_W - PAD * 2.0)
+	var rule := UiKit.rule(_panel, PANEL_W - PAD * 2.0)
 	rule.position = Vector2(PAD, 76)
 	# ALL | ONLINE.
 	for i in 2:
@@ -382,7 +382,7 @@ func _build_panel() -> void:
 	_scroll.name = "FriendsScroll"
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.follow_focus = true
-	MainMenu.scroll_bar(_scroll)
+	UiKit.scroll_bar(_scroll)
 	_panel.add_child(_scroll)
 	_scroll.position = Vector2(PAD - 4.0, LIST_TOP)
 	_list = VBoxContainer.new()
@@ -397,19 +397,19 @@ func _build_panel() -> void:
 	_search.max_length = Versus.MAX_NAME
 	_search.add_theme_font_override("font", menu._display)
 	_search.add_theme_font_size_override("font_size", 15)
-	_search.add_theme_color_override("font_color", MainMenu.BONE)
-	_search.add_theme_color_override("font_placeholder_color", MainMenu.DIM)
-	_search.add_theme_color_override("caret_color", MainMenu.GOLD)
+	_search.add_theme_color_override("font_color", UiKit.BONE)
+	_search.add_theme_color_override("font_placeholder_color", UiKit.DIM)
+	_search.add_theme_color_override("caret_color", UiKit.GOLD)
 	var line := StyleBoxFlat.new()
 	line.bg_color = Color(0, 0, 0, 0.35)
-	line.border_color = Color(MainMenu.BONE, 0.22)
+	line.border_color = Color(UiKit.BONE, 0.22)
 	line.set_border_width_all(1)
 	line.set_corner_radius_all(3)
 	line.content_margin_left = 12
 	line.content_margin_right = 8
 	_search.add_theme_stylebox_override("normal", line)
 	var lit := line.duplicate() as StyleBoxFlat
-	lit.border_color = MainMenu.GOLD
+	lit.border_color = UiKit.GOLD
 	_search.add_theme_stylebox_override("focus", lit)
 	_search.text_changed.connect(func(typed: String) -> void:
 		var caret := _search.caret_column
@@ -419,9 +419,9 @@ func _build_panel() -> void:
 	_panel.add_child(_search)
 	var find := menu._text_button(_panel, "FIND", 15)
 	find.name = "FriendFind"
-	MainMenu.chip(find)
+	UiKit.chip(find)
 	find.pressed.connect(func() -> void: _find(_search.text))
-	_note = menu._label(_panel, "", 11, MainMenu.GOLD)
+	_note = menu._label(_panel, "", 11, UiKit.GOLD)
 	_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var lay_out := func() -> void:
 		var bar_y := _panel.size.y - BAR_H - 18.0
@@ -475,12 +475,12 @@ func _paint_filters(online: int) -> void:
 		var tab := _filters[i]
 		tab.text = words[i]
 		for state: String in ["font_color", "font_pressed_color"]:
-			tab.add_theme_color_override(state, MainMenu.GOLD if on else MainMenu.DIM)
+			tab.add_theme_color_override(state, UiKit.GOLD if on else UiKit.DIM)
 		for state: String in ["font_hover_color", "font_focus_color", "font_hover_pressed_color"]:
-			tab.add_theme_color_override(state, MainMenu.GOLD if on else MainMenu.BONE)
+			tab.add_theme_color_override(state, UiKit.GOLD if on else UiKit.BONE)
 		var line := StyleBoxFlat.new()
 		line.bg_color = Color.TRANSPARENT
-		line.border_color = MainMenu.GOLD if on else Color(MainMenu.BRASS, 0.25)
+		line.border_color = UiKit.GOLD if on else Color(UiKit.BRASS, 0.25)
 		line.border_width_bottom = 2 if on else 1
 		for state: String in ["normal", "hover", "pressed", "hover_pressed"]:
 			tab.add_theme_stylebox_override(state, line)
@@ -488,15 +488,15 @@ func _paint_filters(online: int) -> void:
 
 func _fill_friends() -> void:
 	if not Profile.invites.is_empty():
-		_section("INVITES", MainMenu.BLOOD)
+		_section("INVITES", UiKit.BLOOD)
 		for invite: Dictionary in Profile.invites:
 			_invite_row(invite)
 	if not Profile.added.is_empty():
-		_section("ADDED YOU", MainMenu.GOLD)
+		_section("ADDED YOU", UiKit.GOLD)
 		for card: Dictionary in Profile.added:
 			_added_row(card)
 	if not Profile.invites.is_empty() or not Profile.added.is_empty():
-		_section("FRIENDS", MainMenu.DIM)
+		_section("FRIENDS", UiKit.DIM)
 	var shown := Profile.friends_by_status().filter(func(friend: Dictionary) -> bool:
 		return not _online_only or Profile.is_online(friend["id"]))
 	for friend: Dictionary in shown:
@@ -507,7 +507,7 @@ func _fill_friends() -> void:
 			return not Profile.is_friend(rival["id"]) and not Profile.added.any(func(card: Dictionary) -> bool:
 				return card["id"] == rival["id"]))
 		if not met.is_empty():
-			_section("PLAYERS YOU FACED", MainMenu.DIM)
+			_section("PLAYERS YOU FACED", UiKit.DIM)
 			for rival: Dictionary in met:
 				_found_row(rival)
 	elif shown.is_empty():
@@ -518,7 +518,7 @@ func _fill_found() -> void:
 	var heading := HBoxContainer.new()
 	heading.name = "FoundHeading"
 	_list.add_child(heading)
-	var words := menu._label(heading, "FOUND  ·  %d" % _found.size() if _status.is_empty() else "FIND A PLAYER", 12, MainMenu.DIM,
+	var words := menu._label(heading, "FOUND  ·  %d" % _found.size() if _status.is_empty() else "FIND A PLAYER", 12, UiKit.DIM,
 			menu._tracked(menu._body, 2))
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var back := menu._text_button(heading, "BACK TO FRIENDS", 12)
@@ -542,8 +542,8 @@ func _friend_row(friend: Dictionary) -> void:
 	status.add_theme_constant_override("separation", 8)
 	status.position = Vector2(AVATAR + 18.0, 38)
 	row.add_child(status)
-	menu._label(status, Profile.status_text(friend_id), 11, ONLINE if online else MainMenu.DIM)
-	menu._label(status, "LV %d" % int(friend.get("level", 0)), 11, MainMenu.GOLD)
+	menu._label(status, Profile.status_text(friend_id), 11, ONLINE if online else UiKit.DIM)
+	menu._label(status, "LV %d" % int(friend.get("level", 0)), 11, UiKit.GOLD)
 	var width := _row_width()
 	var sent: bool = _sent.has(friend_id) and Time.get_ticks_msec() - int(_sent[friend_id]) < SENT_FOR
 	var with_you: bool = menu._friend_in and Versus.peer_card.get("id", "") == friend_id  # already in your room
@@ -562,7 +562,7 @@ func _invite_row(invite: Dictionary) -> void:
 	var when := "JUST NOW" if ago < 60 else "%dM AGO" % floori(ago / 60.0)
 	var width := _row_width()
 	var join_x := width - CHIP.x - 44.0
-	menu._fit(menu._label(row, "VERSUS INVITE  ·  %s" % when, 11, MainMenu.GOLD), join_x - AVATAR - 26.0) \
+	menu._fit(menu._label(row, "VERSUS INVITE  ·  %s" % when, 11, UiKit.GOLD), join_x - AVATAR - 26.0) \
 			.position = Vector2(AVATAR + 18.0, 38)
 	var join := _chip(row, "Join_%s" % invite["id"], "JOIN", Vector2(join_x, 18), true)
 	join.pressed.connect(_join.bind(invite))
@@ -581,7 +581,7 @@ func _added_row(card: Dictionary) -> void:
 	var card_id: String = card["id"]
 	var row := _row("Added_%s" % card_id, card, card.get("online", false) == true, false)
 	var line := "ADDED YOU  ·  LV %d" % int(card.get("level", 0))
-	menu._label(row, line, 11, MainMenu.GOLD).position = Vector2(AVATAR + 18.0, 38)
+	menu._label(row, line, 11, UiKit.GOLD).position = Vector2(AVATAR + 18.0, 38)
 	var width := _row_width()
 	var add := _chip(row, "AddBack_%s" % card_id, "ADD BACK", Vector2(width - CHIP.x - 44.0, 18), true)
 	add.pressed.connect(func() -> void:
@@ -604,7 +604,7 @@ func _found_row(card: Dictionary) -> void:
 	var card_id: String = card["id"]
 	var row := _row("Found_%s" % card_id, card, Profile.is_online(card_id), false)
 	var line := "LV %d  ·  E/D %s" % [int(card.get("level", 0)), Profile.ratio_text(Profile.escape_ratio(card))]
-	menu._label(row, line, 11, MainMenu.DIM).position = Vector2(AVATAR + 18.0, 38)
+	menu._label(row, line, 11, UiKit.DIM).position = Vector2(AVATAR + 18.0, 38)
 	var width := _row_width()
 	var me := card_id == Profile.id
 	var friend := Profile.is_friend(card_id)
@@ -627,10 +627,10 @@ func _row(row_name: String, card: Dictionary, online: bool, invite: bool) -> But
 	row.name = row_name
 	row.flat = false
 	row.custom_minimum_size = Vector2(_row_width(), ROW_H)
-	var edge := Color(MainMenu.GOLD, 0.7) if invite else Color(MainMenu.BRASS, 0.18)
-	var fill := Color(MainMenu.GOLD, 0.07) if invite else Color(1, 1, 1, 0.025)
-	var looks := {"normal": [fill, edge], "hover": [Color(fill, fill.a + 0.05), MainMenu.GOLD],
-			"pressed": [Color(fill, fill.a + 0.08), MainMenu.GOLD]}
+	var edge := Color(UiKit.GOLD, 0.7) if invite else Color(UiKit.BRASS, 0.18)
+	var fill := Color(UiKit.GOLD, 0.07) if invite else Color(1, 1, 1, 0.025)
+	var looks := {"normal": [fill, edge], "hover": [Color(fill, fill.a + 0.05), UiKit.GOLD],
+			"pressed": [Color(fill, fill.a + 0.08), UiKit.GOLD]}
 	looks["focus"] = looks["hover"]
 	looks["hover_pressed"] = looks["hover"]
 	for state: String in looks:
@@ -648,7 +648,7 @@ func _row(row_name: String, card: Dictionary, online: bool, invite: bool) -> But
 	if not invite:
 		var dot := _dot(face, ONLINE if online else OFFLINE, DOT)
 		dot.position = Vector2(AVATAR - DOT + 1.0, AVATAR - DOT + 1.0)
-	menu._fit(menu._label(row, _name(card), 17, MainMenu.BONE), _row_width() - CHIP.x * 2.0 - AVATAR - 44.0) \
+	menu._fit(menu._label(row, _name(card), 17, UiKit.BONE), _row_width() - CHIP.x * 2.0 - AVATAR - 44.0) \
 			.position = Vector2(AVATAR + 18.0, 10)
 	return row
 
@@ -656,7 +656,7 @@ func _row(row_name: String, card: Dictionary, online: bool, invite: bool) -> But
 func _chip(row: Control, chip_name: String, words: String, at: Vector2, primary: bool) -> Button:
 	var button := menu._text_button(row, words, 13)
 	button.name = chip_name
-	MainMenu.chip(button, primary)
+	UiKit.chip(button, primary)
 	menu._place(button, at, CHIP)
 	return button
 
@@ -674,12 +674,12 @@ func _empty(title: String, hint: String) -> void:
 	box.add_theme_constant_override("separation", 6)
 	_list.add_child(box)
 	_gap(box, 18)
-	var big := menu._label(box, title, 18, MainMenu.BONE)
+	var big := menu._label(box, title, 18, UiKit.BONE)
 	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	big.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	big.custom_minimum_size.x = _row_width()
 	if not hint.is_empty():
-		var small := menu._label(box, hint, 13, MainMenu.DIM, menu._body)
+		var small := menu._label(box, hint, 13, UiKit.DIM, menu._body)
 		small.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		small.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		small.custom_minimum_size.x = _row_width()
@@ -698,7 +698,7 @@ func _dot(parent: Control, color: Color, extent: float) -> Panel:
 	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var look := StyleBoxFlat.new()
 	look.bg_color = color
-	look.border_color = MainMenu.INK
+	look.border_color = UiKit.INK
 	look.set_border_width_all(2 if extent > 10.0 else 0)
 	look.set_corner_radius_all(ceili(extent * 0.5))
 	if color == ONLINE:

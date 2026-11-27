@@ -68,8 +68,8 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# A caption plate in the UI kit's ink: a brass hairline, a gold edge on the left like the hub's entries, a soft drop.
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(MainMenu.INK, 0.88)
-	style.border_color = Color(MainMenu.BRASS, 0.55)
+	style.bg_color = Color(UiKit.INK, 0.88)
+	style.border_color = Color(UiKit.BRASS, 0.55)
 	style.set_border_width_all(1)
 	style.border_width_left = 3
 	style.set_corner_radius_all(2)
@@ -86,7 +86,7 @@ func _ready() -> void:
 	_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_text.add_theme_font_override("normal_font", DeathScreen.ui_font())
 	_text.add_theme_font_size_override("normal_font_size", 21)
-	_text.add_theme_color_override("default_color", MainMenu.BONE)
+	_text.add_theme_color_override("default_color", UiKit.BONE)
 	add_child(_text)
 	var width := WIDTH
 	if TouchControls.active():

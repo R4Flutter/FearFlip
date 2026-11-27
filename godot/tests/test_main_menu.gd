@@ -155,8 +155,8 @@ func test_the_mirror_shows_stars_and_challenges() -> void:
 	MetaState.stats = {"chests": 7}
 	var menu := _spawn_menu(1)
 	var tile: Control = menu._campaign.get_node("Stars1")
-	assert_eq((tile.find_child("Star0", true, false) as CanvasItem).modulate, MainMenu.GOLD)
-	assert_ne((tile.find_child("Star1", true, false) as CanvasItem).modulate, MainMenu.GOLD)
+	assert_eq((tile.find_child("Star0", true, false) as CanvasItem).modulate, UiKit.GOLD)
+	assert_ne((tile.find_child("Star1", true, false) as CanvasItem).modulate, UiKit.GOLD)
 	menu._open_mirror()
 	var texts := _texts(menu._screen)
 	assert_true(texts.has(Unlocks.challenge("finders_keepers")["name"]), str(texts))

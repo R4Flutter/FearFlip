@@ -115,29 +115,29 @@ func _fill_card() -> void:
 	if Profile.can_rename():
 		_name_edit(Rect2(x - 2, 12, width + 2, 36))
 	else:
-		var shown := menu._label(_card, Profile.shown_name(), 20, MainMenu.BONE)
+		var shown := menu._label(_card, Profile.shown_name(), 20, UiKit.BONE)
 		shown.clip_text = true
 		menu._place(shown, Vector2(x, 16), Vector2(width, 0))
-	menu._label(_card, Profile.id, 14, MainMenu.DIM).position = Vector2(x, 54)
+	menu._label(_card, Profile.id, 14, UiKit.DIM).position = Vector2(x, 54)
 	var copy := menu._text_button(_card, "COPY", 12)
 	copy.name = "CopyId"
 	copy.position = Vector2(x + 78, 50)
 	copy.pressed.connect(_copy_id.bind(copy))
-	menu._label(_card, Profile.wearing("title")["name"], 15, MainMenu.GOLD).position = Vector2(x, 80)
+	menu._label(_card, Profile.wearing("title")["name"], 15, UiKit.GOLD).position = Vector2(x, 80)
 	var played := "%s PLAYED" % menu._span(Profile.play_time)
 	var role := Profile.main_role()
-	menu._label(_card, played if role.is_empty() else "%s\n%s" % [role, played], 11, MainMenu.DIM).position = Vector2(x, 104)
+	menu._label(_card, played if role.is_empty() else "%s\n%s" % [role, played], 11, UiKit.DIM).position = Vector2(x, 104)
 
 	var at := Profile.progress(Profile.xp())
-	menu._label(_card, "LEVEL %d" % at.x, 14, MainMenu.BONE).position = Vector2(16, 142)
-	var need := menu._label(_card, "%d / %d XP" % [at.y, at.z], 12, MainMenu.DIM)
+	menu._label(_card, "LEVEL %d" % at.x, 14, UiKit.BONE).position = Vector2(16, 142)
+	var need := menu._label(_card, "%d / %d XP" % [at.y, at.z], 12, UiKit.DIM)
 	need.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	menu._place(need, Vector2(16, 144), Vector2(CARD.size.x - 32, 0))
 	bar(menu, _card, Rect2(16, 166, CARD.size.x - 32, 8), at.y, at.z)
 
 	# What you wear: the hero and outfit (the Wardrobe's), then three lights (torch, light and flash: the Altar's), a row
 	# each above their buttons.
-	menu._label(_card, "LOADOUT", 16, MainMenu.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(16, 186)
+	menu._label(_card, "LOADOUT", 16, UiKit.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(16, 186)
 	for i in Unlocks.EQUIP_KINDS.size():
 		var kind := Unlocks.EQUIP_KINDS[i]
 		var item := Unlocks.item(MetaState.wearing(kind))
@@ -145,14 +145,14 @@ func _fill_card() -> void:
 		var art := Art.tex(item.get("card", "")) if item.has("card") else CardChoice.art(item["id"])
 		var picture := menu._image(_card, art if art != null else _glyph(GEAR_GLYPHS[kind]), TextureRect.STRETCH_KEEP_ASPECT_CENTERED)
 		menu._place(picture, Vector2(16, y), Vector2(34, 34))
-		menu._label(_card, kind.to_upper(), 10, MainMenu.DIM).position = Vector2(62, y)
-		menu._label(_card, item["name"], 14, MainMenu.BONE).position = Vector2(62, y + 14)
+		menu._label(_card, kind.to_upper(), 10, UiKit.DIM).position = Vector2(62, y)
+		menu._label(_card, item["name"], 14, UiKit.BONE).position = Vector2(62, y + 14)
 	var half := (CARD.size.x - 32 - 8) * 0.5
 	for i in 2:
 		var button := menu._text_button(_card, ["WARDROBE", "ALTAR"][i], 14)
 		button.name = ["Wardrobe", "Altar"][i]
-		MainMenu.chip(button)
-		menu._place(button, Vector2(16 + i * (half + 8), 400), Vector2(half, MainMenu.CHIP_H))
+		UiKit.chip(button)
+		menu._place(button, Vector2(16 + i * (half + 8), 400), Vector2(half, UiKit.CHIP_H))
 		button.pressed.connect(func() -> void:
 			menu._close_screen()
 			if i == 0:
@@ -191,8 +191,8 @@ func _level_badge(parent: Control, at: Vector2) -> void:
 	if art != null:
 		menu._image(holder, art, TextureRect.STRETCH_KEEP_ASPECT_CENTERED, true)
 	else:
-		holder.add_child(disc(46, MainMenu.GOLD, 2))
-	var number := menu._label(holder, str(Profile.level()), 18, MainMenu.GOLD)
+		holder.add_child(disc(46, UiKit.GOLD, 2))
+	var number := menu._label(holder, str(Profile.level()), 18, UiKit.GOLD)
 	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	menu._place(number, Vector2.ZERO, Vector2(46, 46))
@@ -204,7 +204,7 @@ func _build_tabs(side: Control) -> void:
 	var bar := PanelContainer.new()
 	var strip := StyleBoxFlat.new()
 	strip.bg_color = Color(0, 0, 0, 0.35)
-	strip.border_color = Color(MainMenu.BRASS, 0.3)
+	strip.border_color = Color(UiKit.BRASS, 0.3)
 	strip.border_width_bottom = 1
 	strip.set_content_margin_all(2)
 	bar.add_theme_stylebox_override("panel", strip)
@@ -231,20 +231,20 @@ func _paint_tabs() -> void:
 	for i in _tabs.size():
 		var on := i == _tab
 		var line := StyleBoxFlat.new()
-		line.bg_color = Color(MainMenu.GOLD, 0.12) if on else Color.TRANSPARENT
-		line.border_color = MainMenu.GOLD
+		line.bg_color = Color(UiKit.GOLD, 0.12) if on else Color.TRANSPARENT
+		line.border_color = UiKit.GOLD
 		line.border_width_bottom = 2 if on else 0
 		line.set_corner_radius_all(1)
 		var hover := line.duplicate() as StyleBoxFlat
 		if not on:
-			hover.bg_color = Color(MainMenu.BONE, 0.07)
+			hover.bg_color = Color(UiKit.BONE, 0.07)
 		for state: String in ["normal", "pressed"]:
 			_tabs[i].add_theme_stylebox_override(state, line)
 		_tabs[i].add_theme_stylebox_override("hover", hover)
 		for color: String in ["font_color", "font_pressed_color"]:
-			_tabs[i].add_theme_color_override(color, MainMenu.GOLD if on else MainMenu.DIM)
+			_tabs[i].add_theme_color_override(color, UiKit.GOLD if on else UiKit.DIM)
 		for color: String in ["font_hover_color", "font_focus_color"]:
-			_tabs[i].add_theme_color_override(color, MainMenu.GOLD if on else MainMenu.BONE)
+			_tabs[i].add_theme_color_override(color, UiKit.GOLD if on else UiKit.BONE)
 
 
 func _fill_overview() -> void:
@@ -292,7 +292,7 @@ func _fill_style() -> void:
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll(0).add_child(list)
 	for kind: String in ["avatar", "frame", "title"]:
-		menu._label(list, kind.to_upper(), 18, MainMenu.BLOOD)
+		menu._label(list, kind.to_upper(), 18, UiKit.BLOOD)
 		var grid := GridContainer.new()
 		grid.columns = 2 if kind == "title" else 3
 		grid.add_theme_constant_override("h_separation", int(GAP))
@@ -307,14 +307,14 @@ func _choice(grid: Control, kind: String, entry: Dictionary) -> void:
 	var open := Profile.is_open(entry)
 	var worn: bool = Profile.wearing(kind)["id"] == entry["id"]
 	var button := _framed_button(grid, "%s_%s" % [kind, entry["id"]],
-			Vector2((PAGE.size.x - GAP) * 0.5, 56) if kind == "title" else CHOICE, MainMenu.GOLD if worn else MainMenu.PANEL_BORDER)
+			Vector2((PAGE.size.x - GAP) * 0.5, 56) if kind == "title" else CHOICE, UiKit.GOLD if worn else UiKit.PANEL_BORDER)
 	button.pressed.connect(_wear.bind(kind, entry["id"]))
 	var extent := button.custom_minimum_size
 	var sub: String = "WORN" if worn else ("" if open else entry["need"])
-	var tint := MainMenu.GOLD if worn else (MainMenu.BONE if open else MainMenu.DIM)
+	var tint := UiKit.GOLD if worn else (UiKit.BONE if open else UiKit.DIM)
 	if kind == "title":
 		menu._label(button, entry["name"], 15, tint).position = Vector2(12, 8)
-		menu._label(button, sub, 10, MainMenu.GOLD if worn else MainMenu.DIM).position = Vector2(12, 32)
+		menu._label(button, sub, 10, UiKit.GOLD if worn else UiKit.DIM).position = Vector2(12, 32)
 		return
 	var avatar_id: String = entry["id"] if kind == "avatar" else Profile.wearing("avatar")["id"]
 	var frame_id: String = entry["id"] if kind == "frame" else Profile.wearing("frame")["id"]
@@ -324,7 +324,7 @@ func _choice(grid: Control, kind: String, entry: Dictionary) -> void:
 	var title := menu._label(button, entry["name"], 12, tint)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu._place(title, Vector2(0, 100), Vector2(extent.x, 0))
-	var words := menu._label(button, sub, 10, MainMenu.GOLD if worn else MainMenu.DIM)
+	var words := menu._label(button, sub, 10, UiKit.GOLD if worn else UiKit.DIM)
 	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	menu._place(words, Vector2(6, 118), Vector2(extent.x - 12, 0))
@@ -345,15 +345,15 @@ func _fill_rivals() -> void:
 		_fill_found()
 		return
 	var top := SEARCH.y + GAP
-	var invite := _framed_button(_page, "Invite", Vector2(PAGE.size.x, 60), MainMenu.GOLD)
+	var invite := _framed_button(_page, "Invite", Vector2(PAGE.size.x, 60), UiKit.GOLD)
 	invite.position.y = top
 	invite.pressed.connect(_invite)
-	menu._label(invite, "INVITE A FRIEND", 22, MainMenu.GOLD).position = Vector2(16, 6)
-	menu._label(invite, "A VERSUS ROOM FOR THE TWO OF YOU: SEND THEM ITS CODE", 11, MainMenu.BONE).position = Vector2(17, 36)
+	menu._label(invite, "INVITE A FRIEND", 22, UiKit.GOLD).position = Vector2(16, 6)
+	menu._label(invite, "A VERSUS ROOM FOR THE TWO OF YOU: SEND THEM ITS CODE", 11, UiKit.BONE).position = Vector2(17, 36)
 	_heading(_page, top + 76, "RIVALS  ·  %d" % Profile.rivals.size(), "THE LAST %d YOU FACED" % Profile.MAX_RIVALS)
 	if Profile.rivals.is_empty():
 		var hint := menu._label(_page, "Nobody yet. Play VERSUS with a friend: whoever you face shows up here, with your record against them.",
-				15, MainMenu.BONE, menu._body)
+				15, UiKit.BONE, menu._body)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		menu._place(hint, Vector2(0, top + 110), Vector2(PAGE.size.x, 0))
 		return
@@ -375,10 +375,10 @@ func _search_bar() -> void:
 	edit.name = "Search"
 	menu._place(edit, Vector2.ZERO, Vector2(PAGE.size.x - SEARCH.x - GAP, SEARCH.y))
 	edit.text_submitted.connect(_search)
-	var go := _framed_button(_page, "Find", SEARCH, MainMenu.GOLD)
+	var go := _framed_button(_page, "Find", SEARCH, UiKit.GOLD)
 	go.position.x = PAGE.size.x - SEARCH.x
 	go.pressed.connect(func() -> void: _search(edit.text))
-	var word := menu._label(go, "FIND", 16, MainMenu.GOLD)
+	var word := menu._label(go, "FIND", 16, UiKit.GOLD)
 	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	word.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	menu._place(word, Vector2.ZERO, SEARCH)
@@ -419,7 +419,7 @@ func _fill_found() -> void:
 	menu._place(rivals, Vector2(PAGE.size.x - 160, top - 4), Vector2(160, 30))
 	rivals.pressed.connect(_search.bind(""))
 	if not _status.is_empty():
-		var line := menu._label(_page, _status, 15, MainMenu.BONE, menu._body)
+		var line := menu._label(_page, _status, 15, UiKit.BONE, menu._body)
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		menu._place(line, Vector2(0, top + 36), Vector2(PAGE.size.x, 0))
 		return
@@ -452,18 +452,18 @@ func _fill_compare() -> void:
 	var rival := _rival
 	var width := PAGE.size.x
 	framed_avatar(menu, _page, Vector2.ZERO, 64, me["avatar"], me["frame"])
-	menu._label(_page, Profile.shown_name(), 16, MainMenu.BONE).position = Vector2(74, 8)
-	menu._label(_page, "LV %d" % me["level"], 12, MainMenu.GOLD).position = Vector2(75, 34)
+	menu._label(_page, Profile.shown_name(), 16, UiKit.BONE).position = Vector2(74, 8)
+	menu._label(_page, "LV %d" % me["level"], 12, UiKit.GOLD).position = Vector2(75, 34)
 	framed_avatar(menu, _page, Vector2(width - 64, 0), 64, rival["avatar"], rival["frame"])
-	for line: Array in [[_rival_name(rival), 16, MainMenu.BONE, 8.0], ["LV %d" % rival["level"], 12, MainMenu.GOLD, 34.0]]:
+	for line: Array in [[_rival_name(rival), 16, UiKit.BONE, 8.0], ["LV %d" % rival["level"], 12, UiKit.GOLD, 34.0]]:
 		var label := menu._label(_page, line[0], line[1], line[2])
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		menu._place(label, Vector2(0, line[3]), Vector2(width - 74, 0))
-	var versus := menu._label(_page, "VS", 22, MainMenu.BLOOD)
+	var versus := menu._label(_page, "VS", 22, UiKit.BLOOD)
 	versus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu._place(versus, Vector2(0, 16), Vector2(width, 0))
 	var met := "YOUR RECORD AGAINST THEM  ·  W %d  L %d  D %d" % [rival.get("won", 0), rival.get("lost", 0), rival.get("drawn", 0)]
-	var record := menu._label(_page, met if rival.has("met") else "YOU HAVEN'T MET IN VERSUS YET", 12, MainMenu.BONE)
+	var record := menu._label(_page, met if rival.has("met") else "YOU HAVEN'T MET IN VERSUS YET", 12, UiKit.BONE)
 	record.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu._place(record, Vector2(0, 80), Vector2(width, 0))
 	var rows := [["LEVEL", "level"], ["MATCHES", "vs_matches"], ["WINS", "vs_wins"], ["WIN RATE", ""], ["ESCAPES", "vs_escapes"],
@@ -476,14 +476,14 @@ func _fill_compare() -> void:
 		var theirs := _value(caption, rival, rows[i][1])
 		var strip := Panel.new()
 		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		strip.add_theme_stylebox_override("panel", menu._panel_style(Color(MainMenu.PANEL_BORDER, 0.5), 1))
+		strip.add_theme_stylebox_override("panel", menu._panel_style(Color(UiKit.PANEL_BORDER, 0.5), 1))
 		_page.add_child(strip)
 		menu._place(strip, Vector2(0, y), Vector2(width, 32))
-		var middle := menu._label(strip, caption, 11, MainMenu.DIM)
+		var middle := menu._label(strip, caption, 11, UiKit.DIM)
 		middle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		menu._place(middle, Vector2(0, 8), Vector2(width, 0))
-		menu._label(strip, _shown(caption, mine), 16, MainMenu.GOLD if mine > theirs else MainMenu.BONE).position = Vector2(12, 3)
-		var right := menu._label(strip, _shown(caption, theirs), 16, MainMenu.GOLD if theirs > mine else MainMenu.BONE)
+		menu._label(strip, _shown(caption, mine), 16, UiKit.GOLD if mine > theirs else UiKit.BONE).position = Vector2(12, 3)
+		var right := menu._label(strip, _shown(caption, theirs), 16, UiKit.GOLD if theirs > mine else UiKit.BONE)
 		right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		menu._place(right, Vector2(0, 3), Vector2(width - 12, 0))
 	var back := menu._text_button(_page, "ALL RIVALS" if _query.is_empty() else "BACK", 15)
@@ -499,7 +499,7 @@ func _fill_compare() -> void:
 		befriend.name = "Befriend"
 		befriend.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		if not friend:
-			befriend.add_theme_color_override("font_color", MainMenu.GOLD)
+			befriend.add_theme_color_override("font_color", UiKit.GOLD)
 		menu._place(befriend, Vector2(width - 200, PAGE.size.y - 30), Vector2(204, 30))
 		befriend.pressed.connect(func() -> void:
 			if Profile.is_friend(rival_id):
@@ -559,18 +559,18 @@ func _invite() -> void:
 func _plate(rect: Rect2) -> Control:
 	var plate := Panel.new()
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := MainMenu.card_style()
+	var style := UiKit.card_style()
 	style.bg_color.a = 0.86
 	plate.add_theme_stylebox_override("panel", style)
 	add_child(plate)
 	menu._place(plate, rect.position, rect.size)
-	MainMenu.corners(self, plate)
+	UiKit.corners(self, plate)
 	return menu._holder(plate, "Contents")
 
 
 func _heading(parent: Control, y: float, title: String, hint: String) -> void:
-	menu._label(parent, title, 16, MainMenu.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(0, y)
-	var right := menu._label(parent, hint, 11, MainMenu.DIM)
+	menu._label(parent, title, 16, UiKit.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(0, y)
+	var right := menu._label(parent, hint, 11, UiKit.DIM)
 	right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	menu._place(right, Vector2(0, y + 7), Vector2(PAGE.size.x, 0))
 
@@ -585,16 +585,16 @@ func _tiles(parent: Control, y: float, numbers: Array) -> void:
 		if numbers[i].size() > 2:
 			tile.tooltip_text = numbers[i][2]
 			tile.mouse_filter = Control.MOUSE_FILTER_PASS
-		tile.add_theme_stylebox_override("panel", StyleBoxEmpty.new() if art != null else menu._panel_style(MainMenu.PANEL_BORDER, 1))
+		tile.add_theme_stylebox_override("panel", StyleBoxEmpty.new() if art != null else menu._panel_style(UiKit.PANEL_BORDER, 1))
 		parent.add_child(tile)
 		menu._place(tile, Vector2((i % 3) * (TILE.x + GAP), y + floori(i / 3.0) * (TILE.y + GAP)), TILE)
 		if art != null:
 			menu._image(tile, art, TextureRect.STRETCH_SCALE, true)
 		# Both inside stat_tile.png's dark panel (y 17-46 of the tile), clear of its ornate border.
-		var value := menu._label(tile, numbers[i][1], 20, MainMenu.BONE)
+		var value := menu._label(tile, numbers[i][1], 20, UiKit.BONE)
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		menu._place(value, Vector2(0, 11), Vector2(TILE.x, 0))
-		var caption := menu._fit(menu._label(tile, numbers[i][0], 10, MainMenu.DIM), TILE.x - 36)
+		var caption := menu._fit(menu._label(tile, numbers[i][0], 10, UiKit.DIM), TILE.x - 36)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		menu._place(caption, Vector2(0, 33), Vector2(TILE.x, 0))
 
@@ -623,11 +623,11 @@ func _badge(parent: Control, extent: Vector2, challenge: Dictionary) -> Control:
 	words.add_theme_constant_override("separation", 0)
 	tile.add_child(words)
 	menu._place(words, Vector2(2, 70), Vector2(extent.x - 4, 0))
-	var title := menu._label(words, challenge["name"], 11, MainMenu.BONE if won else MainMenu.DIM)
+	var title := menu._label(words, challenge["name"], 11, UiKit.BONE if won else UiKit.DIM)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var count := mini(MetaState.stat(challenge["stat"]), challenge["goal"])
-	var how := menu._label(words, "DONE" if won else "%d / %d" % [count, challenge["goal"]], 10, MainMenu.GOLD if won else MainMenu.DIM)
+	var how := menu._label(words, "DONE" if won else "%d / %d" % [count, challenge["goal"]], 10, UiKit.GOLD if won else UiKit.DIM)
 	how.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	return tile
 
@@ -651,24 +651,24 @@ func _framed_button(parent: Control, id: String, extent: Vector2, edge: Color) -
 	var button := Button.new()
 	button.name = id
 	button.custom_minimum_size = extent
-	var style := menu._panel_style(edge, 2 if edge == MainMenu.GOLD else 1)
+	var style := menu._panel_style(edge, 2 if edge == UiKit.GOLD else 1)
 	for state: String in ["normal", "hover", "pressed", "disabled"]:
 		button.add_theme_stylebox_override(state, style)
 	parent.add_child(button)
 	menu._hoverable(button)
-	button.add_theme_stylebox_override("focus", menu._panel_style(MainMenu.BLOOD, 2, Color.TRANSPARENT))
+	button.add_theme_stylebox_override("focus", menu._panel_style(UiKit.BLOOD, 2, Color.TRANSPARENT))
 	return button
 
 
 ## A player in a list (a rival, or a find): their face, name, level and title, and `score` on the right (gold when
 ## `lead`) over `action`.
 func _player_row(list: Control, node_name: String, card: Dictionary, score: String, lead: bool, action: String) -> Button:
-	var row := _framed_button(list, node_name, Vector2(PAGE.size.x - 12, ROW_H), MainMenu.PANEL_BORDER)
+	var row := _framed_button(list, node_name, Vector2(PAGE.size.x - 12, ROW_H), UiKit.PANEL_BORDER)
 	framed_avatar(menu, row, Vector2(8, 8), 56, card["avatar"], card["frame"])
-	menu._label(row, _rival_name(card), 16, MainMenu.BONE).position = Vector2(76, 10)
+	menu._label(row, _rival_name(card), 16, UiKit.BONE).position = Vector2(76, 10)
 	menu._label(row, "LV %d  ·  %s" % [card["level"], Profile.find("title", card["title"])["name"]], 11,
-			MainMenu.DIM).position = Vector2(77, 38)
-	for line: Array in [[score, 16, MainMenu.GOLD if lead else MainMenu.BONE, 10.0], [action, 11, MainMenu.DIM, 40.0]]:
+			UiKit.DIM).position = Vector2(77, 38)
+	for line: Array in [[score, 16, UiKit.GOLD if lead else UiKit.BONE, 10.0], [action, 11, UiKit.DIM, 40.0]]:
 		var label := menu._label(row, line[0], line[1], line[2])
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		menu._place(label, Vector2(0, line[3]), Vector2(row.custom_minimum_size.x - 14, 0))
@@ -683,16 +683,16 @@ func _line_edit(parent: Control, text: String, placeholder: String, longest: int
 	edit.max_length = longest
 	edit.add_theme_font_override("font", menu._display)
 	edit.add_theme_font_size_override("font_size", font_size)
-	edit.add_theme_color_override("font_color", MainMenu.BONE)
-	edit.add_theme_color_override("font_placeholder_color", MainMenu.DIM)
-	edit.add_theme_color_override("caret_color", MainMenu.GOLD)
+	edit.add_theme_color_override("font_color", UiKit.BONE)
+	edit.add_theme_color_override("font_placeholder_color", UiKit.DIM)
+	edit.add_theme_color_override("caret_color", UiKit.GOLD)
 	var line := StyleBoxFlat.new()
 	line.bg_color = Color.TRANSPARENT
-	line.border_color = Color(MainMenu.BONE, 0.25)
+	line.border_color = Color(UiKit.BONE, 0.25)
 	line.border_width_bottom = 1
 	edit.add_theme_stylebox_override("normal", line)
 	var focus := line.duplicate() as StyleBoxFlat
-	focus.border_color = MainMenu.GOLD
+	focus.border_color = UiKit.GOLD
 	edit.add_theme_stylebox_override("focus", focus)
 	parent.add_child(edit)
 	edit.text_changed.connect(func(typed: String) -> void:
@@ -715,7 +715,7 @@ func _scroll(y: float) -> ScrollContainer:
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
-	MainMenu.scroll_bar(scroll)
+	UiKit.scroll_bar(scroll)
 	_page.add_child(scroll)
 	menu._place(scroll, Vector2(0, y), Vector2(PAGE.size.x, PAGE.size.y - y))
 	return scroll
@@ -732,7 +732,7 @@ static func bar(ui: MainMenu, parent: Control, rect: Rect2, value: float, most: 
 	track.bg_color = Color(0, 0, 0, 0.6)
 	track.set_corner_radius_all(3)
 	var fill := track.duplicate() as StyleBoxFlat
-	fill.bg_color = MainMenu.GOLD
+	fill.bg_color = UiKit.GOLD
 	progress.add_theme_stylebox_override("background", track)
 	progress.add_theme_stylebox_override("fill", fill)
 	parent.add_child(progress)

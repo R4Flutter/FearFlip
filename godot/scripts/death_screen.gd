@@ -342,10 +342,10 @@ func _build_text() -> void:
 	_stage.add_child(row)
 	var skull := _image(row, _icon(Icon.SKULL), Vector2.ZERO, Vector2.ZERO)
 	skull.custom_minimum_size = Vector2(40, 40)
-	_cause = _label(row, 28, MainMenu.BLOOD)
+	_cause = _label(row, 28, UiKit.BLOOD)
 	_cause.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_rule = _label(_stage, 18, MainMenu.BONE)
-	_detail = _label(_stage, 15, MainMenu.BONE)
+	_rule = _label(_stage, 18, UiKit.BONE)
+	_detail = _label(_stage, 15, UiKit.BONE)
 	for entry: Array in [[_rule, 278.0], [_detail, 346.0]]:
 		var label: Label = entry[0]
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -396,7 +396,7 @@ func _big_button(art: Texture2D, icon: Icon, title: String, sub: String, slot: i
 	words.add_theme_constant_override("separation", -4)
 	line.add_child(words)
 	_label(words, 34, Color.WHITE).text = title
-	var hint := _label(words, 13, MainMenu.BONE)
+	var hint := _label(words, 13, UiKit.BONE)
 	hint.name = "Sub"
 	hint.text = sub
 	button.mouse_entered.connect(button.grab_focus)
@@ -414,9 +414,9 @@ func _text_link(text: String) -> Button:
 	button.add_theme_constant_override("icon_max_width", 26)
 	button.add_theme_font_override("font", _font)
 	button.add_theme_font_size_override("font_size", 16)
-	button.add_theme_color_override("font_color", MainMenu.BONE)
+	button.add_theme_color_override("font_color", UiKit.BONE)
 	for state in ["font_hover_color", "font_focus_color", "font_hover_pressed_color"]:
-		button.add_theme_color_override(state, MainMenu.BLOOD)
+		button.add_theme_color_override(state, UiKit.BLOOD)
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	var tall := TouchControls.TAP_HEIGHT if TouchControls.active() else 34.0  # a fingertip's height, same centre
 	button.position = Vector2(VIEW.x * 0.5 - 90, BUTTON_TOP + BUTTON_SIZE.y + 36 - (tall - 34.0) * 0.5)
@@ -434,7 +434,7 @@ func _build_business() -> void:
 	_business_box.position = Vector2(240, BUSINESS_TOP)
 	_business_box.size = Vector2(800, 40)
 	_stage.add_child(_business_box)
-	_business = _label(_business_box, 15, MainMenu.BONE)
+	_business = _label(_business_box, 15, UiKit.BONE)
 	_business.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_unlock_bar = ProgressBar.new()
 	_unlock_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -508,8 +508,8 @@ func _atlas(texture: Texture2D, region: Rect2) -> AtlasTexture:
 
 ## Same face as the dashboard: a dropped-in UI font, else a condensed bold system face (CardChoice too).
 static func ui_font() -> Font:
-	if ResourceLoader.exists(MainMenu.UI_FONT):
-		return load(MainMenu.UI_FONT)
+	if ResourceLoader.exists(UiKit.UI_FONT):
+		return load(UiKit.UI_FONT)
 	var system := SystemFont.new()
 	system.font_names = PackedStringArray(["Oswald", "Bebas Neue", "Impact", "Arial Narrow", "sans-serif"])
 	return system

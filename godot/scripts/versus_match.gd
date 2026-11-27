@@ -511,7 +511,7 @@ func _show_round() -> void:
 	column.add_theme_constant_override("separation", 20)
 	_page.add_child(column)
 	_add_label(column, _title(), 34, main.GOLD)
-	var words := _add_label(column, _lines(), 19, MainMenu.BONE)
+	var words := _add_label(column, _lines(), 19, UiKit.BONE)
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	words.custom_minimum_size.x = main.ENDING_WIDTH
 	_status = _add_label(column, "", 16, Color(0.55, 0.7, 0.82, 0.9))
@@ -664,7 +664,7 @@ func _add_button(parent: Control, text: String, action: Callable) -> Button:
 	button.flat = true
 	button.add_theme_font_override("font", DeathScreen.ui_font())
 	button.add_theme_font_size_override("font_size", 22)
-	button.add_theme_color_override("font_color", MainMenu.BONE)
+	button.add_theme_color_override("font_color", UiKit.BONE)
 	button.add_theme_color_override("font_focus_color", main.GOLD)
 	button.add_theme_color_override("font_hover_color", main.GOLD)
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())

@@ -46,13 +46,13 @@ func _ready() -> void:
 	var wide := maxf(size.x - MainMenu.VIEW.x, 0.0)  # the grid keeps to the right edge on a 20:9 phone
 	var side := _plate(Rect2(SIDE.position + Vector2(wide, 0.0), SIDE.size))
 	_build_tabs(side)
-	_count = menu._label(side, "", 12, MainMenu.DIM)
+	_count = menu._label(side, "", 12, UiKit.DIM)
 	_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	menu._place(_count, Vector2(PAD, PAD + TABS_H + 14), Vector2(GRID.size.x, 0))
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
-	MainMenu.scroll_bar(scroll)
+	UiKit.scroll_bar(scroll)
 	side.add_child(scroll)
 	menu._place(scroll, GRID.position, GRID.size)
 	_grid = GridContainer.new()
@@ -60,7 +60,7 @@ func _ready() -> void:
 	_grid.add_theme_constant_override("h_separation", int(GAP))
 	_grid.add_theme_constant_override("v_separation", int(GAP))
 	scroll.add_child(_grid)
-	var hint := menu._label(self, "DRAG TO TURN", 11, Color(MainMenu.BONE, 0.45), menu._tracked(menu._body, 3))
+	var hint := menu._label(self, "DRAG TO TURN", 11, Color(UiKit.BONE, 0.45), menu._tracked(menu._body, 3))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu._place(hint, Vector2(INFO.end.x, MainMenu.VIEW.y - 34), Vector2(SIDE.position.x + wide - INFO.end.x, 0))
 	if _pick.is_empty():
@@ -108,7 +108,7 @@ func _build_tabs(side: Control) -> void:
 	var bar := PanelContainer.new()
 	var strip := StyleBoxFlat.new()
 	strip.bg_color = Color(0, 0, 0, 0.35)
-	strip.border_color = Color(MainMenu.BRASS, 0.3)
+	strip.border_color = Color(UiKit.BRASS, 0.3)
 	strip.border_width_bottom = 1
 	strip.set_content_margin_all(2)
 	bar.add_theme_stylebox_override("panel", strip)
@@ -135,19 +135,19 @@ func _paint_tabs() -> void:
 	for i in _tabs.size():
 		var on: bool = TABS[i][0] == _kind
 		var line := StyleBoxFlat.new()
-		line.bg_color = Color(MainMenu.GOLD, 0.12) if on else Color.TRANSPARENT
-		line.border_color = MainMenu.GOLD
+		line.bg_color = Color(UiKit.GOLD, 0.12) if on else Color.TRANSPARENT
+		line.border_color = UiKit.GOLD
 		line.border_width_bottom = 2 if on else 0
 		var hover := line.duplicate() as StyleBoxFlat
 		if not on:
-			hover.bg_color = Color(MainMenu.BONE, 0.07)
+			hover.bg_color = Color(UiKit.BONE, 0.07)
 		for state: String in ["normal", "pressed"]:
 			_tabs[i].add_theme_stylebox_override(state, line)
 		_tabs[i].add_theme_stylebox_override("hover", hover)
 		for color: String in ["font_color", "font_pressed_color"]:
-			_tabs[i].add_theme_color_override(color, MainMenu.GOLD if on else MainMenu.DIM)
+			_tabs[i].add_theme_color_override(color, UiKit.GOLD if on else UiKit.DIM)
 		for color: String in ["font_hover_color", "font_focus_color"]:
-			_tabs[i].add_theme_color_override(color, MainMenu.GOLD if on else MainMenu.BONE)
+			_tabs[i].add_theme_color_override(color, UiKit.GOLD if on else UiKit.BONE)
 
 
 func _fill_grid() -> void:
@@ -201,7 +201,7 @@ func _card(entry: Dictionary) -> void:
 	stripe.color = tint
 	card.add_child(stripe)
 	menu._place(stripe, Vector2(0, CARD.y - NAME_H - 2), Vector2(CARD.x, 2))
-	var title := menu._fit(menu._label(card, entry["name"], 14, MainMenu.BONE if owned else MainMenu.DIM), CARD.x - 16)
+	var title := menu._fit(menu._label(card, entry["name"], 14, UiKit.BONE if owned else UiKit.DIM), CARD.x - 16)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu._place(title, Vector2(0, CARD.y - NAME_H + 3), Vector2(CARD.x, 0))
 	var grade := menu._label(card, String(entry.get("rarity", "COMMON")), 10, tint, menu._tracked(menu._body, 2))
@@ -219,9 +219,9 @@ func _card(entry: Dictionary) -> void:
 func _tag(entry: Dictionary) -> Array:
 	var id: String = entry["id"]
 	if MetaState.wearing(_kind) == id:
-		return ["WORN", MainMenu.GOLD]
+		return ["WORN", UiKit.GOLD]
 	if _claimable(id):
-		return ["GIFT", MainMenu.BLOOD]
+		return ["GIFT", UiKit.BLOOD]
 	return []
 
 
@@ -230,17 +230,17 @@ func _paint_cards() -> void:
 	for card: Button in _grid.get_children():
 		var entry := Unlocks.item(String(card.name))
 		var on := String(card.name) == _pick
-		var edge := MainMenu.GOLD if on else Color(rarity_color(entry), 0.45)
+		var edge := UiKit.GOLD if on else Color(rarity_color(entry), 0.45)
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color(0.03, 0.02, 0.035, 0.95)
 		style.border_color = edge
 		style.set_border_width_all(2 if on else 1)
 		style.set_corner_radius_all(3)
 		if on:
-			style.shadow_color = Color(MainMenu.GOLD, 0.35)
+			style.shadow_color = Color(UiKit.GOLD, 0.35)
 			style.shadow_size = 8
 		var hover := style.duplicate() as StyleBoxFlat
-		hover.border_color = MainMenu.GOLD if on else Color(MainMenu.BONE, 0.7)
+		hover.border_color = UiKit.GOLD if on else Color(UiKit.BONE, 0.7)
 		for state: String in ["normal", "pressed", "disabled"]:
 			card.add_theme_stylebox_override(state, style)
 		card.add_theme_stylebox_override("hover", hover)
@@ -263,24 +263,24 @@ func _fill_info() -> void:
 	var grade := "%s %s" % [entry.get("rarity", "COMMON"), "OUTFIT" if _kind == "outfit" else "CHARACTER"]
 	var pill := _pill(column, grade, tint, 12)
 	pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	var title := menu._fit(menu._label(column, entry["name"], 34, tint.lerp(MainMenu.BONE, 0.35)), width)
+	var title := menu._fit(menu._label(column, entry["name"], 34, tint.lerp(UiKit.BONE, 0.35)), width)
 	title.add_theme_constant_override("outline_size", 6)
-	menu._label(column, _source(entry), 13, MainMenu.BRASS.lightened(0.25), menu._tracked(menu._body, 2))
-	MainMenu.rule(column, width)
-	var words := menu._label(column, entry["text"], 15, MainMenu.BONE, menu._body)
+	menu._label(column, _source(entry), 13, UiKit.BRASS.lightened(0.25), menu._tracked(menu._body, 2))
+	UiKit.rule(column, width)
+	var words := menu._label(column, entry["text"], 15, UiKit.BONE, menu._body)
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	words.custom_minimum_size.x = width
 	var parts: Array = entry.get("includes", [])
 	if not parts.is_empty():
 		menu._gap(column, 4)
-		menu._label(column, "INCLUDES", 12, MainMenu.DIM, menu._tracked(menu._body, 3))
+		menu._label(column, "INCLUDES", 12, UiKit.DIM, menu._tracked(menu._body, 3))
 		for part: String in parts:
 			var line := HBoxContainer.new()
 			line.add_theme_constant_override("separation", 10)
 			column.add_child(line)
-			var dot := menu._image(line, MainMenu.diamond(tint, 10), TextureRect.STRETCH_KEEP_CENTERED)
+			var dot := menu._image(line, UiKit.diamond(tint, 10), TextureRect.STRETCH_KEEP_CENTERED)
 			dot.custom_minimum_size = Vector2(10, 18)
-			menu._label(line, part, 14, MainMenu.BONE)
+			menu._label(line, part, 14, UiKit.BONE)
 	var action := _action_button()
 	menu._place(action, Vector2(PAD + 4, INFO.size.y - PAD - ACTION_H - 4), Vector2(width, ACTION_H))
 
@@ -301,7 +301,7 @@ func _action_button() -> Button:
 	var button := menu._text_button(_info, "", 20)
 	button.name = "Action"
 	button.add_theme_font_override("font", menu._tracked(menu._body, 3))
-	MainMenu.chip(button, _claimable(id) or (MetaState.owns(id) and MetaState.wearing(_kind) != id))
+	UiKit.chip(button, _claimable(id) or (MetaState.owns(id) and MetaState.wearing(_kind) != id))
 	if _claimable(id):
 		button.text = "CLAIM GIFT"
 		button.pressed.connect(_claim.bind(id))
@@ -330,7 +330,7 @@ func _equip(id: String) -> void:
 	var action := _info.get_node_or_null("Action") as Button
 	if action != null:
 		action.grab_focus()
-	_flash(MainMenu.GOLD, 0.25)
+	_flash(UiKit.GOLD, 0.25)
 
 
 func _claim(id: String) -> void:
@@ -400,12 +400,12 @@ func _pill(parent: Control, words: String, tint: Color, font_size := 10) -> Pane
 func _plate(rect: Rect2) -> Control:
 	var plate := Panel.new()
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := MainMenu.card_style()
+	var style := UiKit.card_style()
 	style.bg_color.a = 0.86
 	plate.add_theme_stylebox_override("panel", style)
 	add_child(plate)
 	menu._place(plate, rect.position, rect.size)
-	MainMenu.corners(self, plate)
+	UiKit.corners(self, plate)
 	return menu._holder(plate, "Contents")
 
 

@@ -46,7 +46,7 @@ func _build_hud() -> void:
 	track.bg_color = Color(0, 0, 0, 0.5)
 	track.set_corner_radius_all(3)
 	var fill := track.duplicate() as StyleBoxFlat
-	fill.bg_color = MainMenu.BONE
+	fill.bg_color = UiKit.BONE
 	stamina_bar.add_theme_stylebox_override("background", track)
 	stamina_bar.add_theme_stylebox_override("fill", fill)
 	stamina_bar.visible = false
@@ -203,7 +203,7 @@ func _build_pause_menu(overlays: CanvasLayer) -> void:
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		title.add_theme_font_override("font", DeathScreen.ui_font())
 		title.add_theme_font_size_override("font_size", 44)
-		title.add_theme_color_override("font_color", MainMenu.BONE)
+		title.add_theme_color_override("font_color", UiKit.BONE)
 		column.add_child(title)
 	var quit := "LEAVE THE MATCH   [Q]" if RunState.is_versus() else "QUIT TO MENU   [Q]"
 	if RunState.is_tutorial():
@@ -214,7 +214,7 @@ func _build_pause_menu(overlays: CanvasLayer) -> void:
 	# The choices on a framed card (the UI kit's), RESUME the one lit in blood: what nearly everyone pauses for.
 	var card := PanelContainer.new()
 	card.name = "Card"
-	var style := MainMenu.card_style()
+	var style := UiKit.card_style()
 	style.content_margin_left = 28
 	style.content_margin_right = 28
 	style.content_margin_top = 24
@@ -232,12 +232,12 @@ func _build_pause_menu(overlays: CanvasLayer) -> void:
 		button.custom_minimum_size.x = 340
 		button.add_theme_font_override("font", DeathScreen.ui_font())
 		button.add_theme_font_size_override("font_size", 21)
-		MainMenu.chip(button, entry[0] == "Resume")
+		UiKit.chip(button, entry[0] == "Resume")
 		button.mouse_entered.connect(button.grab_focus)  # one highlight for the pointer and the keys
 		button.pressed.connect(entry[2])
 		choices.add_child(button)
 	_pause_settings(choices)
-	MainMenu.corners(veil, card)
+	UiKit.corners(veil, card)
 	column = choices  # the hint closes the card
 	var hint := Label.new()
 	hint.text = "R TWICE RUNS IT AGAIN FROM THE START" if RunState.is_race() or RunState.is_tutorial() else "R TWICE RESTARTS THE ACT ON A NEW MAZE"
@@ -254,7 +254,7 @@ func _build_pause_menu(overlays: CanvasLayer) -> void:
 ## Sound, look and the window on the pause card: nobody should quit a run to turn the music down (the title screen's
 ## SETTINGS has the rest). Each change is saved and applied at once.
 func _pause_settings(column: VBoxContainer) -> void:
-	MainMenu.rule(column, 0.0, true)
+	UiKit.rule(column, 0.0, true)
 	var grid := GridContainer.new()
 	grid.name = "Settings"
 	grid.columns = 2
@@ -275,7 +275,7 @@ func _pause_settings(column: VBoxContainer) -> void:
 		slider.value = row[1]
 		slider.custom_minimum_size = Vector2(FloorScene.PAUSE_SLIDER_W, 26)
 		slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		MainMenu.style_slider(slider)
+		UiKit.style_slider(slider)
 		var set_to: Callable = row[3]
 		slider.value_changed.connect(func(at: float) -> void:
 			set_to.call(at)
@@ -293,7 +293,7 @@ func _pause_settings(column: VBoxContainer) -> void:
 		full.size_flags_horizontal = Control.SIZE_SHRINK_END
 		full.add_theme_font_override("font", DeathScreen.ui_font())
 		full.add_theme_font_size_override("font_size", 15)
-		MainMenu.chip(full)
+		UiKit.chip(full)
 		full.mouse_entered.connect(full.grab_focus)
 		full.toggled.connect(func(on: bool) -> void:
 			full.text = "ON" if on else "OFF"
@@ -308,7 +308,7 @@ func _pause_word(text: String) -> Label:
 	word.text = text
 	word.add_theme_font_override("font", DeathScreen.ui_font())
 	word.add_theme_font_size_override("font_size", 15)
-	word.add_theme_color_override("font_color", MainMenu.BONE)
+	word.add_theme_color_override("font_color", UiKit.BONE)
 	return word
 
 
@@ -388,7 +388,7 @@ func _build_status(hud: Node) -> void:
 	var menu_icons := MainMenu.ART + "ui_icons.png"
 	var death_icons := DeathScreen.ART + "gameover_icons.png"
 
-	m.floor_label = _plate_label(20, MainMenu.BONE)
+	m.floor_label = _plate_label(20, UiKit.BONE)
 	m.floor_label.text = "%d/%d" % [m.rule.floor_in_act, StageRule.FLOORS_PER_ACT]
 	if RunState.is_daily():
 		m.floor_label.text = "%d/%d" % [RunState.daily_floor, Daily.FLOORS]
@@ -416,7 +416,7 @@ func _build_status(hud: Node) -> void:
 	m.flip_icon = _plate_icon(_hud_art("icon_flip.png", Art.cell(death_icons, DeathScreen.Icon.RETRY, DeathScreen.ICON_CELL)), Vector2.ONE * FloorScene.PLATE_ICON)
 	m.flip_icon.modulate = FloorScene.FLIP_BLOCKED
 	m.flip_icon.visible = false
-	m.flip_label = _plate_label(22, MainMenu.BONE)
+	m.flip_label = _plate_label(22, UiKit.BONE)
 	_plate_row(rows, [m.world_icon, m.clock_label], [m.flip_icon, m.flip_label])
 
 	m.key_hud = KeyHud.new()
@@ -503,7 +503,7 @@ func _build_hints(hud: Node) -> void:
 		label.text = key
 		label.add_theme_font_override("font", DeathScreen.ui_font())
 		label.add_theme_font_size_override("font_size", 14)
-		label.add_theme_color_override("font_color", MainMenu.BONE)
+		label.add_theme_color_override("font_color", UiKit.BONE)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		if cap != null:

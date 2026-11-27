@@ -24,8 +24,8 @@ const SHOW_TIME := 2.0
 const FADE_TIME := 0.4
 const HOVER_SCALE := 1.05
 const FOCUS_TIME := 0.15
-const KIND_COLORS := {"rule": MainMenu.EMBER, "door": MainMenu.GOLD, "gate": MainMenu.BLOOD, "sanctuary": Color(0.35, 0.6, 1.0),
-		"omen": Color(0.66, 0.45, 1.0), "curse": Color(0.75, 0.1, 0.4), "choice": MainMenu.BONE}
+const KIND_COLORS := {"rule": UiKit.EMBER, "door": UiKit.GOLD, "gate": UiKit.BLOOD, "sanctuary": Color(0.35, 0.6, 1.0),
+		"omen": Color(0.66, 0.45, 1.0), "curse": Color(0.75, 0.1, 0.4), "choice": UiKit.BONE}
 const KIND_TAGS := {"rule": "RULE", "door": "DOOR", "gate": "THE GATE", "sanctuary": "SANCTUARY", "omen": "OMEN",
 		"curse": "CURSE", "choice": "THE WAY ON"}
 
@@ -57,7 +57,7 @@ func _ready() -> void:
 	column.grow_vertical = GROW_DIRECTION_BOTH
 	column.add_theme_constant_override("separation", 22)
 	add_child(column)
-	_title = _label(column, 32, MainMenu.BONE)
+	_title = _label(column, 32, UiKit.BONE)
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var tracked := FontVariation.new()
 	tracked.base_font = _font
@@ -131,7 +131,7 @@ func _pick(index: int) -> void:
 func _card(id: String, index: int) -> Button:
 	var card := Cards.find(id)
 	var kind := Cards.kind(id)
-	var color: Color = KIND_COLORS.get(kind, MainMenu.BONE)
+	var color: Color = KIND_COLORS.get(kind, UiKit.BONE)
 	var button := Button.new()
 	button.name = "Card%d" % index
 	button.custom_minimum_size = CARD_SIZE
@@ -147,7 +147,7 @@ func _card(id: String, index: int) -> Button:
 		style = framed
 	else:
 		var flat := StyleBoxFlat.new()
-		flat.bg_color = MainMenu.PANEL_FILL
+		flat.bg_color = UiKit.PANEL_FILL
 		flat.border_color = color
 		flat.set_border_width_all(2)
 		flat.set_corner_radius_all(6)
@@ -193,8 +193,8 @@ func _card(id: String, index: int) -> Button:
 	title.text = card.get("name", id)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	MainMenu.rule(body, 0.0, true)
-	var text := _label(body, 15, MainMenu.BONE)
+	UiKit.rule(body, 0.0, true)
+	var text := _label(body, 15, UiKit.BONE)
 	text.text = card.get("text", "")
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -214,7 +214,7 @@ func _card(id: String, index: int) -> Button:
 	text.add_theme_font_size_override("font_size", font_size)
 	if _pickable:
 		if not TouchControls.active():  # its number key, on a keycap under the card
-			var key := MainMenu.keycap(button, str(index + 1))
+			var key := UiKit.keycap(button, str(index + 1))
 			key.position = Vector2((CARD_SIZE.x - key.custom_minimum_size.x) * 0.5, CARD_SIZE.y + 12.0)
 			key.size = key.custom_minimum_size
 		button.pressed.connect(_pick.bind(index))
