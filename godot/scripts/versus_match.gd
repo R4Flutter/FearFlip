@@ -74,6 +74,9 @@ var _me_next := false
 var _peer_next := false
 var _page: ColorRect
 var _status: Label
+## The last line the other player sent (Versus.LINES), on the round's page.
+var _line: Label
+var _heard_line := ""
 var _next_button: Button
 ## LEAVE, up until the round starts (plans/18 B7: nothing got you out of a match that was loading).
 var _waiting: CanvasLayer
@@ -104,7 +107,6 @@ func begin(game: Node3D) -> void:
 		attack_hud = AttackHud.new()
 		attack_hud.build(main, self)
 	Net.send([Versus.READY, Versus.round_number])
-	main._show_message("%s\nWAITING FOR %s" % [main._floor_title(), Versus.peer()])
 	_build_waiting()
 	RunState.log_event("versus_round", {"round": Versus.round_number, "runner": runner, "hard": Versus.hard})
 	if Versus.intro_time > 0.0:  # a room's first match opens with the grab: its tableau holds over the floor until GO
@@ -124,7 +126,10 @@ func _build_waiting() -> void:
 	leave.name = "LeaveWaiting"
 	if TouchControls.active():
 		leave.custom_minimum_size = Vector2(140, TouchControls.TAP_HEIGHT)
-	leave.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+	leave.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)  # clear of the status plate
+	if Versus.intro_time <= 0.0:  # the grab says who it waits for itself
+		var words := _add_label(safe, "WAITING FOR %s" % Versus.peer(), 24, main.GOLD)  # and of the round's title card
+		words.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 110)
 
 
 ## Esc (a pad's B, Android's Back) leaves before the round starts, and the round's page; in the round it opens its menu.
@@ -237,6 +242,11 @@ func _take(msg: Array) -> void:
 		Versus.ROOM:
 			if not Versus.host and over:
 				Versus.take_room(msg)
+		Versus.LINE:
+			var said := Versus.hear(msg[1], _now()) if over else ""
+			if not said.is_empty():
+				_heard_line = said
+				_paint_line("%s:  %s" % [Versus.peer(), said])
 		Versus.NEXT:
 			if over and msg[1] == Versus.round_number:
 				_peer_next = true
@@ -640,6 +650,8 @@ func _show_round() -> void:
 	_settle(false)  # no CONFIRM by now (a slow link, or an older game): the round counts as the referee saw it
 	if _page != null:
 		return
+	if Versus.round_number == 2:
+		Versus.count_match()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	main._show_message("")
 	main.get_node("HUD").visible = false
@@ -658,6 +670,7 @@ func _show_round() -> void:
 	var words := _add_label(column, _lines(), 19, UiKit.BONE)
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	words.custom_minimum_size.x = main.ENDING_WIDTH
+	_add_report(column)
 	_status = _add_label(column, "", 16, Color(0.55, 0.7, 0.82, 0.9))
 	if not peer_gone and started:
 		_next_button = _add_button(column, "NEXT ROUND   [ENTER]" if Versus.round_number == 1 else "REMATCH   [ENTER]", _next_pressed)
@@ -667,6 +680,7 @@ func _show_round() -> void:
 		back = _add_button(column, "BACK TO ROOM   [ESC]", _back_to_room)
 		back.name = "BackToRoom"
 	var leave := _add_button(column, "LEAVE", _leave)
+	_add_lines(column)
 	if _next_button == null:
 		(back if back != null else leave).grab_focus()
 	_paint_status()
@@ -674,6 +688,64 @@ func _show_round() -> void:
 	_page.create_tween().tween_property(_page, "modulate:a", 1.0, 0.4)
 	if started and not away and not _last().get("unscored", false):
 		main._show_ladder(_page)  # the round's dread on the ladder first; its CONTINUE gives NEXT ROUND the focus back
+
+
+## The round's attacks, the same on both screens, and your score together.
+func _add_report(column: Control) -> void:
+	if started and not away:
+		var told := stats()
+		var named := AttackHud.Attacks.title(_last()["result"] == Versus.Result.ESCAPED, told)
+		if not named.is_empty():
+			_add_label(column, named, 24, UiKit.BLOOD)
+		var line := AttackHud.Attacks.report(told)
+		if not line.is_empty():
+			_add_label(column, line, 17, UiKit.ASH)
+	if Versus.wins != [0, 0]:
+		_add_label(column, Versus.score_line(Profile.shown_name().left(12), Versus.peer().left(12)), 22, main.GOLD)
+
+
+func stats() -> Dictionary:
+	if attacks != null:
+		return attacks.book.stats()
+	return attack_hud.stats() if attack_hud != null else {"sent": 0, "hits": 0, "dodges": 0, "perfects": 0, "pounces": 0}
+
+
+## The four lines you can say, MUTE, and what the other player said.
+func _add_lines(column: Control) -> void:
+	if peer_gone or away or not started:
+		return
+	_line = _add_label(column, "", 18, main.GOLD)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 26)
+	column.add_child(row)
+	for i in Versus.LINES.size():
+		var button := _add_button(row, Versus.LINES[i], say.bind(i))
+		button.name = "Line%d" % i
+		button.add_theme_font_size_override("font_size", 16)
+	var mute := _add_button(row, "UNMUTE" if Versus.muted else "MUTE", Callable())
+	mute.name = "Mute"
+	mute.add_theme_font_size_override("font_size", 16)
+	mute.add_theme_color_override("font_color", UiKit.DIM)
+	mute.pressed.connect(func() -> void:
+		Versus.muted = not Versus.muted
+		mute.text = "UNMUTE" if Versus.muted else "MUTE"
+		if Versus.muted:
+			_paint_line(""))
+
+
+## Says line `which`, between rounds only. False when it may not go out now.
+func say(which: int) -> bool:
+	if not over or peer_gone or not Versus.say(which, _now()):
+		return false
+	Net.send([Versus.LINE, which])
+	_paint_line("YOU:  " + Versus.LINES[which])
+	return true
+
+
+func _paint_line(words: String) -> void:
+	if is_instance_valid(_line):
+		_line.text = words
 
 
 ## The room is still yours to go back to: the link is up.
@@ -790,8 +862,7 @@ func _maybe_next() -> void:
 		Versus.round_number = 2
 	else:
 		Versus.match_seed = Versus.new_seed()
-		Versus.round_number = 1
-		Versus.results.clear()
+		Versus.new_match()
 	Net.send(Versus.deal(0.0))  # the grab opened the room's first match only
 	Net.tell_match(true)
 	_begin_next()
@@ -852,7 +923,8 @@ func _add_button(parent: Control, text: String, action: Callable) -> Button:
 	button.add_theme_color_override("font_focus_color", main.GOLD)
 	button.add_theme_color_override("font_hover_color", main.GOLD)
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	button.pressed.connect(action)
+	if action.is_valid():
+		button.pressed.connect(action)
 	parent.add_child(button)
 	return button
 

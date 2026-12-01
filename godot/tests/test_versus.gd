@@ -30,7 +30,8 @@ func test_messages_cross_the_wire_unchanged_and_small() -> void:
 	for msg: Array in [
 		[Versus.HELLO, Versus.PROTOCOL, "RustyCake"],
 		[Versus.START, 123456, 1, 2, 9.0, 1],
-		[Versus.ROOM, 1, 0],
+		[Versus.ROOM, 1, 0, 2, 1],
+		[Versus.LINE, 3],
 		[Versus.READY, 1],
 		[Versus.POS, 3, 12.5, -4.0, 1.2, 3.3],
 		[Versus.SEEN, 1.0, 2.0, 0.5, 4.0, Versus.KNEEL | Versus.LIGHT],

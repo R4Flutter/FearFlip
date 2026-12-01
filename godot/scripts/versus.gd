@@ -13,7 +13,8 @@ extends RefCounted
 ## 4 (plans/18): the host's picks (ROOM), who runs first, the Devil's attacks and the time a round was held.
 const PROTOCOL := 4
 ## CARD (Profile) needs no bump: an older game drops it, and the room plays on without the card.
-enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD, CONFIRM, ROOM, ORDER, CALL, ATTACK, FIGHT }
+enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD, CONFIRM, ROOM, ORDER, CALL, ATTACK, FIGHT,
+		LINE }
 ## Net's own notices, queued beside the peer's messages.
 const PEER_JOINED := -1
 const PEER_LEFT := -2
@@ -38,7 +39,8 @@ const SHAPES := {
 	CARD: [TYPE_STRING, TYPE_INT, TYPE_STRING, TYPE_STRING, TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT,
 			TYPE_INT, TYPE_INT, TYPE_INT],  # Profile.CARD_KEYS
 	CONFIRM: [TYPE_INT, TYPE_INT],  # round, 1 = the Devil's game agrees with END, 0 = it disputes it
-	ROOM: [TYPE_INT, TYPE_INT],  # the host's picks before PLAY: hard, the host runs first
+	ROOM: [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT],  # the host's picks before PLAY (hard, the host runs first) and the score
+	LINE: [TYPE_INT],  # which of LINES, only between rounds
 	# The Devil's attacks (versus_attacks.gd): the Devil's game asks (ORDER: round, its next id, which) and calls its
 	# agent's strike or fake (CALL: round, attack, which); the referee's answers with the whole book each time.
 	ORDER: [TYPE_INT, TYPE_INT, TYPE_INT],
@@ -87,6 +89,12 @@ const SEND_HZ := 10.0
 const PING_EVERY := 1.0
 const SILENT_LIMIT := 10.0
 const LOAD_LIMIT := 45.0
+## All two players can say to each other (free chat would need moderating), by number, one every LINE_EVERY s. Never in a
+## round: it would give a place away.
+const LINES: Array[String] = ["READY?", "GOOD GAME", "AGAIN!", "TOO SCARED?"]
+const LINE_EVERY := 3.0
+## A line on its way may be held up, and so land this much closer behind the last one (s).
+const LINE_SLACK := 0.5
 ## In the lobby: a friend quiet this long (their screen is off, or their phone died) can't be dealt a match.
 const LOBBY_PING := 3.0
 const LOBBY_SILENT := 8.0
@@ -119,6 +127,14 @@ static var dealt_at := INF
 ## The grab (VersusIntro) opens this round for this long (seconds, as the host dealt it; 0 = none): a room's first
 ## match only, never a round 2 or a rematch.
 static var intro_time := 0.0
+## Matches won in this room, the host's and the guest's (the host's game keeps it: ROOM), and whether this match is in it.
+## Not saved: it's between the two of you, while you stay.
+static var wins: Array[int] = [0, 0]
+static var _counted := false
+## You don't want to hear LINES (this launch), and when the last went out and came in (real seconds).
+static var muted := false
+static var _said_at := -INF
+static var _heard_line_at := -INF
 
 
 ## A new match in a new room.
@@ -126,11 +142,13 @@ static func reset() -> void:
 	peer_name = ""
 	peer_card = {}
 	peer_in_lobby = false
+	wins.assign([0, 0])
 	new_match()
 
 
 ## The room plays on: what a match left behind goes, the friend and the picks stay.
 static func new_match() -> void:
+	_counted = false
 	round_number = 1
 	results.clear()
 	dealt_at = INF
@@ -150,6 +168,7 @@ static func take_start(msg: Array) -> void:
 	hard = msg[2] != 0
 	if msg[3] == 1:
 		results.clear()
+		_counted = false
 	round_number = msg[3]
 	intro_time = clampf(msg[4], 0.0, GrabScene.LENGTH)
 	host_first = msg[5] != 0
@@ -157,12 +176,46 @@ static func take_start(msg: Array) -> void:
 
 ## The host's picks, as ROOM says them, and the guest taking them.
 static func room() -> Array:
-	return [ROOM, int(hard), int(host_first)]
+	return [ROOM, int(hard), int(host_first), wins[0], wins[1]]
 
 
 static func take_room(msg: Array) -> void:
 	hard = msg[1] != 0
 	host_first = msg[2] != 0
+	wins.assign([maxi(msg[3], 0), maxi(msg[4], 0)])
+
+
+## A match that's over joins the score, once. A draw, a disputed round or a player who quit is nobody's.
+static func count_match() -> void:
+	if _counted or results.size() < 2:
+		return
+	_counted = true
+	match winner(results):
+		"host":
+			wins[0] += 1
+		"guest":
+			wins[1] += 1
+
+
+## "RAJ 2  ·  1 AMAN", yours first.
+static func score_line(mine: String, theirs: String) -> String:
+	return "%s %d  ·  %d %s" % [mine, wins[0 if host else 1], wins[1 if host else 0], theirs]
+
+
+## Line `which` may go out at `now` (real seconds): true once every LINE_EVERY.
+static func say(which: int, now: float) -> bool:
+	if which < 0 or which >= LINES.size() or now - _said_at < LINE_EVERY:
+		return false
+	_said_at = now
+	return true
+
+
+## The line the other player sent, or "" (muted, not one of them, or sent faster than it may be).
+static func hear(which: int, now: float) -> String:
+	if muted or which < 0 or which >= LINES.size() or now - _heard_line_at < LINE_EVERY - LINE_SLACK:
+		return ""
+	_heard_line_at = now
+	return LINES[which]
 
 
 ## The host picks who runs round 1; the roles swap for round 2.

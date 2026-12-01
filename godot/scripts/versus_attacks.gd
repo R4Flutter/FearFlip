@@ -230,6 +230,35 @@ func quit() -> void:
 	charges = 0
 
 
+## The round's attacks for its report (title, report).
+func stats() -> Dictionary:
+	return {"sent": sent, "hits": hits, "dodges": dodges, "perfects": perfects, "pounces": pounces}
+
+
+## "3 agents  ·  1 hit  ·  2 dodged", or "" for a round with no attacks.
+static func report(of: Dictionary) -> String:
+	if of["sent"] + of["pounces"] == 0:
+		return ""
+	var parts: Array[String] = []
+	for word: Array in [["sent", "agent", "agents"], ["pounces", "pounce", "pounces"], ["hits", "hit", "hits"],
+			["dodges", "dodged", "dodged"], ["perfects", "perfect", "perfect"]]:
+		var n: int = of[word[0]]
+		if n > 0:
+			parts.append("%d %s" % [n, word[1] if n == 1 else word[2]])
+	return "  ·  ".join(parts)
+
+
+## What the round is remembered for, or "".
+static func title(escaped: bool, of: Dictionary) -> String:
+	if of["perfects"] >= 2:
+		return "PERFECT NERVES"
+	if escaped and of["hits"] == 1:
+		return "BY A CLAW"
+	if escaped and of["hits"] == 0 and of["dodges"] > 0:
+		return "UNTOUCHED"
+	return "THE HORDE" if not escaped and of["sent"] >= MAX_SENT else ""
+
+
 ## The book as the Devil's game is told it, all of it every time (Versus.ATTACK's fields, after the round and before how
 ## long the round has been held). `about` = what happened when it's not the attack's own state, `of` its order's id.
 func fields(about := -1, of := -1) -> Array:

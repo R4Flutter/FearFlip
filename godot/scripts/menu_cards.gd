@@ -18,6 +18,7 @@ var consent_card: Control
 var name_card: Control
 var need_card: Control
 var leave_card: Control
+var talk_card: Control
 
 
 func _init(host: MainMenu) -> void:
@@ -209,6 +210,45 @@ func open_leave(title: String, line: String, yes: String, then: Callable) -> voi
 	_open(leave_card, keep)
 
 
+## The lines you can say to the friend in your room (Versus.LINES): `say` gets the one picked. MUTE is for theirs.
+func open_talk(say: Callable) -> void:
+	if talk_up():
+		return
+	var box := m._modal("SAY IT", "", true)
+	talk_card = box.get_meta("modal")
+	talk_card.name = "TalkCard"
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 18)
+	grid.add_theme_constant_override("v_separation", 12)
+	box.add_child(grid)
+	var first: Button = null
+	for i in Versus.LINES.size():
+		var button := m._text_button(grid, Versus.LINES[i], 18)
+		button.name = "Line%d" % i
+		button.custom_minimum_size.x = 230
+		UiKit.chip(button)
+		button.pressed.connect(func() -> void: _close(talk_card, say.bind(i)))
+		first = button if first == null else first
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 18)
+	box.add_child(buttons)
+	var mute := m._text_button(buttons, "UNMUTE THEM" if Versus.muted else "MUTE THEM", 16)
+	mute.name = "Mute"
+	mute.pressed.connect(func() -> void:
+		Versus.muted = not Versus.muted
+		mute.text = "UNMUTE THEM" if Versus.muted else "MUTE THEM")
+	var close := m._text_button(buttons, "CLOSE", 16)
+	close.name = "TalkClose"
+	close.pressed.connect(func() -> void: _close(talk_card, Callable()))
+	_open(talk_card, first)
+
+
+func talk_up() -> bool:
+	return is_instance_valid(talk_card) and talk_card.visible and not talk_card.is_queued_for_deletion()
+
+
 func leave_up() -> bool:
 	return is_instance_valid(leave_card) and leave_card.visible and not leave_card.is_queued_for_deletion()
 
@@ -311,7 +351,7 @@ func need_up() -> bool:
 
 ## True while one of these modal cards is up (Esc closes it like its main button).
 func modal_up() -> bool:
-	return name_up() or need_up() or leave_up() or (is_instance_valid(welcome_card) and welcome_card.visible) or (is_instance_valid(consent_card) and consent_card.visible)
+	return name_up() or need_up() or leave_up() or talk_up() or (is_instance_valid(welcome_card) and welcome_card.visible) or (is_instance_valid(consent_card) and consent_card.visible)
 
 
 func dismiss() -> void:
@@ -323,6 +363,8 @@ func dismiss() -> void:
 		(need_card.find_child("NeedClose", true, false) as Button).pressed.emit()
 	elif leave_up():
 		(leave_card.find_child("LeaveNo", true, false) as Button).pressed.emit()
+	elif talk_up():
+		(talk_card.find_child("TalkClose", true, false) as Button).pressed.emit()
 	elif is_instance_valid(welcome_card) and welcome_card.visible:
 		(welcome_card.find_child("BackIn", true, false) as Button).pressed.emit()
 	elif is_instance_valid(consent_card) and consent_card.visible:
@@ -342,13 +384,15 @@ func _close(card: Control, then: Callable) -> void:
 		return
 	var tween := m._retarget(card)
 	tween.tween_property(card, "modulate:a", 0.0, 0.14)
-	tween.chain().tween_callback(card.queue_free if card in [name_card, need_card, leave_card] else card.hide)
+	tween.chain().tween_callback(card.queue_free if card in [name_card, need_card, leave_card, talk_card] else card.hide)
 	if card == name_card:
 		name_card = null  # built fresh each time; a second press on its way out does nothing
 	elif card == need_card:
 		need_card = null
 	elif card == leave_card:
 		leave_card = null
+	elif card == talk_card:
+		talk_card = null
 	m._unfence()
 	for under: Control in [m._screen, m._acts, m._how_to]:
 		if is_instance_valid(under) and under.visible:

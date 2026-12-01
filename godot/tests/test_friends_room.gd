@@ -38,6 +38,10 @@ func _clear() -> void:
 	Versus.peer_in_lobby = false
 	Versus.returning = false
 	Versus.reset()
+	Versus.muted = false
+	Versus._said_at = -INF
+	Versus._heard_line_at = -INF
+	Net.tap = null
 	RoomCards.on = false
 	RoomCards.owed = false
 	RoomCards.paid = ""
@@ -255,7 +259,7 @@ func test_the_host_picks_until_play_and_the_guest_sees_it() -> void:
 	menu.versus_page._switch_mode()
 	menu.versus_page._switch_first()
 	assert_true(not Versus.hard and Versus.host_first, "never the guest's")
-	Net._inbox.append([Versus.ROOM, 1, 0])
+	Net._inbox.append([Versus.ROOM, 1, 0, 0, 0])
 	menu._tick_versus_room()
 	assert_true(Versus.hard and not Versus.host_first, "the host's picks")
 	assert_true(_texts(menu.versus_page._versus_mode).has("HARD"), "and the guest sees them")
@@ -265,9 +269,10 @@ func test_the_host_picks_until_play_and_the_guest_sees_it() -> void:
 func test_a_host_takes_nobodys_picks() -> void:
 	var menu := _spawn_menu()
 	_enter(menu, true, true)
-	Net._inbox.append([Versus.ROOM, 1, 0])
+	Net._inbox.append([Versus.ROOM, 1, 0, 9, 9])
 	menu._tick_versus_room()
 	assert_true(not Versus.hard and Versus.host_first)
+	assert_eq(Versus.wins, [0, 0], "nor their score")
 
 
 func test_start_carries_who_runs_first() -> void:
@@ -476,6 +481,153 @@ func test_a_host_keeps_the_room_when_the_guest_leaves_a_match() -> void:
 	_seat()
 	other.versus._peer_left()
 	assert_true(Net.code.is_empty(), "gone quiet with no word from the relay: the link closes")
+
+
+# --- More reasons to play again (phase 4) -----------------------------------------------------------------------
+
+func _round_of(host_ran: bool, result: int, seconds: float, more := {}) -> Dictionary:
+	return {"host_ran": host_ran, "result": result, "seconds": seconds, "disputed": false}.merged(more, true)
+
+
+func test_the_running_score_counts_each_match_once() -> void:
+	Versus.results.assign([_round_of(true, Versus.Result.ESCAPED, 90.0)])
+	Versus.count_match()
+	assert_eq(Versus.wins, [0, 0], "one round is no match")
+	Versus.results.append(_round_of(false, Versus.Result.CAUGHT, 50.0))
+	Versus.count_match()
+	Versus.count_match()
+	assert_eq(Versus.wins, [1, 0], "the host's, once")
+	Versus.new_match()
+	Versus.results.assign([_round_of(true, Versus.Result.CAUGHT, 20.0), _round_of(false, Versus.Result.CAUGHT, 50.0)])
+	Versus.count_match()
+	assert_eq(Versus.wins, [1, 1])
+	Versus.new_match()
+	Versus.results.assign([_round_of(true, Versus.Result.CAUGHT, 50.0), _round_of(false, Versus.Result.CAUGHT, 50.0)])
+	Versus.count_match()
+	assert_eq(Versus.wins, [1, 1], "a draw is nobody's")
+	Versus.new_match()
+	Versus.results.assign([_round_of(true, Versus.Result.CAUGHT, 50.0, {"disputed": true}), _round_of(false, Versus.Result.CAUGHT, 60.0)])
+	Versus.count_match()
+	assert_eq(Versus.wins, [1, 1], "nor a disputed one")
+	Versus.host = true
+	assert_eq(Versus.score_line("RAJ", "AMAN"), "RAJ 1  ·  1 AMAN")
+	Versus.wins.assign([2, 0])
+	Versus.host = false
+	assert_eq(Versus.score_line("AMAN", "RAJ"), "AMAN 0  ·  2 RAJ", "your own first")
+	Versus.reset()
+	assert_eq(Versus.wins, [0, 0], "another friend starts again")
+
+
+func test_the_hosts_score_is_the_score() -> void:
+	Versus.host = false
+	Versus.wins.assign([1, 1])
+	Versus.take_room([Versus.ROOM, 0, 1, 2, 1])
+	assert_eq(Versus.wins, [2, 1])
+	Versus.take_room([Versus.ROOM, 0, 1, -5, 1])
+	assert_eq(Versus.wins, [0, 1], "never below nothing")
+
+
+func test_the_score_shows_in_the_room_once_there_is_one() -> void:
+	var menu := _spawn_menu()
+	_enter(menu, true, true)
+	assert_false(str(_texts(menu._versus_room)).contains("AMAN 0"), "nothing to show yet")
+	Versus.wins.assign([2, 1])
+	menu._paint_versus()
+	assert_true(str(_texts(menu._versus_room)).contains("2  ·  1 AMAN"), str(_texts(menu._versus_room)))
+	Net.peer_here = false
+	Net._inbox.append([Versus.PEER_LEFT])
+	menu._tick_versus_room()
+	assert_eq(Versus.wins, [0, 0], "it was with them")
+
+
+func test_quick_lines_are_four_numbers_one_every_three_seconds() -> void:
+	assert_eq(Versus.LINES.size(), 4)
+	assert_true(Versus.say(0, 100.0))
+	assert_false(Versus.say(1, 100.0 + Versus.LINE_EVERY - 0.1), "too soon")
+	assert_true(Versus.say(1, 100.0 + Versus.LINE_EVERY))
+	assert_false(Versus.say(4, 200.0) or Versus.say(-1, 200.0), "no such line")
+	assert_eq(Versus.hear(2, 100.0), Versus.LINES[2])
+	assert_eq(Versus.hear(2, 101.0), "", "a game that sends faster is heard no faster")
+	assert_eq(Versus.hear(7, 300.0), "", "nothing but the four")
+	assert_eq(Versus.hear(-1, 300.0), "")
+	Versus.muted = true
+	assert_eq(Versus.hear(1, 400.0), "", "muted")
+	assert_true(Versus.valid([Versus.LINE, 2]))
+
+
+func test_lines_are_said_and_heard_in_the_room() -> void:
+	var menu := _spawn_menu()
+	_enter(menu, true, true)
+	var talk := menu._lobby_bar.get_node("Talk") as Button
+	menu._process(0.016)
+	assert_true(talk.visible, "a friend to talk to")
+	Net.tap = []
+	talk.pressed.emit()
+	assert_true(menu.cards.talk_up())
+	(menu.cards.talk_card.find_child("Line2", true, false) as Button).pressed.emit()
+	assert_eq(Net.tap, [[Versus.LINE, 2]])
+	assert_false(menu.cards.talk_up(), "said, and shut")
+	Net._inbox.append([Versus.LINE, 1])
+	menu._tick_versus_room()
+	assert_true(_texts(menu._plates).has(Versus.LINES[1]), str(_texts(menu._plates)))
+	talk.pressed.emit()
+	(menu.cards.talk_card.find_child("Mute", true, false) as Button).pressed.emit()
+	assert_true(Versus.muted)
+	menu._leave_room()
+	menu._process(0.016)
+	assert_false(talk.visible, "nobody to talk to")
+
+
+func test_lines_only_cross_out_of_play() -> void:
+	var main := _spawn_versus(true)
+	main.versus._take([Versus.READY, 1])
+	main.versus._take([Versus.LINE, 1])
+	assert_eq(main.versus._heard_line, "", "never in a round: it would say where you are")
+	assert_false(main.versus.say(1))
+	main.elapsed = 30.0
+	main._lose_game("devil")
+	main.versus._show_round()
+	main.versus._take([Versus.LINE, 1])
+	assert_eq(main.versus._heard_line, Versus.LINES[1])
+	Net.tap = []
+	assert_true(main.versus.say(3))
+	assert_eq(Net.tap, [[Versus.LINE, 3]])
+	assert_true(main.versus._page.find_child("Line0", true, false) != null, "the four are on the page")
+
+
+func test_the_round_report_is_the_same_on_both_sides() -> void:
+	var Attacks = load("res://scripts/versus_attacks.gd")
+	var stats := {"sent": 3, "hits": 1, "dodges": 2, "perfects": 2, "pounces": 1}
+	assert_eq(Attacks.report(stats), "3 agents  ·  1 pounce  ·  1 hit  ·  2 dodged  ·  2 perfect")
+	assert_eq(Attacks.report({"sent": 1, "hits": 2, "dodges": 0, "perfects": 0, "pounces": 0}), "1 agent  ·  2 hits")
+	assert_eq(Attacks.report({"sent": 0, "hits": 0, "dodges": 0, "perfects": 0, "pounces": 0}), "", "no attacks, no report")
+	assert_eq(Attacks.title(true, stats), "PERFECT NERVES")
+	assert_eq(Attacks.title(true, stats.merged({"perfects": 1}, true)), "BY A CLAW")
+	assert_eq(Attacks.title(true, {"sent": 2, "hits": 0, "dodges": 2, "perfects": 0, "pounces": 0}), "UNTOUCHED")
+	assert_eq(Attacks.title(false, {"sent": 6, "hits": 1, "dodges": 5, "perfects": 0, "pounces": 0}), "THE HORDE")
+	assert_eq(Attacks.title(false, {"sent": 1, "hits": 0, "dodges": 0, "perfects": 0, "pounces": 0}), "")
+	var main := _spawn_versus(false)
+	main.versus._take([Versus.GO, 1])
+	main.versus._event(Versus.Event.WAKE, 0.0, 0.0)
+	var told: Array = [[1, 1, 2, 1], [1, 1, 6, 1], [1, -1, 10, 1], [2, 0, 4, 1], [2, 0, 8, 1], [2, 0, 8, 1], [2, -1, 10, 1]]
+	for word: Array in told:  # id, kind, state, sent: an agent that hit, a pounce dodged perfectly (said twice)
+		main.versus._take([Versus.ATTACK, 1, word[0], word[1], word[2], 1, word[3], 1, -1, 0, 0.0, 0.0])
+	assert_eq(main.versus.stats(), {"sent": 1, "hits": 1, "dodges": 1, "perfects": 1, "pounces": 1})
+
+
+func test_a_match_is_scored_as_its_page_shows() -> void:
+	MetaState.stats = {}
+	var main := _spawn_versus(true)
+	Versus.round_number = 2
+	Versus.results.assign([_round_of(true, Versus.Result.CAUGHT, 20.0)])
+	main.versus.started = true
+	main.game_state = "playing"
+	main.versus.runner = false
+	Versus.results.append(_round_of(false, Versus.Result.CAUGHT, 10.0))
+	main.versus.over = true
+	main.versus._show_round()
+	assert_eq(Versus.wins, [1, 0])
+	assert_true(str(_texts(main.versus._page)).contains(" 1  ·  0 "), str(_texts(main.versus._page)))
 
 
 # --- A match you can leave (B7), and a Devil who quit (B16) -----------------------------------------------------

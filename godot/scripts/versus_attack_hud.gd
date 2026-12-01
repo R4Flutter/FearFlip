@@ -46,6 +46,11 @@ var kind := -1
 var id := 0
 var state := Attacks.State.READY
 var faked := false
+## What this game saw, for the round's report: the same as the referee's (Attacks.stats).
+var hits := 0
+var dodges := 0
+var perfects := 0
+var pounces := 0
 ## The attacker, as FIGHT says (Versus.Track), and the camera in its agent's head.
 var track := Versus.Track.new()
 var eye: Camera3D
@@ -56,6 +61,9 @@ var _asked_at := -INF
 var _call_left := 0.0
 var _said := false
 var _out_for := 0.0
+## The last attack counted as begun, and as decided.
+var _begun := 0
+var _decided := 0
 
 
 func build(host: FloorScene, its_match: VersusMatch) -> void:
@@ -107,6 +115,7 @@ func take(msg: Array) -> void:
 			track.clear()
 			_out_for = 0.0
 		id = msg[2]
+		_count(said)
 		if said == Attacks.State.CALL:
 			_call_left = Attacks.CALL_TIME
 			_said = false
@@ -114,6 +123,26 @@ func take(msg: Array) -> void:
 		m._flash_message(WORDS[said])
 	if not active():
 		_look_back()
+
+
+## Each attack's start and result once, however often it's told.
+func _count(said: Attacks.State) -> void:
+	if kind == Attacks.Kind.POUNCE and id > _begun:
+		pounces += 1
+	if kind >= 0:
+		_begun = maxi(_begun, id)
+	if id <= _decided or not said in [Attacks.State.HIT, Attacks.State.DODGED, Attacks.State.PERFECT, Attacks.State.GOT_AWAY]:
+		return
+	_decided = id
+	if said == Attacks.State.HIT:
+		hits += 1
+	elif said != Attacks.State.GOT_AWAY:
+		dodges += 1
+		perfects += int(said == Attacks.State.PERFECT)
+
+
+func stats() -> Dictionary:
+	return {"sent": sent, "hits": hits, "dodges": dodges, "perfects": perfects, "pounces": pounces}
 
 
 ## The fight's positions: the attacker, and the runner while it sees them.

@@ -15,6 +15,8 @@ const HOST_LEFT := "THE HOST LEFT THE ROOM"
 const OLD_VERSION := "ANOTHER VERSION  ·  BOTH UPDATE THE GAME"
 ## The code box and its JOIN button, at the third tile's right end.
 const CODE_BOX := Vector2(92, 40)
+## A line shows over its plate this long (s).
+const LINE_TIME := 4.0
 const JOIN_BOX := Vector2(84, 40)
 
 var m: MainMenu
@@ -211,6 +213,8 @@ func _paint_versus() -> void:
 	(words[1] as Label).text = says[1]
 	var theirs := guest or (friend and not _friend_ready())
 	(m._versus_play.get_node("Content") as CanvasItem).modulate.a = 0.55 if theirs else 1.0  # not yours to press (yet)
+	if m._lobby_bar != null:
+		(m._lobby_bar.get_node("Talk") as Control).visible = friend
 	if m._lobby_bar != null and in_room:
 		(m._lobby_bar.get_node("LeaveRoom") as Button).text = "CANCEL ROOM" if Versus.host else "LEAVE ROOM"
 	_set_room(in_room)
@@ -226,7 +230,9 @@ func _friend_state() -> String:
 		return "%s IS JOINING" % who
 	if Net.silent_for() > Versus.LOBBY_SILENT:
 		return "%s ISN'T ANSWERING" % who
-	return "%s IS IN" % who if Versus.peer_in_lobby else "%s IS ON THE RESULTS" % who
+	if not Versus.peer_in_lobby:
+		return "%s IS ON THE RESULTS" % who
+	return "%s IS IN" % who if Versus.wins == [0, 0] else Versus.score_line("YOU", who)
 
 
 ## Your friend is on their dashboard and answering: a match dealt now reaches them.
@@ -290,8 +296,50 @@ func _drop_room() -> void:
 	Versus.reset()
 	Versus.host = true
 	Portal.hide_invite()
-	if m.cards.leave_up():
+	_shut_cards()
+
+
+## A question about leaving, or the lines to say: they were for a room or a friend that isn't there now.
+func _shut_cards() -> void:
+	if m.cards.leave_up() or m.cards.talk_up():
 		m.cards.dismiss()
+
+
+## TALK: the four lines you can say to your friend, and MUTE.
+func open_talk() -> void:
+	if not m._leaving and m._friend_in:
+		m.cards.open_talk(say)
+
+
+func say(which: int) -> void:
+	if not m._friend_in or not Versus.say(which, _now()):
+		_say_versus("ONE LINE EVERY %d S" % roundi(Versus.LINE_EVERY))
+		return
+	Net.send([Versus.LINE, which])
+	_show_line(0, Versus.LINES[which])
+
+
+## A line over plate `slot` for a moment.
+func _show_line(slot: int, words: String) -> void:
+	var plate := m._plates.get_node_or_null("Plate%d" % slot) as Control
+	if plate == null:
+		return
+	var old := plate.get_node_or_null("Line")
+	if old != null:
+		plate.remove_child(old)
+		old.queue_free()
+	var bubble := PanelContainer.new()
+	bubble.name = "Line"
+	bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bubble.add_theme_stylebox_override("panel", m._panel_style(UiKit.GOLD if slot == 0 else UiKit.BLOOD, 2, Color(0.05, 0.03, 0.06, 0.95)))
+	plate.add_child(bubble)
+	m._label(bubble, words, 18, UiKit.BONE)
+	bubble.reset_size()
+	bubble.position = Vector2((plate.size.x - bubble.size.x) * 0.5, -bubble.size.y - 8.0)
+	var tween := bubble.create_tween()
+	tween.tween_interval(LINE_TIME)
+	tween.tween_property(bubble, "modulate:a", 0.0, 0.4)
+	tween.tween_callback(bubble.queue_free)
 
 
 ## The invites you sent to this room go: it's closing, or its match began (plans/18 B9).
@@ -332,6 +380,8 @@ func come_back() -> void:
 	Versus.returning = false
 	Versus.new_match()
 	m._friend_in = Net.peer_here and not Versus.peer_name.is_empty()
+	if not Net.peer_here:
+		_forget_friend()
 	if not Versus.host and not Net.peer_here:
 		_host_gone_at = _now()
 	Net.back_limit = Net.BACK_LOBBY
@@ -341,6 +391,15 @@ func come_back() -> void:
 		Portal.show_invite(Net.code)
 	_greet()
 	_paint_versus()
+
+
+## Your friend is gone, and the score with them.
+func _forget_friend() -> void:
+	Versus.peer_name = ""
+	Versus.peer_card = {}
+	Versus.peer_in_lobby = false
+	Versus.wins.assign([0, 0])
+	m._friend_in = false
 
 
 ## You are on the dashboard, in the room: your card and HELLO (CARD first: whoever reads HELLO meets its card), and the
@@ -563,6 +622,10 @@ func _tick_versus_room() -> void:
 			Versus.ROOM:
 				if not Versus.host:
 					Versus.take_room(msg)
+			Versus.LINE:
+				var said := Versus.hear(msg[1], _now()) if m._friend_in else ""
+				if not said.is_empty():
+					_show_line(1, said)
 			Versus.CARD:
 				Versus.peer_card = Profile.read_card(msg)
 				var own: bool = Versus.peer_card["id"] == Profile.id  # your profile in another window (an older relay let it in)
@@ -586,15 +649,12 @@ func _tick_versus_room() -> void:
 					m._lobby.thunder()  # they take the Devil on a flash of lightning, and you flinch
 				m._friend_in = true
 			Versus.PEER_LEFT:
-				Versus.peer_name = ""
-				Versus.peer_card = {}
-				Versus.peer_in_lobby = false
-				m._friend_in = false
+				_forget_friend()
 				m._room_invites.clear()
 				if not Versus.host:
 					_host_gone_at = _now()
-				elif m.cards.leave_up():
-					m.cards.dismiss()  # it asked about the friend who just left
+				else:
+					_shut_cards()
 			Versus.START:
 				if not Versus.host:
 					Versus.take_start(msg)
@@ -625,8 +685,7 @@ func _begin_versus() -> void:
 	m._versus_starting = true
 	Versus.dealt_at = _now()
 	Versus.peer_in_lobby = false
-	if m.cards.leave_up():
-		m.cards.dismiss()
+	_shut_cards()
 	Portal.hide_invite()
 	_paint_versus()
 	RunState.start_versus(Versus.round_seed())

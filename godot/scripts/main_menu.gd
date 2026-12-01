@@ -2330,6 +2330,10 @@ func _build_lobby_bar() -> void:
 	_gift_chip.add_theme_color_override("font_color", UiKit.GOLD)
 	var wardrobe := _lobby_chip(_lobby_bar, "Wardrobe", "WARDROBE", Icon.HELMET, _open_wardrobe.bind("outfit", ""), false)
 	wardrobe.custom_minimum_size = LOBBY_CHIP
+	var talk := _lobby_chip(_lobby_bar, "Talk", "", Icon.MAIL, versus_page.open_talk, false)
+	talk.tooltip_text = "Say something"
+	talk.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	talk.custom_minimum_size = Vector2(LOBBY_CHIP.y + 30.0, LOBBY_CHIP.y)
 	var out := _lobby_chip(_lobby_bar, "LeaveRoom", "CANCEL ROOM", Icon.DEMON, versus_page.ask_leave, true)
 	out.custom_minimum_size = LOBBY_CHIP
 	out.icon = null
@@ -2344,6 +2348,7 @@ func _build_lobby_bar() -> void:
 ## In a room the way out of it takes WARDROBE's place (and the gift's), on every page; FRIENDS stays (plans/18).
 func _paint_lobby_bar() -> void:
 	(_lobby_bar.get_node("Wardrobe") as Control).visible = not _room_on
+	(_lobby_bar.get_node("Talk") as Control).visible = _room_on and _friend_in
 	var out := _lobby_bar.get_node("LeaveRoom") as Button
 	out.visible = _room_on
 	out.text = "CANCEL ROOM" if Versus.host else "LEAVE ROOM"
