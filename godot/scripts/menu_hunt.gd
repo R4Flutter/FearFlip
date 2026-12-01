@@ -92,7 +92,7 @@ func _drill_tile(parent: Control, rect: Rect2, drill: int) -> void:
 
 
 func _play(drill: int) -> void:
-	if m._leaving:
+	if m._leaving or m.versus_page.guards(_play.bind(drill)):
 		return
 	RunState.start_hunt(level, drill)
 	m._start()

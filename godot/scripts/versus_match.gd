@@ -29,6 +29,9 @@ const BEAM_ENERGY := 2.2
 const RESULT_NAMES: Array[String] = ["escaped", "caught", "time", "runner_left", "devil_left"]
 ## A round the two games disagreed on (audit MP-02): it counts for nobody.
 const DISPUTED_TITLE := "ROUND DISPUTED"
+const UNSCORED_LINE := "Your Devil left, so this round counts for nobody."
+## The LEAVE button while a match loads or opens: over the grab (VersusIntro.LAYER).
+const WAITING_LAYER := 30
 const DISPUTED_LINE := "Your games saw this round differently, so it counts for nobody: no win, no loss, no dread."
 
 var main: Node3D
@@ -63,6 +66,8 @@ var _peer_next := false
 var _page: ColorRect
 var _status: Label
 var _next_button: Button
+## LEAVE, up until the round starts (plans/18 B7: nothing got you out of a match that was loading).
+var _waiting: CanvasLayer
 ## The grab that opens a room's first match (VersusIntro), and whether GO came (the round, or the grab before it, is on).
 var _intro: VersusIntro
 var _going := false
@@ -84,12 +89,31 @@ func begin(game: Node3D) -> void:
 		_become_devil()
 	Net.send([Versus.READY, Versus.round_number])
 	main._show_message("%s\nWAITING FOR %s" % [main._floor_title(), Versus.peer()])
+	_build_waiting()
 	RunState.log_event("versus_round", {"round": Versus.round_number, "runner": runner, "hard": Versus.hard})
 	if Versus.intro_time > 0.0:  # a room's first match opens with the grab: its tableau holds over the floor until GO
 		_intro = VersusIntro.new(main.player_model, main.DEVIL_MODEL)
 		_intro.waiting = Versus.peer()
 		main.add_child(_intro)
 		_hush(true)
+
+
+func _build_waiting() -> void:
+	_waiting = CanvasLayer.new()
+	_waiting.layer = WAITING_LAYER
+	add_child(_waiting)
+	var safe := SafeArea.new()
+	_waiting.add_child(safe)
+	var leave := _add_button(safe, "LEAVE   [ESC]", _leave)
+	leave.name = "LeaveWaiting"
+	if TouchControls.active():
+		leave.custom_minimum_size = Vector2(140, TouchControls.TAP_HEIGHT)
+	leave.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+
+
+## Esc (a pad's B, Android's Back) leaves before the round starts, and the round's page; in the round it opens its menu.
+func leaves_on(event: InputEvent) -> bool:
+	return (not started or _page != null) and (event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"))
 
 
 ## The Devil's machine: your body becomes the Devil (its legs on the runner's, its eyes, its red glare), and the runner's
@@ -131,6 +155,8 @@ func _process(delta: float) -> void:
 	if _leaving:
 		return
 	Net.keep_alive()
+	if not started and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE  # for LEAVE, until the round starts
 	if not peer_gone and (not Net.connected() or Net.silent_for() > _silence_limit()):
 		_peer_left()
 	if not started or over:
@@ -176,6 +202,12 @@ func _take(msg: Array) -> void:
 		Versus.CONFIRM:
 			if runner and _awaiting_confirm and msg[1] == Versus.round_number:
 				_settle(msg[2] == 0)
+		Versus.HELLO:  # they took BACK TO ROOM: no next round, but they're there when you go back too
+			Versus.peer_in_lobby = true
+			_paint_status()
+		Versus.ROOM:
+			if not Versus.host and over:
+				Versus.take_room(msg)
 		Versus.NEXT:
 			if over and msg[1] == Versus.round_number:
 				_peer_next = true
@@ -209,6 +241,10 @@ func _start() -> void:
 		return
 	_hush(false)
 	started = true
+	_waiting.hide()
+	_waiting.queue_free()
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	RoomCards.began(str(Versus.peer_card.get("id", "")))  # the host's card is spent for good, or back for a new friend
 	main.game_state = "playing"
 	main._show_message("")
@@ -271,8 +307,10 @@ func round_over(result: int) -> void:
 	over = true
 	var seconds := snappedf(main.elapsed, 0.1)
 	_record(result, seconds)
-	if peer_gone or result >= Versus.Result.RUNNER_LEFT:
-		_bank(false)  # nobody left to check it (the AI played the Devil), or a forfeit
+	if peer_gone:
+		_skip()  # the AI played the Devil: it counts for nobody (plans/18 B16)
+	elif result >= Versus.Result.RUNNER_LEFT:
+		_bank(false)  # a forfeit
 	else:
 		_awaiting_confirm = true  # banked on the Devil's CONFIRM (_settle), or as the round page comes
 		Net.send([Versus.END, Versus.round_number, result, seconds])
@@ -468,6 +506,14 @@ func _settle(dispute: bool) -> void:
 	_bank(dispute)
 
 
+## The Devil quit and the AI played on: the round is shown, and pays nothing.
+func _skip() -> void:
+	var played: Dictionary = Versus.results[-1]
+	played["unscored"] = true
+	RunState.log_event("versus", {"round": Versus.round_number, "runner": runner, "result": RESULT_NAMES[played["result"]],
+			"time": played["seconds"], "hard": Versus.hard, "unscored": true})
+
+
 ## The round into your career and season. A disputed one (audit MP-02) still counts as a round played (vs_rounds,
 ## vs_runs / vs_hunts: Weekly reads those), but no win, loss, record against them or dread, and its match has no winner.
 func _bank(dispute: bool) -> void:
@@ -563,14 +609,27 @@ func _show_round() -> void:
 	if not peer_gone and started:
 		_next_button = _add_button(column, "NEXT ROUND   [ENTER]" if Versus.round_number == 1 else "REMATCH   [ENTER]", _next_pressed)
 		_next_button.grab_focus()
+	var back: Button = null
+	if _room_waits():
+		back = _add_button(column, "BACK TO ROOM   [ESC]", _back_to_room)
+		back.name = "BackToRoom"
 	var leave := _add_button(column, "LEAVE", _leave)
 	if _next_button == null:
-		leave.grab_focus()
+		(back if back != null else leave).grab_focus()
 	_paint_status()
 	_page.modulate.a = 0.0
 	_page.create_tween().tween_property(_page, "modulate:a", 1.0, 0.4)
-	if started and not away:
+	if started and not away and not _last().get("unscored", false):
 		main._show_ladder(_page)  # the round's dread on the ladder first; its CONTINUE gives NEXT ROUND the focus back
+
+
+## The room is still yours to go back to: the link is up.
+func _room_waits() -> bool:
+	return not away and not Net.code.is_empty() and Net.problem.is_empty()
+
+
+func _last() -> Dictionary:
+	return Versus.results[-1] if not Versus.results.is_empty() else {"result": Versus.Result.RUNNER_LEFT, "seconds": 0.0}
 
 
 func _title() -> String:
@@ -578,7 +637,7 @@ func _title() -> String:
 		return "YOU WERE AWAY TOO LONG"
 	if not started:
 		return "%s LEFT" % Versus.peer()
-	var last: Dictionary = Versus.results[-1] if not Versus.results.is_empty() else {"result": Versus.Result.RUNNER_LEFT, "seconds": 0.0}
+	var last := _last()
 	if disputed:
 		return DISPUTED_TITLE
 	var time := _clock(last["seconds"])
@@ -606,7 +665,9 @@ func _lines() -> String:
 	if away:
 		return "Your game stood still (a hidden browser tab pauses it), so the other game called you gone. Make a new room from VERSUS on the dashboard."
 	if peer_gone or not started:
-		return "The match is over. Make a new room from VERSUS on the dashboard."
+		var line := UNSCORED_LINE + "\n" if _last().get("unscored", false) else ""
+		return line + ("The match is over. Your room is still open." if _room_waits()
+				else "The match is over. Make a new room from VERSUS on the dashboard.")
 	var note := DISPUTED_LINE + "\n" if disputed else ""
 	if Versus.round_number == 1:
 		return note + "Round 2 swaps you: %s, on a new maze. The better runner wins the match." % (
@@ -640,6 +701,10 @@ func _paint_status() -> void:
 		_status.text = "" if away else "%s LEFT THE ROOM" % Versus.peer()
 		if _next_button != null:
 			_next_button.disabled = true
+	elif Versus.peer_in_lobby:
+		_status.text = "%s IS BACK IN THE ROOM" % Versus.peer()
+		if _next_button != null:
+			_next_button.disabled = true
 	elif _me_next:
 		_status.text = "WAITING FOR %s" % Versus.peer()
 	elif _peer_next:
@@ -647,7 +712,7 @@ func _paint_status() -> void:
 
 
 func _next_pressed() -> void:
-	if _me_next or peer_gone:
+	if _me_next or peer_gone or Versus.peer_in_lobby:
 		return
 	_next_button.disabled = true
 	_status.text = "..."
@@ -666,7 +731,7 @@ func _ready_for_next() -> void:
 ## The room's maker starts what comes next once both are ready: round 2, or a new match on a new seed.
 func _maybe_next() -> void:
 	_paint_status()
-	if not (Versus.host and _me_next and _peer_next) or peer_gone:
+	if not (Versus.host and _me_next and _peer_next) or peer_gone or Versus.peer_in_lobby:
 		return
 	if Versus.round_number == 1:
 		Versus.round_number = 2
@@ -686,14 +751,29 @@ func _begin_next() -> void:
 
 
 func _leave() -> void:
+	if _leaving:
+		return
 	_leaving = true
 	Net.leave()
 	main._to_menu()
 
 
+## The same room, friend, code and paid card, on the dashboard (plans/18 B14).
+func _back_to_room() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	Versus.returning = true
+	main._to_menu()
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if _page != null and event.is_action_pressed("ui_cancel"):
-		get_viewport().set_input_as_handled()
+	if not leaves_on(event):
+		return
+	get_viewport().set_input_as_handled()
+	if _page != null and _room_waits():
+		_back_to_room()
+	else:
 		_leave()
 
 

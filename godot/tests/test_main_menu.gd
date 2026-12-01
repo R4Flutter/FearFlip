@@ -619,7 +619,7 @@ func test_the_devil_comes_only_once_your_friend_is_in() -> void:
 		lobby._devil_loading = false
 		lobby._build_room(ResourceLoader.load_threaded_get(lobby.DEVIL_MODEL))
 	assert_false(lobby._pair_goal or lobby.devil_in(), "loaded, it still waits for your friend")
-	assert_true(_texts(menu._plates).has("INVITE A DEVIL"), str(_texts(menu._plates)))
+	assert_true(_texts(menu._plates).has("INVITE A FRIEND"), str(_texts(menu._plates)))
 	Net.peer_here = true
 	Net._inbox.append([Versus.HELLO, Versus.PROTOCOL, "RustyCake"])
 	menu._tick_versus_room()

@@ -481,7 +481,7 @@ func _next_floor() -> void:
 
 
 func _to_menu() -> void:
-	if RunState.is_versus():
+	if RunState.is_versus() and not Versus.returning:
 		Net.leave()  # the other player hears you left (the relay tells them)
 	m.get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

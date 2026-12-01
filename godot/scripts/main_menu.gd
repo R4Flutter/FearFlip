@@ -132,6 +132,9 @@ const LOBBY_BAR_LIFT := 22.0
 const LOBBY_BAR_GAP := 8.0
 const LOBBY_CHIP := Vector2(200, 46)
 const GIFT_PULSE := 3.2
+## The way out of a room is red (plans/18).
+const OUT_WORDS := Color(1.0, 0.72, 0.66)
+const OUT_PLATE := Color(1.9, 0.5, 0.45)
 const GIFT_AFTER := 1.6
 # Spots on menu_bg.png, as fractions of the image.
 const PORTAL := Vector2(0.715, 0.40)
@@ -361,7 +364,8 @@ func _ready() -> void:
 		MetaState.save()
 	if not RunState.is_campaign():
 		RunState.leave_daily()  # the menu always holds the campaign (back from a race, its page shows)
-	Net.leave()  # a room lives only through its match
+	if not Versus.returning:
+		Net.leave()  # a room lives on only through BACK TO ROOM
 	pass_page.arrive()  # a room card owed back, Monday's cards, the Fear Pass brought to today
 	Season.take_move()  # the season plate shows the ladder as it stands: a move no result page played is old news
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -386,6 +390,7 @@ func _ready() -> void:
 		_show_page(2, false)
 	elif from_hunt and MenuHunt.shown:
 		_show_page(_pages.size() - 1, false)  # always the last page, with VERSUS there or not
+	versus_page.come_back()
 	_take_invite()
 	_build_how_to()
 	_build_acts()
@@ -461,7 +466,7 @@ func _process(delta: float) -> void:
 	_lobby.position = _stage.get_transform() * (LOBBY.position + Vector2(BLEED, BLEED + drop))
 	_lobby.scale = _stage.scale
 	_lobby.parallax = _parallax / PARALLAX_PX
-	_lobby_bar.visible = _screen == null and not _room_on  # a hub screen has the floor; a room's plates hang there
+	_lobby_bar.visible = _screen == null  # a hub screen has the floor; a room's plates hang over the bar
 	# Under the body, but never over the right side's tiles (with a gift waiting, three chips reach that far).
 	_lobby_bar.position = Vector2(minf(_lobby.position.x + _lobby.size.x * _lobby.scale.x * 0.5 - _lobby_bar.size.x * 0.5,
 			_right.position.x - _lobby_bar.size.x - LOBBY_BAR_GAP), VIEW.y - LOBBY_CHIP.y - LOBBY_BAR_LIFT + drop)
@@ -483,7 +488,7 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _leaving:
 		return
-	if cards.name_up():  # over the dashboard or the profile
+	if cards.name_up() or cards.leave_up():  # over the dashboard or any screen
 		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
 			cards.dismiss()
 			accept_event()
@@ -511,6 +516,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_close_acts()
 			accept_event()
 		return
+	if _in_room() and (event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause")):
+		versus_page.ask_leave()
+		accept_event()
+		return
 	# Nothing is focused until asked (so the demon doesn't wake on load); the first nav key lands on the page's big
 	# button (PLAY on the campaign's), the one PLAY there is.
 	if get_viewport().gui_get_focus_owner() == null and (event.is_action_pressed("ui_down")
@@ -525,7 +534,7 @@ func _unhandled_input(event: InputEvent) -> void:
 ## One tap (plans/06 G1): resume the run in progress, else start the act PLAY names (MetaState.play_act: the newest act
 ## not cleared yet, the Abyss once they all are; never a cleared act).
 func _play_now() -> void:
-	if _leaving:
+	if _leaving or versus_page.guards(_play_now):
 		return
 	if not RunState.has_progress() and not RunState.start_run(MetaState.play_act()):
 		return
@@ -534,14 +543,14 @@ func _play_now() -> void:
 
 ## The Guide's PLAY THE TUTORIAL: the guided floor again (Tutorial). A run in progress waits in its save.
 func _play_tutorial() -> void:
-	if not _leaving:
+	if not _leaving and not versus_page.guards(_play_tutorial):
 		RunState.start_tutorial()
 		_start()
 
 
 ## Picking an act starts a fresh run there (abandoning any run in progress).
 func _pick_act(act: int) -> void:
-	if not _leaving and RunState.start_run(act):
+	if not _leaving and not versus_page.guards(_pick_act.bind(act)) and RunState.start_run(act):
 		_start()
 
 
@@ -551,6 +560,8 @@ func _start(quiet := false) -> void:
 	if _leaving:
 		return
 	_leaving = true
+	if not RunState.is_versus():
+		Net.leave()  # no room stays open with nobody to answer in it (plans/18 B3)
 	_fade.mouse_filter = Control.MOUSE_FILTER_STOP
 	_thunder.stop()
 	if not quiet:
@@ -1732,10 +1743,13 @@ func _input(event: InputEvent) -> void:
 		_pages[_page].modulate.a = 1.0 - absf(dx) / PAGE_SLIDE * 0.5
 
 
-## Android's Back: Esc's job on a screen or a modal; on the dashboard itself it leaves the game, as Back does.
+## Android's Back: Esc's job on a screen or a modal; on the dashboard itself it leaves your room, else the game, as
+## Back does.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if _can_slide():
+		if _can_slide() and _in_room():
+			versus_page.ask_leave()
+		elif _can_slide():
 			_log_quit()
 			get_tree().quit()
 		else:
@@ -2316,6 +2330,23 @@ func _build_lobby_bar() -> void:
 	_gift_chip.add_theme_color_override("font_color", UiKit.GOLD)
 	var wardrobe := _lobby_chip(_lobby_bar, "Wardrobe", "WARDROBE", Icon.HELMET, _open_wardrobe.bind("outfit", ""), false)
 	wardrobe.custom_minimum_size = LOBBY_CHIP
+	var out := _lobby_chip(_lobby_bar, "LeaveRoom", "CANCEL ROOM", Icon.DEMON, versus_page.ask_leave, true)
+	out.custom_minimum_size = LOBBY_CHIP
+	out.icon = null
+	for state: String in ["font_color", "font_pressed_color"]:
+		out.add_theme_color_override(state, OUT_WORDS)
+	var plate := out.get_node_or_null("Plate") as CanvasItem
+	if plate != null:
+		plate.self_modulate = OUT_PLATE
+	_paint_lobby_bar()
+
+
+## In a room the way out of it takes WARDROBE's place (and the gift's), on every page; FRIENDS stays (plans/18).
+func _paint_lobby_bar() -> void:
+	(_lobby_bar.get_node("Wardrobe") as Control).visible = not _room_on
+	var out := _lobby_bar.get_node("LeaveRoom") as Button
+	out.visible = _room_on
+	out.text = "CANCEL ROOM" if Versus.host else "LEAVE ROOM"
 	_paint_gift()
 
 
@@ -2334,7 +2365,7 @@ func _lobby_chip(parent: Control, chip_name: String, words: String, icon: Icon, 
 
 ## The gift's button shows while a season gift waits.
 func _paint_gift() -> void:
-	var waiting := not MetaState.gift_waiting().is_empty()
+	var waiting := not MetaState.gift_waiting().is_empty() and not _room_on
 	_gift_chip.get_parent().visible = waiting
 	_gift_chip.visible = waiting
 

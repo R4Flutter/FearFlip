@@ -10,16 +10,17 @@ extends RefCounted
 
 ## The wire: Net sends var_to_bytes([type, ...]) and drops whatever decode() doesn't recognise. 2: START deals the grab.
 ## 3: the Devil's game answers END with CONFIRM (audit MP-02), so a round counts only when both games agree on it.
-const PROTOCOL := 3
+## 4 (plans/18): the host's picks (ROOM), who runs first, and the time a round was held.
+const PROTOCOL := 4
 ## CARD (Profile) needs no bump: an older game drops it, and the room plays on without the card.
-enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD, CONFIRM }
+enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD, CONFIRM, ROOM }
 ## Net's own notices, queued beside the peer's messages.
 const PEER_JOINED := -1
 const PEER_LEFT := -2
 ## Each message's fields after its type, checked on arrival.
 const SHAPES := {
 	HELLO: [TYPE_INT, TYPE_STRING],  # protocol, name
-	START: [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_FLOAT],  # match seed, hard, round, the grab's seconds (0: none)
+	START: [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_FLOAT, TYPE_INT],  # match seed, hard, round, the grab's seconds (0: none), the host runs first
 	READY: [TYPE_INT],  # round: the floor is built
 	GO: [TYPE_INT],  # round: the clock starts
 	POS: [TYPE_INT, TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT],  # snap epoch, x, z, facing, speed
@@ -32,6 +33,7 @@ const SHAPES := {
 	CARD: [TYPE_STRING, TYPE_INT, TYPE_STRING, TYPE_STRING, TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT,
 			TYPE_INT, TYPE_INT, TYPE_INT],  # Profile.CARD_KEYS
 	CONFIRM: [TYPE_INT, TYPE_INT],  # round, 1 = the Devil's game agrees with END, 0 = it disputes it
+	ROOM: [TYPE_INT, TYPE_INT],  # the host's picks before PLAY: hard, the host runs first
 }
 ## The relay closes a socket that sends more (server/versus).
 const MAX_BYTES := 256
@@ -72,6 +74,9 @@ const SEND_HZ := 10.0
 const PING_EVERY := 1.0
 const SILENT_LIMIT := 10.0
 const LOAD_LIMIT := 45.0
+## In the lobby: a friend quiet this long (their screen is off, or their phone died) can't be dealt a match.
+const LOBBY_PING := 3.0
+const LOBBY_SILENT := 8.0
 ## The Devil's check on the referee's END (audit MP-02; agrees()): both clocks run in real time from GO (the match
 ## never pauses), so the round's seconds may differ from the Devil's own by the GO and END trips, CLOCK_SLACK at most.
 ## An escape can't beat the key route at a flat-out sprint by more than ESCAPE_FLOOR allows (the route is a lower
@@ -83,6 +88,12 @@ const ESCAPE_FLOOR := 0.7
 ## the round, the rounds played ({"host_ran", "result", "seconds"}) and the names.
 static var host := true
 static var hard := false
+## The host runs round 1 (else they are the Devil first); the roles swap for round 2. The host's pick (ROOM, START).
+static var host_first := true
+## Your friend is on the dashboard, not still on a match's results: their HELLO says so each time they get there.
+static var peer_in_lobby := false
+## BACK TO ROOM: the dashboard that opens next keeps the room (the link, the code, the friend and the paid card).
+static var returning := false
 static var match_seed := 0
 static var round_number := 1
 static var results: Array[Dictionary] = []
@@ -99,10 +110,16 @@ static var intro_time := 0.0
 
 ## A new match in a new room.
 static func reset() -> void:
-	round_number = 1
-	results.clear()
 	peer_name = ""
 	peer_card = {}
+	peer_in_lobby = false
+	new_match()
+
+
+## The room plays on: what a match left behind goes, the friend and the picks stay.
+static func new_match() -> void:
+	round_number = 1
+	results.clear()
 	dealt_at = INF
 	intro_time = 0.0
 
@@ -111,7 +128,7 @@ static func reset() -> void:
 ## 0 = none). The host is the grab's authority: the other game plays what this says.
 static func deal(intro: float) -> Array:
 	intro_time = intro
-	return [START, match_seed, int(hard), round_number, intro]
+	return [START, match_seed, int(hard), round_number, intro, int(host_first)]
 
 
 ## The other game takes the host's deal; a grab longer than GrabScene's is cut to it.
@@ -122,11 +139,22 @@ static func take_start(msg: Array) -> void:
 		results.clear()
 	round_number = msg[3]
 	intro_time = clampf(msg[4], 0.0, GrabScene.LENGTH)
+	host_first = msg[5] != 0
 
 
-## The room's maker runs first; the roles swap for round 2.
+## The host's picks, as ROOM says them, and the guest taking them.
+static func room() -> Array:
+	return [ROOM, int(hard), int(host_first)]
+
+
+static func take_room(msg: Array) -> void:
+	hard = msg[1] != 0
+	host_first = msg[2] != 0
+
+
+## The host picks who runs round 1; the roles swap for round 2.
 static func i_run() -> bool:
-	return host == (round_number == 1)
+	return host == ((round_number == 1) == host_first)
 
 
 static func round_seed() -> int:
@@ -225,7 +253,8 @@ static func winner(rounds: Array[Dictionary]) -> String:
 	if rounds.size() < 2:
 		return ""
 	for played in rounds:
-		if played["result"] in [Result.RUNNER_LEFT, Result.DEVIL_LEFT] or played.get("disputed", false):
+		if played["result"] in [Result.RUNNER_LEFT, Result.DEVIL_LEFT] or played.get("disputed", false) \
+				or played.get("unscored", false):
 			return ""
 	var first_host: bool = rounds[0]["host_ran"]
 	var host_run := score(rounds[0] if first_host else rounds[1])

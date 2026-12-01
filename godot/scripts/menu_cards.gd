@@ -17,6 +17,7 @@ var welcome_card: Control
 var consent_card: Control
 var name_card: Control
 var need_card: Control
+var leave_card: Control
 
 
 func _init(host: MainMenu) -> void:
@@ -180,6 +181,38 @@ func open_need_card(to_pass := Callable()) -> void:
 	_open(need_card, first if first != null else close)
 
 
+## Leaving a room (plans/18): `title` and `line` say what ends, `yes` is its button, KEEP THE ROOM (and Esc) the way back.
+func open_leave(title: String, line: String, yes: String, then: Callable) -> void:
+	if leave_up():
+		return
+	var box := m._modal(title, "", true)
+	leave_card = box.get_meta("modal")
+	leave_card.name = "LeaveCard"  # last of all: over a hub screen too, where the Daily and the acts start
+	var words := m._label(box, line, 17, UiKit.BONE, m._body)
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	words.custom_minimum_size.x = 520
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 18)
+	box.add_child(buttons)
+	var keep := m._text_button(buttons, "KEEP THE ROOM", 18)
+	keep.name = "LeaveNo"
+	keep.custom_minimum_size.x = 250
+	UiKit.chip(keep)
+	keep.pressed.connect(func() -> void: _close(leave_card, Callable()))
+	var go := m._text_button(buttons, yes, 18)
+	go.name = "LeaveYes"
+	go.custom_minimum_size.x = 250
+	UiKit.chip(go, true)
+	go.pressed.connect(func() -> void: _close(leave_card, then))
+	_open(leave_card, keep)
+
+
+func leave_up() -> bool:
+	return is_instance_valid(leave_card) and leave_card.visible and not leave_card.is_queued_for_deletion()
+
+
 ## Your name (user, 30 Nov 2026: "after the tutorial, enter your name"): asked for once, when you have none and the
 ## tutorial is behind you, then changed from the profile once every Profile.RENAME_DAYS. The first ask has no way past
 ## it but a name; a change can be cancelled. `then` runs either way.
@@ -278,7 +311,7 @@ func need_up() -> bool:
 
 ## True while one of these modal cards is up (Esc closes it like its main button).
 func modal_up() -> bool:
-	return name_up() or need_up() or (is_instance_valid(welcome_card) and welcome_card.visible) or (is_instance_valid(consent_card) and consent_card.visible)
+	return name_up() or need_up() or leave_up() or (is_instance_valid(welcome_card) and welcome_card.visible) or (is_instance_valid(consent_card) and consent_card.visible)
 
 
 func dismiss() -> void:
@@ -288,6 +321,8 @@ func dismiss() -> void:
 			cancel.pressed.emit()
 	elif need_up():
 		(need_card.find_child("NeedClose", true, false) as Button).pressed.emit()
+	elif leave_up():
+		(leave_card.find_child("LeaveNo", true, false) as Button).pressed.emit()
 	elif is_instance_valid(welcome_card) and welcome_card.visible:
 		(welcome_card.find_child("BackIn", true, false) as Button).pressed.emit()
 	elif is_instance_valid(consent_card) and consent_card.visible:
@@ -307,11 +342,16 @@ func _close(card: Control, then: Callable) -> void:
 		return
 	var tween := m._retarget(card)
 	tween.tween_property(card, "modulate:a", 0.0, 0.14)
-	tween.chain().tween_callback(card.queue_free if card == name_card or card == need_card else card.hide)
+	tween.chain().tween_callback(card.queue_free if card in [name_card, need_card, leave_card] else card.hide)
 	if card == name_card:
 		name_card = null  # built fresh each time; a second press on its way out does nothing
 	elif card == need_card:
 		need_card = null
+	elif card == leave_card:
+		leave_card = null
 	m._unfence()
+	for under: Control in [m._screen, m._acts, m._how_to]:
+		if is_instance_valid(under) and under.visible:
+			m._fence(under)  # the card was over it: the keys stay on it
 	if then.is_valid():
 		then.call()

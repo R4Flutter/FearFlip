@@ -28,7 +28,7 @@ func _init(host: MainMenu) -> void:
 ## Once a visit, before the pages are built: a card owed back, Monday's cards, a new season, and any mission whose week
 ## has opened since it was done.
 func arrive() -> void:
-	RoomCards.settle()
+	RoomCards.settle(Net.code)
 	if RoomCards.on:
 		var was := RoomCards.week
 		RoomCards.refresh(Race.this_week())

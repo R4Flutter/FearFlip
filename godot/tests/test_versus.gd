@@ -22,13 +22,15 @@ func teardown() -> void:
 	RunState.current_floor = 1
 	Versus.host = true
 	Versus.hard = false
+	Versus.host_first = true
 	Versus.reset()
 
 
 func test_messages_cross_the_wire_unchanged_and_small() -> void:
 	for msg: Array in [
 		[Versus.HELLO, Versus.PROTOCOL, "RustyCake"],
-		[Versus.START, 123456, 1, 2, 9.0],
+		[Versus.START, 123456, 1, 2, 9.0, 1],
+		[Versus.ROOM, 1, 0],
 		[Versus.READY, 1],
 		[Versus.POS, 3, 12.5, -4.0, 1.2, 3.3],
 		[Versus.SEEN, 1.0, 2.0, 0.5, 4.0, Versus.KNEEL | Versus.LIGHT],
@@ -52,6 +54,7 @@ func test_untrusted_bytes_are_dropped() -> void:
 		[Versus.POS, 1, NAN, 0.0, 0.0, 0.0],
 		[Versus.HELLO, Versus.PROTOCOL, "x".repeat(Versus.MAX_NAME + 1)],  # a name too long
 		[Versus.START, 123456, 1, 1],  # protocol 1's deal, without the grab
+		[Versus.START, 123456, 1, 1, 9.0],  # protocol 3's, without who runs first
 		{"type": Versus.PING},  # not an Array
 		"PING",
 	]:
@@ -304,14 +307,14 @@ func _rounds(list: Array) -> Array[Dictionary]:
 func test_the_host_deals_the_grab() -> void:
 	Versus.match_seed = 77
 	Versus.round_number = 1
-	assert_eq(Versus.deal(GrabScene.LENGTH), [Versus.START, 77, 0, 1, GrabScene.LENGTH], "the first match: the grab")
+	assert_eq(Versus.deal(GrabScene.LENGTH), [Versus.START, 77, 0, 1, GrabScene.LENGTH, 1], "the first match: the grab")
 	assert_eq(Versus.intro_time, GrabScene.LENGTH, "the host plays it too")
 	Versus.intro_time = 0.0
 	Versus.results.append({"host_ran": true, "result": Versus.Result.ESCAPED, "seconds": 90.0})
-	Versus.take_start([Versus.START, 5, 1, 1, 99.0])
+	Versus.take_start([Versus.START, 5, 1, 1, 99.0, 1])
 	assert_eq(Versus.intro_time, GrabScene.LENGTH, "never longer than the grab")
 	assert_true(Versus.hard and Versus.match_seed == 5 and Versus.results.is_empty(), "a new match: the mode, the seed")
-	Versus.take_start([Versus.START, 5, 1, 2, 0.0])
+	Versus.take_start([Versus.START, 5, 1, 2, 0.0, 1])
 	assert_eq(Versus.intro_time, 0.0, "round 2: none")
 	Versus.reset()
 	assert_eq(Versus.intro_time, 0.0, "a new room deals afresh")

@@ -97,10 +97,12 @@ static func knows(rival: String) -> bool:
 
 
 ## Back on the dashboard, or a new launch: a card spent on a match that never began comes back. True if one did.
-static func settle() -> bool:
-	paid = ""
+## `kept` = the room you came back to (BACK TO ROOM): what paid for it still does, unless its card came back.
+static func settle(kept := "") -> bool:
 	if not owed:
+		paid = paid if paid == kept else ""
 		return false
+	paid = ""
 	owed = false
 	held += 1
 	note = "THE MATCH NEVER BEGAN  ·  ROOM CARD RETURNED"

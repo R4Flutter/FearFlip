@@ -85,7 +85,7 @@ func _month_day(month_day: String) -> String:
 
 
 func _play_daily(practice: bool) -> void:
-	if m._leaving:
+	if m._leaving or m.versus_page.guards(_play_daily.bind(practice)):
 		return
 	RunState.start_daily(practice)
 	m._start()
@@ -93,7 +93,7 @@ func _play_daily(practice: bool) -> void:
 
 ## RACE: this week's Long Night from the start (plans/11).
 func _play_race() -> void:
-	if m._leaving:
+	if m._leaving or m.versus_page.guards(_play_race):
 		return
 	RunState.start_race()
 	m._start()

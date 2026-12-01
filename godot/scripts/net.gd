@@ -22,6 +22,9 @@ const CODE_LENGTH := 5
 const TAKEN := 4004
 const PROBLEMS := {4001: "THAT ROOM IS FULL", 4002: "THE GAME SENT TOO MUCH", 4003: "THE GAME SENT TOO FAST",
 		TAKEN: "THAT CODE IS TAKEN", 4005: "NO ROOM WITH THAT CODE  ·  IT MAY HAVE CLOSED", 4006: "THAT'S YOUR OWN ROOM"}
+const OUT_OF_REACH := "THE VERSUS SERVER IS OUT OF REACH"
+## A room that hasn't opened by now never will (s).
+const CONNECT_LIMIT := 10.0
 ## The relay's {"error": ...} notices, by the close code that follows them.
 const REFUSED := {"full": 4001, "taken": TAKEN, "closed": 4005, "self": 4006}
 
@@ -38,6 +41,7 @@ static var _opened := false
 static var _inbox: Array[Array] = []
 static var _heard_at := 0.0
 static var _sent_at := 0.0
+static var _joined_at := 0.0
 
 
 static func server() -> String:
@@ -120,11 +124,12 @@ static func join(room: String, making := false) -> bool:
 	var url := "%s/room/%s?as=%s&id=%s" % [server(), room, "make" if making else "join", Profile.id.uri_encode()]
 	if _socket.connect_to_url(url) != OK:
 		_socket = null
-		problem = "THE VERSUS SERVER IS OUT OF REACH"
+		problem = OUT_OF_REACH
 		return false
 	code = room
 	problem = ""
 	_heard_at = _now()
+	_joined_at = _now()
 	return true
 
 
@@ -148,10 +153,15 @@ static func send(msg: Array) -> void:
 		_sent_at = _now()
 
 
-## A PING when nothing else went out for Versus.PING_EVERY: the peer knows this game still runs.
-static func keep_alive() -> void:
-	if _now() - _sent_at >= Versus.PING_EVERY:
+## A PING when nothing else went out for `every` s: the peer knows this game still runs.
+static func keep_alive(every := Versus.PING_EVERY) -> void:
+	if _now() - _sent_at >= every:
 		send([Versus.PING])
+
+
+## Still opening, past CONNECT_LIMIT.
+static func _connect_late(state: WebSocketPeer.State) -> bool:
+	return state == WebSocketPeer.STATE_CONNECTING and _now() - _joined_at > CONNECT_LIMIT
 
 
 ## One line for the relay's logs (one a round: the dashboard's numbers).
@@ -189,11 +199,15 @@ static func poll() -> void:
 			if not msg.is_empty():
 				_heard_at = _now()
 				_inbox.append(msg)
+	elif _connect_late(state):
+		_socket.close()
+		_socket = null
+		problem = OUT_OF_REACH
 	elif state == WebSocketPeer.STATE_CLOSED:
 		var why := _socket.get_close_code()
 		taken = taken or why == TAKEN
 		if problem.is_empty():  # else a refusal's notice already said why
-			problem = PROBLEMS.get(why, "THE CONNECTION DROPPED" if _opened else "THE VERSUS SERVER IS OUT OF REACH")
+			problem = PROBLEMS.get(why, "THE CONNECTION DROPPED" if _opened else OUT_OF_REACH)
 		if peer_here:
 			_inbox.append([Versus.PEER_LEFT])
 		peer_here = false
