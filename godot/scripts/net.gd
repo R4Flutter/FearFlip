@@ -61,6 +61,8 @@ static var _asked_local := -1
 static var _socket: WebSocketPeer
 static var _opened := false
 static var _inbox: Array[Array] = []
+## Tests read what's sent here, connected or not (null: off).
+static var tap: Variant = null
 static var _heard_at := 0.0
 static var _sent_at := 0.0
 static var _joined_at := 0.0
@@ -223,6 +225,8 @@ static func tell_match(on: bool) -> void:
 
 
 static func send(msg: Array) -> void:
+	if tap != null and Versus.valid(msg):
+		(tap as Array).append(msg)
 	if connected() and Versus.valid(msg):
 		_socket.put_packet(Versus.encode(msg))
 		_sent_at = _now()

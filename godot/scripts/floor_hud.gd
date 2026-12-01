@@ -118,6 +118,7 @@ func _build_hud() -> void:
 		m.touch_controls.name = "TouchControls"
 		m.touch_controls.open_icon = open_prompt.texture
 		m.touch_controls.runner = not RunState.is_versus() or Versus.i_run()
+		m.touch_controls.devil = not m.touch_controls.runner
 		m.touch_controls.hunt = Hunt.on()
 		m.touch_controls.looked.connect(func(drag: Vector2) -> void:
 			m._apply_look(-drag.x * TouchControls.LOOK_SPEED, -drag.y * TouchControls.LOOK_SPEED))

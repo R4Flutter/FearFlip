@@ -28,7 +28,15 @@ const BUTTONS := {
 	"dodge": [Vector2(-312, -228), 56.0],
 	"burn": [Vector2(-212, -336), 50.0],
 	"pause": [Vector2(52, 52), 34.0],
+	"devil_pounce": [Vector2(-212, -212), 50.0],
+	"devil_floor": [Vector2(-92, -212), 50.0],
+	"devil_wall": [Vector2(-212, -92), 50.0],
+	"devil_behind": [Vector2(-92, -92), 50.0],
+	"devil_strike": [Vector2(-118, -150), 74.0],
+	"devil_fake": [Vector2(-296, -118), 66.0],
 }
+## What VERSUS's Devil may call for its agent: nothing, a strike, or a strike or a fake.
+enum Calls { NONE, STRIKE, BOTH }
 const BUTTON_REACH := 1.2
 ## Text buttons on the menus and pause screens are at least this tall here: a fingertip, not a cursor.
 const TAP_HEIGHT := 56.0
@@ -47,8 +55,23 @@ var can_open := false:
 		if can_open != value:
 			can_open = value
 			queue_redraw()
-## VERSUS's Devil opens no boxes, reads no map and keeps its glare: only the stick, the look and pause.
+## VERSUS's Devil opens no boxes, reads no map and keeps its glare: the stick, the look, pause and its attacks, lit when
+## it can have them (action -> bool), gone while one is on. Its call's two big buttons take their place.
 var runner := true
+var devil := false
+var devil_lit := {}
+## The attack it ordered, still looking for a way in ("": none).
+var devil_order := ""
+var devil_busy := false:
+	set(value):
+		if devil_busy != value:
+			devil_busy = value
+			_drop_hidden()
+var devil_calls := Calls.NONE:
+	set(value):
+		if devil_calls != value:
+			devil_calls = value
+			_drop_hidden()
 ## The Hunt (plans/15): DODGE and BURN (it looks back first if the Devil's behind) show with the Devil near. MAP hides
 ## then, and neither ever sits where MAP was.
 var hunt := false
@@ -223,7 +246,54 @@ func _shows(action: String) -> bool:
 			return (hunt or agents) and near
 		"burn":
 			return hunt and near
+		"devil_pounce", "devil_floor", "devil_wall", "devil_behind":
+			return devil and not devil_busy and devil_calls == Calls.NONE
+		"devil_strike":
+			return devil and devil_calls != Calls.NONE
+		"devil_fake":
+			return devil and devil_calls == Calls.BOTH
 	return true
+
+
+## The Devil's attacks, drawn on `on` (a phone's buttons here, the tiles on a desktop): `s` = half its size.
+static func attack_glyph(on: CanvasItem, action: String, c: Vector2, s: float, color: Color) -> void:
+	var claws := func(foot: Vector2, way: Vector2, across: Vector2) -> void:  # three claws reaching `way`
+		for k in 3:
+			var from := foot + across * (k - 1.0) * 0.5 * s
+			on.draw_line(from, from + (way + across * (k - 1.0) * 0.25) * s, color, 3.0, true)
+	match action:
+		"devil_pounce":  # its horned head
+			on.draw_colored_polygon(PackedVector2Array([c + Vector2(-0.7, -0.35) * s, c + Vector2(0.7, -0.35) * s,
+					c + Vector2(0.45, 0.6) * s, c + Vector2(0.0, 1.15) * s, c + Vector2(-0.45, 0.6) * s]), color)
+			for x: float in [-1.0, 1.0]:
+				on.draw_colored_polygon(PackedVector2Array([c + Vector2(x * 0.3, -0.35) * s, c + Vector2(x * 0.75, -0.35) * s,
+						c + Vector2(x * 1.15, -1.2) * s]), color)
+		"devil_floor":  # claws up out of a hole
+			on.draw_set_transform(c + Vector2(0.0, 0.75) * s, 0.0, Vector2(1.0, 0.35))
+			on.draw_arc(Vector2.ZERO, 1.1 * s, 0.0, TAU, 32, color, 3.0, true)
+			on.draw_set_transform(Vector2.ZERO)
+			claws.call(c + Vector2(0.0, 0.65) * s, Vector2(0.0, -1.5), Vector2.RIGHT)
+		"devil_wall":  # claws out of bricks
+			for y: float in [-1.0, -0.33, 0.33, 1.0]:
+				on.draw_line(c + Vector2(-1.15, y) * s, c + Vector2(-0.15, y) * s, color, 2.5, true)
+			for brick: Vector2 in [Vector2(-1.15, -1.0), Vector2(-0.15, -1.0), Vector2(-0.65, -0.33), Vector2(-1.15, 0.33), Vector2(-0.15, 0.33)]:
+				on.draw_line(c + brick * s, c + (brick + Vector2(0.0, 0.66)) * s, color, 2.5, true)
+			claws.call(c + Vector2(0.05, 0.0) * s, Vector2(1.1, 0.0), Vector2.DOWN)
+		"devil_behind":  # someone, and what's running up behind them
+			on.draw_circle(c + Vector2(0.75, -0.7) * s, 0.28 * s, color)
+			on.draw_line(c + Vector2(0.75, -0.35) * s, c + Vector2(0.75, 0.95) * s, color, 5.0, true)
+			for x: float in [-1.1, -0.45]:
+				on.draw_polyline(PackedVector2Array([c + Vector2(x, -0.6) * s, c + Vector2(x + 0.5, 0.0) * s, c + Vector2(x, 0.6) * s]),
+						color, 4.0, true)
+		"devil_strike":  # three slashes
+			for k: float in [-0.65, 0.0, 0.65]:
+				on.draw_line(c + Vector2(k + 0.4, -1.0) * s, c + Vector2(k - 0.4, 1.0) * s, color, 5.0, true)
+		"devil_fake":  # a mask
+			on.draw_polyline(PackedVector2Array([c + Vector2(-1.1, -0.6) * s, c + Vector2(0.0, -0.35) * s, c + Vector2(1.1, -0.6) * s,
+					c + Vector2(0.9, 0.35) * s, c + Vector2(0.0, 0.95) * s, c + Vector2(-0.9, 0.35) * s, c + Vector2(-1.1, -0.6) * s]),
+					color, 3.0, true)
+			for x: float in [-0.5, 0.5]:
+				on.draw_circle(c + Vector2(x, 0.02) * s, 0.2 * s, color)
 
 
 func _button_center(action: String) -> Vector2:
@@ -259,8 +329,16 @@ func _draw_button(action: String) -> void:
 	var c := _button_center(action)
 	var radius: float = BUTTONS[action][1]
 	draw_circle(c, radius, HELD if _fingers.values().has(action) else FILL)
-	draw_arc(c, radius, 0.0, TAU, 48, HOT if action in ["interact", "dodge", "burn"] else LINE, 2.0, true)
+	var hot: bool = action in ["interact", "dodge", "burn", "devil_strike", "devil_fake"] or devil_lit.get(action, false)
+	draw_arc(c, radius, 0.0, TAU, 48, HOT if hot else LINE, 2.0, true)
 	var s := radius * 0.42  # the glyph's half-size
+	if action == devil_order:
+		draw_arc(c, radius, 0.0, TAU, 48, HOT, 5.0, true)
+		attack_glyph(self, action, c, s, HOT)
+	elif action.begins_with("devil_"):
+		attack_glyph(self, action, c, s, GLYPH if hot else Color(GLYPH, 0.3))
+	if action.begins_with("devil_"):
+		return
 	match action:
 		"interact":
 			if open_icon != null:

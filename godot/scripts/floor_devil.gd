@@ -57,6 +57,8 @@ func _animate_devil(delta: float) -> void:
 		return
 	if m.devil_stun > 0.0:
 		return  # frozen by a Camera Flash, mid-stride
+	if m.agents != null and m.agents.pose_devil(delta):
+		return
 	if m.agents != null and m.agents.holds():
 		m.devil_mesh.position.y = -FloorScene.DEVIL_Y + m.devil_rig.prowl(0.0, delta, Vector3.INF, 0.0)
 		return  # its agent has you: it stands and breathes where it is

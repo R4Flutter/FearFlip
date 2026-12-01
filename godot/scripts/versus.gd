@@ -10,10 +10,10 @@ extends RefCounted
 
 ## The wire: Net sends var_to_bytes([type, ...]) and drops whatever decode() doesn't recognise. 2: START deals the grab.
 ## 3: the Devil's game answers END with CONFIRM (audit MP-02), so a round counts only when both games agree on it.
-## 4 (plans/18): the host's picks (ROOM), who runs first, and the time a round was held.
+## 4 (plans/18): the host's picks (ROOM), who runs first, the Devil's attacks and the time a round was held.
 const PROTOCOL := 4
 ## CARD (Profile) needs no bump: an older game drops it, and the room plays on without the card.
-enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD, CONFIRM, ROOM }
+enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD, CONFIRM, ROOM, ORDER, CALL, ATTACK, FIGHT }
 ## Net's own notices, queued beside the peer's messages.
 const PEER_JOINED := -1
 const PEER_LEFT := -2
@@ -32,13 +32,21 @@ const SHAPES := {
 	SEEN: [TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT, TYPE_INT],  # x, z, yaw, speed, flags
 	HEARD: [TYPE_INT, TYPE_INT, TYPE_INT],  # cell x, cell y, Sound
 	EVENT: [TYPE_INT, TYPE_FLOAT, TYPE_FLOAT],  # Event, a, b
-	END: [TYPE_INT, TYPE_INT, TYPE_FLOAT],  # round, Result, seconds
+	END: [TYPE_INT, TYPE_INT, TYPE_FLOAT, TYPE_FLOAT],  # round, Result, seconds (none of them held), seconds held
 	NEXT: [TYPE_INT],  # round: ready for the next one
 	PING: [],
 	CARD: [TYPE_STRING, TYPE_INT, TYPE_STRING, TYPE_STRING, TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT,
 			TYPE_INT, TYPE_INT, TYPE_INT],  # Profile.CARD_KEYS
 	CONFIRM: [TYPE_INT, TYPE_INT],  # round, 1 = the Devil's game agrees with END, 0 = it disputes it
 	ROOM: [TYPE_INT, TYPE_INT],  # the host's picks before PLAY: hard, the host runs first
+	# The Devil's attacks (versus_attacks.gd): the Devil's game asks (ORDER: round, its next id, which) and calls its
+	# agent's strike or fake (CALL: round, attack, which); the referee's answers with the whole book each time.
+	ORDER: [TYPE_INT, TYPE_INT, TYPE_INT],
+	CALL: [TYPE_INT, TYPE_INT, TYPE_INT],
+	ATTACK: [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_FLOAT, TYPE_FLOAT],
+	# In SEEN's place while one is on: round, attack, its state, the attacker's x, z, facing, the runner's x, z, facing
+	# (the attacker's own when it can't see them), and 1 when it can.
+	FIGHT: [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT, TYPE_FLOAT, TYPE_INT],
 }
 ## The relay closes a socket that sends more (server/versus).
 const MAX_BYTES := 256
@@ -48,7 +56,7 @@ const KNEEL := 1
 const MAP_UP := 2
 const WINDED := 4
 const LIGHT := 8
-enum Sound { STEP, SPRINT, MAP }
+enum Sound { STEP, SPRINT, MAP, WOUND }
 enum Event { WARN, FLIP, BOX, KEY, EXIT, WAKE, LUNGE, STUN, SNAP }
 enum Result { ESCAPED, CAUGHT, TIME, RUNNER_LEFT, DEVIL_LEFT }
 
@@ -285,18 +293,21 @@ static func min_escape_seconds(layout: FloorLayout, top_speed: float, cell_size:
 	return tiles * cell_size / top_speed * ESCAPE_FLOOR
 
 
-## The Devil's game on the referee's END (audit MP-02): true when it fits what this game saw. `clock` = this game's
-## seconds since GO, `keys` = the keys the referee reported taken of `needed`, `exit_seen` = the exit opened here,
+## The Devil's game on the referee's END (audit MP-02): true when it fits what this game saw. `seconds` leaves out the
+## `held` ones (attacks, plans/18), which must fit this game's own count, `held_here`. `clock` = this game's seconds
+## since GO, held ones too, `keys` = the keys the referee reported taken of `needed`, `exit_seen` = the exit opened here,
 ## `time_left` = this game's clock left, `fastest` = min_escape_seconds. A forfeit isn't checked (nobody banks one).
 static func agrees(result: int, seconds: float, clock: float, keys: int, needed: int, exit_seen: bool, time_left: float,
-		fastest: float) -> bool:
+		fastest: float, held := 0.0, held_here := 0.0) -> bool:
 	if result >= Result.RUNNER_LEFT:
 		return true
-	if absf(seconds - clock) > CLOCK_SLACK:
+	if absf(held - held_here) > CLOCK_SLACK:
+		return false  # a hold left out or made up would change the round's time
+	if absf(seconds + held - clock) > CLOCK_SLACK:
 		return false  # a round that ran longer (a later catch) or shorter (a faster escape) than it did here
 	match result:
 		Result.ESCAPED:
-			return exit_seen and keys >= needed and seconds >= fastest
+			return exit_seen and keys >= needed and seconds + held >= fastest  # the runner can move in a fight
 		Result.TIME:
 			return time_left <= CLOCK_SLACK
 	return true  # caught: the runner's own loss, at the time it says

@@ -36,7 +36,11 @@ func test_messages_cross_the_wire_unchanged_and_small() -> void:
 		[Versus.SEEN, 1.0, 2.0, 0.5, 4.0, Versus.KNEEL | Versus.LIGHT],
 		[Versus.HEARD, 7, 9, Versus.Sound.SPRINT],
 		[Versus.EVENT, Versus.Event.FLIP, 1.0, 0.0],
-		[Versus.END, 2, Versus.Result.ESCAPED, 140.5],
+		[Versus.END, 2, Versus.Result.ESCAPED, 140.5, 12.25],
+		[Versus.ORDER, 1, 7, 3],
+		[Versus.CALL, 1, 7, 2],
+		[Versus.ATTACK, 2, 1 << 40, -1, 12, 3, 6, 1, 3, 1, 19.987654, 123.456789],
+		[Versus.FIGHT, 2, 1 << 40, 5, 12.345678, -4.987654, 1.234567, 45.678901, 56.789012, 2.345678, 1],
 		[Versus.PING],
 	]:
 		assert_eq(Versus.decode(Versus.encode(msg)), msg, "type %d" % msg[0])
@@ -267,7 +271,7 @@ func test_the_devils_machine_wears_the_runner_on_a_puppet() -> void:
 	main.versus.runner_track.samples[-1][0] = main.versus._now() - 1.0
 	main.versus._pose_puppet(0.016)
 	assert_false(main.versus.puppet.visible, "unseen a moment: gone")
-	main.versus._take([Versus.END, 1, Versus.Result.ESCAPED, 95.0])
+	main.versus._take([Versus.END, 1, Versus.Result.ESCAPED, 95.0, 0.0])
 	assert_true(main.versus.over)
 	assert_true(Versus.results[0]["host_ran"], "the room's maker ran this round")
 
@@ -386,7 +390,7 @@ func test_a_lying_escape_is_disputed_and_banks_nothing() -> void:
 	var main := _spawn_versus(false)
 	main.versus._take([Versus.GO, 1])
 	main.elapsed = 5.0
-	main.versus._take([Versus.END, 1, Versus.Result.ESCAPED, 5.0])  # five seconds in, no key, no exit
+	main.versus._take([Versus.END, 1, Versus.Result.ESCAPED, 5.0, 0.0])  # five seconds in, no key, no exit
 	assert_true(main.versus.over and main.versus.disputed, "disputed")
 	assert_true(Versus.results[-1]["disputed"])
 	assert_eq(MetaState.stat("vs_rounds"), 1, "a round played (Weekly counts it)")

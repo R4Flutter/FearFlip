@@ -112,6 +112,8 @@ var line: Callable
 ## The Hunt, with its beam, nerve and Fear Flip; null for the Devil's Agents, which have none of them.
 var moves: FloorMoves
 var hud: Control
+## VERSUS: time never slows, since both games share the round's clock.
+var real_time := false
 var trauma := 0.0
 var _shadow: MeshInstance3D
 var _shadow_mat: ShaderMaterial
@@ -271,7 +273,20 @@ static func _print_texture() -> ImageTexture:
 	return _print_art
 
 
+## The attacker is `who` from now: its shadow and its growl.
+func follow(who: Node3D) -> void:
+	if body != who:
+		body = who
+		_growl.reparent(who, false)
+
+
 # --- What happened ------------------------------------------------------------
+
+## VERSUS: the Devil sent something. It's heard all round, so it says nothing about where from.
+func sent() -> void:
+	_play("coil", _cue)
+	m.caption("IT SENT SOMETHING")
+
 
 ## Real or fake: the same picture and the same growl, until split().
 func coil(behind: bool) -> void:
@@ -378,7 +393,7 @@ func _flash(color: Color) -> void:
 
 ## A freeze, then (a perfect dodge) a slow beat, in real time. Only the newest one may let time go again.
 func hit_stop(what: String, slow := false) -> void:
-	if Settings.reduce_motion:
+	if Settings.reduce_motion or real_time:
 		return
 	_stop_id += 1
 	var mine := _stop_id

@@ -1215,7 +1215,7 @@ func _lose_game(cause: String = "devil") -> void:
 	_show_message("")
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if versus != null:
-		versus.round_over(Versus.Result.CAUGHT if cause == "devil" else Versus.Result.TIME)
+		versus.round_over(Versus.Result.CAUGHT if cause in ["devil", "agent"] else Versus.Result.TIME)
 		return  # no death screen, revive or bank: VersusMatch shows the round
 	_count("deaths")
 	_count("deaths_" + cause)

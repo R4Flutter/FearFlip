@@ -7,14 +7,18 @@ extends Node
 ## shows the rest from those reports: the runner's body on a puppet, what it hears as 3D sound and a ripple through the
 ## walls, the flips, the lids, the keys and the clock. Then both show the round, and after round 2 the match.
 
+const FloorVersusAttacks := preload("res://scripts/floor_versus_attacks.gd")
+const AttackHud := preload("res://scripts/versus_attack_hud.gd")
+
 ## A heard sound's ripple: how long it lasts, its radius from and to (m), its colour. Louder sounds read louder
-## (user, 24 Nov 2026: "sprinting makes more sound"): per Versus.Sound (STEP, SPRINT, MAP), the ripple spreads this many
+## (user, 24 Nov 2026: "sprinting makes more sound"): per Versus.Sound (STEP, SPRINT, MAP, WOUND), the ripple spreads this many
 ## times as wide and the sound plays this many dB up.
 const RIPPLE_TIME := 1.0
 const RIPPLE_SIZE := Vector2(0.3, 1.8)
 const RIPPLE_COLOR := Color(1.0, 0.25, 0.2, 0.85)
-const RIPPLE_WIDE: Array[float] = [1.0, 2.0, 1.5]
-const HEARD_DB: Array[float] = [0.0, 6.0, 2.0]
+const RIPPLE_WIDE: Array[float] = [1.0, 2.0, 1.5, 2.5]
+const HEARD_DB: Array[float] = [0.0, 6.0, 2.0, 4.0]
+const WOUND_SOUND := "res://assets/audio/sfx_neck_grab.mp3"
 ## Heard is heard: a sound it hears plays loud enough from wherever it came.
 const HEARD_UNIT := 8.0
 ## The runner's puppet goes out of sight this long after the last SEEN.
@@ -40,6 +44,11 @@ var runner := true
 var started := false
 var over := false
 var peer_gone := false
+## Seconds this round was held (an attack on): they count for nobody's time (plans/18).
+var held := 0.0
+## The Devil's attacks: the referee's, which runs them, or the Devil's player's controls. Null on the other machine.
+var attacks: FloorVersusAttacks
+var attack_hud: AttackHud
 ## This game stood still long enough for the other one to call it gone (a hidden browser tab stops the game loop).
 var away := false
 ## Referee: the other player's Devil, and how many times the referee moved it (a POS sent before the last snap is
@@ -85,8 +94,15 @@ func begin(game: Node3D) -> void:
 	runner = Versus.i_run()
 	_frame_at = Versus.dealt_at  # a floor loading past the limit stood still too (a tab hidden as it loads)
 	main.game_state = "waiting"
-	if not runner:
+	if runner:
+		attacks = FloorVersusAttacks.new(main)
+		attacks.versus = self
+		main.agents = attacks
+		attacks.begin()
+	else:
 		_become_devil()
+		attack_hud = AttackHud.new()
+		attack_hud.build(main, self)
 	Net.send([Versus.READY, Versus.round_number])
 	main._show_message("%s\nWAITING FOR %s" % [main._floor_title(), Versus.peer()])
 	_build_waiting()
@@ -197,9 +213,21 @@ func _take(msg: Array) -> void:
 		Versus.EVENT:
 			if not runner and not over:
 				_event(msg[1], msg[2], msg[3])
+		Versus.ORDER:
+			if runner:
+				attacks.take_order(msg[1], msg[2], msg[3])
+		Versus.CALL:
+			if runner:
+				attacks.take_call(msg[1], msg[2], msg[3])
+		Versus.ATTACK:
+			if not runner and started and not over:
+				attack_hud.take(msg)
+		Versus.FIGHT:
+			if not runner and started and not over:
+				attack_hud.fight(msg)
 		Versus.END:
 			if not runner and not over and msg[1] == Versus.round_number:
-				_end(msg[2], msg[3])
+				_end(msg[2], msg[3], msg[4])
 		Versus.CONFIRM:
 			if runner and _awaiting_confirm and msg[1] == Versus.round_number:
 				_settle(msg[2] == 0)
@@ -268,6 +296,8 @@ func report(kind: int, a := 0.0, b := 0.0) -> void:
 
 ## A footstep or the map opening at your cell: sent if the Devil would hear it (path tiles, main.gd::_hears).
 func heard(kind: int, radius: int) -> void:
+	if attacks != null and attacks.fighting():
+		return  # it hears through its attack's ears: FIGHT says what it sees
 	if runner and started and not over and remote_devil and main._hears(main.player_cell, radius):
 		Net.send([Versus.HEARD, main.player_cell.x, main.player_cell.y, kind])
 
@@ -283,8 +313,12 @@ func snapped() -> void:
 	report(Versus.Event.SNAP, at.x, at.z)
 
 
-## Where you are, only while the Devil could see you (Versus.runner_visible): otherwise it has nothing to read.
+## Where you are, only while the Devil could see you (Versus.runner_visible): otherwise it has nothing to read. In an
+## attack it's what the attacker sees instead (FIGHT).
 func _send_seen() -> void:
+	if remote_devil and attacks != null and attacks.fighting():
+		Net.send(attacks.fight_message())
+		return
 	if not remote_devil or not Versus.runner_visible(main.layout, main.world, main.devil_cell, main.player_cell, main._devil_distance()):
 		return
 	var body: CharacterBody3D = main.player
@@ -306,7 +340,7 @@ func round_over(result: int) -> void:
 	if over:
 		return
 	over = true
-	var seconds := snappedf(main.elapsed, 0.1)
+	var seconds := snappedf(main.elapsed - held, 0.1)
 	_record(result, seconds)
 	if peer_gone:
 		_skip()  # the AI played the Devil: it counts for nobody (plans/18 B16)
@@ -314,7 +348,7 @@ func round_over(result: int) -> void:
 		_bank(false)  # a forfeit
 	else:
 		_awaiting_confirm = true  # banked on the Devil's CONFIRM (_settle), or as the round page comes
-		Net.send([Versus.END, Versus.round_number, result, seconds])
+		Net.send([Versus.END, Versus.round_number, result, seconds, held])
 		Net.log_line({"result": RESULT_NAMES[result], "seconds": seconds, "mode": "hard" if Versus.hard else "easy",
 				"round": Versus.round_number})
 	get_tree().create_timer(main.FLOOR_CLEAR_TIME).timeout.connect(_show_round)
@@ -326,7 +360,7 @@ func round_over(result: int) -> void:
 func lets_move() -> bool:
 	if main.pause_menu.visible:
 		return false
-	return runner or (awake and stun_left <= 0.0)
+	return runner or (awake and stun_left <= 0.0 and not attack_hud.active())
 
 
 ## Your speed on your legs: the Devil is slower in WAKE and faster enraged; the runner as ever.
@@ -344,13 +378,22 @@ func steer(velocity: Vector3) -> Vector3:
 
 func _devil_frame(delta: float, due: bool) -> void:
 	main.elapsed += delta
-	main.time_left = maxf(main.time_left - delta, 0.0)
+	attack_hud.tick(delta)
+	if attack_hud.active():
+		held += delta
+	else:
+		main.time_left = maxf(main.time_left - delta, 0.0)
 	stun_left = maxf(stun_left - delta, 0.0)
 	lunge_left = maxf(lunge_left - delta, 0.0)
 	if main.warning_label.visible:
 		main.flip.next_forced_in = maxf(main.flip.next_forced_in - delta, 0.0)
 	main._strobe_lights(main.warning_label.visible)
 	var body: CharacterBody3D = main.player
+	if attack_hud.active() and attack_hud.kind == AttackHud.Attacks.Kind.POUNCE:
+		var leap := attack_hud.track.sample(_now())
+		if not leap.is_empty():  # the referee moves it until it lands, then snaps it there
+			body.global_position = Vector3(leap[0].x, body.global_position.y, leap[0].z)
+			body.velocity = Vector3.ZERO
 	main.devil.global_position = Vector3(body.global_position.x, main.DEVIL_Y, body.global_position.z)  # its roar is yours
 	if not awake:
 		main._show_message("IT SLEEPS  ·  %d\nLISTEN" % ceili(maxf(Versus.HEAD_START - main.elapsed, 0.0)))
@@ -392,7 +435,11 @@ func _hear(cell: Vector2i, kind: int) -> void:
 		return
 	var at: Vector3 = main.cell_to_world(cell)
 	var sound := AudioStreamPlayer3D.new()
-	sound.stream = load(PaperMap.OPEN_SOUND) if kind == Versus.Sound.MAP else _steps
+	sound.stream = _steps
+	if kind == Versus.Sound.MAP:
+		sound.stream = load(PaperMap.OPEN_SOUND)
+	elif kind == Versus.Sound.WOUND:
+		sound.stream = load(WOUND_SOUND)
 	sound.bus = Settings.SFX_BUS
 	sound.unit_size = HEARD_UNIT
 	sound.volume_db = HEARD_DB[clampi(kind, 0, HEARD_DB.size() - 1)]
@@ -474,16 +521,19 @@ func _event(kind: int, a: float, b: float) -> void:
 			var body: CharacterBody3D = main.player
 			body.global_position = Vector3(a, body.global_position.y, b)
 			body.velocity = Vector3.ZERO
-			main._flash_message("THE FLIP THREW YOU BACK")
+			if not attack_hud.active():  # its own pounce landing needs no words
+				main._flash_message("THE FLIP THREW YOU BACK")
 
 
 ## The referee's END (or this side's own forfeit): the round is over on this side too. A played round is checked
 ## against what this game saw first (Versus.agrees, audit MP-02) and the referee hears the verdict (CONFIRM).
-func _end(result: int, seconds: float) -> void:
+func _end(result: int, seconds: float, its_held := 0.0) -> void:
 	over = true
+	if attack_hud != null:
+		attack_hud.stop()
 	_record(result, seconds)
 	var agreed := Versus.agrees(result, seconds, main.elapsed, main.sigils_collected, main.layout.sigils.size(),
-			main.exit_open, main.time_left, Versus.min_escape_seconds(main.layout, _runner_top, main.CELL_SIZE))
+			main.exit_open, main.time_left, Versus.min_escape_seconds(main.layout, _runner_top, main.CELL_SIZE), its_held, held)
 	if result < Versus.Result.RUNNER_LEFT and not peer_gone:
 		Net.send([Versus.CONFIRM, Versus.round_number, int(agreed)])
 	_bank(not agreed)
@@ -547,9 +597,10 @@ func _peer_left(keep := false) -> void:
 		_paint_status()
 	elif runner:
 		remote_devil = false
+		attacks.devil_gone()
 		main._flash_message("YOUR DEVIL FLED  ·  THE MAZE HUNTS YOU NOW")
 	else:
-		_end(Versus.Result.RUNNER_LEFT, snappedf(main.elapsed, 0.1))
+		_end(Versus.Result.RUNNER_LEFT, snappedf(main.elapsed - held, 0.1))
 
 
 ## How long the other player may go quiet: seconds in a round, longer while a floor loads or a page shows.
@@ -570,7 +621,7 @@ func _stood_still() -> bool:
 	peer_gone = true
 	Net.leave()
 	if started and not over:
-		_end(Versus.Result.RUNNER_LEFT if runner else Versus.Result.DEVIL_LEFT, snappedf(main.elapsed, 0.1))
+		_end(Versus.Result.RUNNER_LEFT if runner else Versus.Result.DEVIL_LEFT, snappedf(main.elapsed - held, 0.1))
 		return true
 	_next_button = null  # a page already up goes, NEXT with it: the match is over
 	if _page != null:

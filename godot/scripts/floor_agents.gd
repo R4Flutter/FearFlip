@@ -2,14 +2,16 @@ extends RefCounted
 ## The Devil's Agents on the floor, for FloorScene (main.gd): one climbs out of the floor or a wall ahead of you, or
 ## runs up behind you, and you dodge it. User, 1 Dec 2026: the Devil must not chase during the fight; an agent's second
 ## hit is the end, the Devil's first still is. AgentRules says when and where, Moves runs the fight's clock and judges
-## the dodge, AgentBody is its body and MovesFx its warnings. Campaign only: every other mode builds none of this, so
-## their rules, boards and seeds can't move. Preload it (no class_name).
+## the dodge, AgentBody is its body and MovesFx its warnings. Campaign only, where agents come by themselves; in VERSUS
+## the Devil's player sends them (FloorVersusAttacks, which changes only what "VERSUS's hooks" holds). Every other mode
+## builds none of this, so their rules, boards and seeds can't move. Preload it (no class_name).
 
 const Rules := preload("res://scripts/agent_rules.gd")
 const Body := preload("res://scripts/agent_body.gd")
 
-## Coming out, the fight itself (coil, charge, reel, and the beat after a fake), digging itself away.
-enum Beat { NONE, EMERGE, FIGHT, LEAVE }
+## Coming out, waiting for its player's word (VERSUS), the fight itself (coil, charge, reel, and the beat after a fake),
+## digging itself away.
+enum Beat { NONE, EMERGE, CALL, FIGHT, LEAVE }
 
 ## How fast it comes at you (m/s): warning you, and then for real. A jump's speed only stretches a long one.
 const CREEP := {Rules.From.FLOOR: 0.9, Rules.From.WALL: 0.6, Rules.From.BEHIND: 4.2}
@@ -115,9 +117,9 @@ func _init(host: FloorScene) -> void:
 
 ## Once the floor is built.
 func begin() -> void:
-	rules.level = Rules.LEVELS[m.rule.act - 1]
+	rules.level = _level()
 	rules.touch = TouchControls.active()
-	plan = Rules.plan(m.seed_value, m.rule.act, m.rule.floor_in_act, m.rule.is_sanctuary)
+	plan = _planned()
 	_blocked = {m.layout.spawn: true, m.layout.exit: true}
 	for cells: Array in [m.layout.boxes, m.circles.cells, m.traps.cells, m.bonus_chests.keys()]:
 		for cell: Vector2i in cells:
@@ -168,6 +170,50 @@ func _build_hole() -> void:
 	m.add_child(_hole)
 
 
+# --- VERSUS's hooks (FloorVersusAttacks overrides them) -----------------------
+
+func _level() -> int:
+	return Rules.LEVELS[m.rule.act - 1]
+
+
+## Who comes by themselves on this floor.
+func _planned() -> Array[Rules.From]:
+	return Rules.plan(m.seed_value, m.rule.act, m.rule.floor_in_act, m.rule.is_sanctuary)
+
+
+## It's out, or its fake is over: the attack.
+func _ready_to_strike() -> void:
+	_square_up()
+
+
+func _tick_call(_delta: float) -> void:
+	pass
+
+
+func _wants_fake() -> bool:
+	return m.rule.act >= Rules.FAKES_FROM_ACT and not rules.last_fake and Rules.fakes(m.seed_value, met, rules.level)
+
+
+## Its warning comes from behind you.
+func _unseen() -> bool:
+	return from == Rules.From.BEHIND
+
+
+## Seconds everything else still waits once it has gone.
+func _rest() -> float:
+	return AFTER
+
+
+## Whose attack it is.
+func _foe() -> Node3D:
+	return body
+
+
+## The Devil's body is this fight's to move, and it did.
+func pose_devil(_delta: float) -> bool:
+	return false
+
+
 # --- What the rest of the floor asks ------------------------------------------
 
 ## One is here: no map, no boxes, and the dodge works (only then: it's no answer to the Devil).
@@ -198,9 +244,13 @@ func _count_steps() -> void:
 
 ## Never unfair: not near or during anything of the Devil's, the map, a box, a circle or Flipping Time.
 func may_start() -> bool:
+	return calm_moment() and (not m.devil_active or m._devil_distance() >= Rules.DEVIL_TILES)
+
+
+## The same, however near the Devil is.
+func calm_moment() -> bool:
 	return not holds() and m.game_state == "playing" and m.lunge_left <= 0.0 and m.catch_grace <= 0.0 \
 			and m.devil_stun <= 0.0 and not m.devil_spawning and m.thin_wall == DevilBrain.NOWHERE \
-			and (not m.devil_active or m._devil_distance() >= Rules.DEVIL_TILES) \
 			and not m.flip.warning_active and not m.flip.forced_active and not m.circles.protects(m.player_cell) \
 			and m.opening_box < 0 and m.kneel_w <= 0.0 and not m.paper_map.is_up() \
 			and (m.map_closed_at < 0.0 or m.elapsed - m.map_closed_at >= Moves.MAP_GRACE)
@@ -355,11 +405,10 @@ func _square_up() -> void:
 	_struck = false
 	_lane = 0.0
 	_from_at = body.position
-	var is_fake: bool = m.rule.act >= Rules.FAKES_FROM_ACT and not rules.last_fake \
-			and Rules.fakes(m.seed_value, met, rules.level)
+	var is_fake := _wants_fake()
 	rules.start(Moves.Kind.RUSH if from == Rules.From.BEHIND else Moves.Kind.DUEL, maxf(_along(m.player.global_position), 0.0),
 			is_fake, CHARGE[from], Body.WIND_UP[Body.STRIKE[from]])
-	fx.coil(from == Rules.From.BEHIND)
+	fx.coil(_unseen())
 
 
 ## Each frame, before the Devil's own tick.
@@ -385,16 +434,23 @@ func tick(delta: float) -> void:
 			_t += delta
 			body.transform = _base * Body.emerge(from, _t)
 			if _t >= Body.EMERGE_TIME:
-				_square_up()
+				_ready_to_strike()
+		Beat.CALL:
+			_tick_call(delta)
+			_pose(delta)
 		Beat.FIGHT:
 			if rules.phase == Moves.Phase.NONE and rules.gap_left <= 0.0:
-				_square_up()  # its fake is over: now the real one
+				_ready_to_strike()  # its fake is over: now the real one
 			_pose(delta)
 		Beat.LEAVE:
 			_t += delta
 			body.transform = _base * Body.emerge(Rules.From.FLOOR, Body.EMERGE_TIME - _t)
 			if _t >= Body.EMERGE_TIME:
 				_gone()
+	_show(delta)
+
+
+func _show(delta: float) -> void:
 	_tick_hole(delta)
 	_light.light_energy = move_toward(_light.light_energy, GLOW if fighting() else 0.0, GLOW * 3.0 * delta)
 	fx.hud.fighting = fighting()
@@ -440,17 +496,22 @@ func _on_event(event: StringName, was: Moves.Phase) -> void:
 
 ## It missed: past you, into the wall in a dead end, and reeling, so the way it came from is clear.
 func _dodged(perfect: bool) -> void:
-	_hit_at = body.position
+	_carry_past(body.position)
+	body.reel()
+	fx.dodged(perfect)
+	m._count("agent_dodges")
+	_log("perfect" if perfect else "dodged")
+
+
+## Where it ends up, from `at`.
+func _carry_past(at: Vector3) -> void:
+	_hit_at = at
 	var beside := _lane_cell()
 	var cell := Moves.overshoot(m.layout, m.world, beside, _step)
 	_land = m.cell_to_world(cell)
 	if cell == beside:
 		_land += _axis * FloorMoves.WALL_STOP
 		m._slam_wall(cell + _step, cell)
-	body.reel()
-	fx.dodged(perfect)
-	m._count("agent_dodges")
-	_log("perfect" if perfect else "dodged")
 
 
 func _hit() -> void:
@@ -494,7 +555,7 @@ func _gone() -> void:
 	_hide()
 	if not _lost:
 		met += 1
-	after = AFTER
+	after = _rest()
 	_free_at = _steps + Rules.MIN_GAP
 	_plan_next()
 
@@ -555,13 +616,18 @@ func _pose_charge(delta: float) -> void:
 	var go := 1.0 - pow(1.0 - p, 1.5)  # it slows into its swipe, so the feet don't skate
 	if move == &"jump":
 		go = clampf(1.0 - rules.contact_in() / Body.JUMP_AIR, 0.0, 1.0)  # its crouch stays put; the leap covers it all
+	_track_lane(delta)
+	body.position = _from_at + _axis * maxf(_along(m.player.global_position) - Body.REACH[move], 0.0) * go + _side * _lane * p
+
+
+## How far across the lane it comes.
+func _track_lane(delta: float) -> void:
 	var want := 0.0
 	if is_nan(rules.dodged_at):  # it follows you until a dodge after the lock leaves its line behind
 		want = clampf((m.player.global_position - m.cell_to_world(m.player_cell)).dot(_side), -FloorMoves.LANE_MAX, FloorMoves.LANE_MAX)
 	else:  # and then it's carried wide, past your shoulder
 		want = -FloorMoves.LANE_MAX * signf(_slide.dot(_side))
 	_lane = lerpf(_lane, want, 1.0 - exp(-FloorMoves.TILT_RATE * delta))
-	body.position = _from_at + _axis * maxf(_along(m.player.global_position) - Body.REACH[move], 0.0) * go + _side * _lane * p
 
 
 func _tick_hole(delta: float) -> void:
@@ -591,9 +657,9 @@ func press_dodge() -> void:
 func steer(velocity: Vector3, delta: float) -> Vector3:
 	if beat == Beat.EMERGE:
 		velocity = _stop_at(_base.origin, velocity)
-	elif beat == Beat.FIGHT and rules.phase in [Moves.Phase.NONE, Moves.Phase.COIL]:
-		velocity = _stop_at(body.position, velocity)
-	if holds() and m.devil_active:
+	elif beat == Beat.CALL or (beat == Beat.FIGHT and rules.phase in [Moves.Phase.NONE, Moves.Phase.COIL]):
+		velocity = _stop_at(_foe().position, velocity)
+	if holds() and m.devil_active and _foe() != m.devil:
 		velocity = _stop_at(m.devil.position, velocity)
 	if _slide_left <= 0.0:
 		return velocity
