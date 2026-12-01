@@ -17,6 +17,11 @@ enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CA
 ## Net's own notices, queued beside the peer's messages.
 const PEER_JOINED := -1
 const PEER_LEFT := -2
+## A dropped connection, theirs (the relay holds their seat) or this game's own, and it coming back (Net; plans/18).
+const PEER_AWAY := -3
+const PEER_BACK := -4
+const LINK_LOST := -5
+const LINK_BACK := -6
 ## Each message's fields after its type, checked on arrival.
 const SHAPES := {
 	HELLO: [TYPE_INT, TYPE_STRING],  # protocol, name

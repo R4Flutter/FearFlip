@@ -154,7 +154,8 @@ func _process(delta: float) -> void:
 		_take(msg)
 	if _leaving:
 		return
-	Net.keep_alive()
+	if not peer_gone:
+		Net.keep_alive()
 	if not started and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE  # for LEAVE, until the round starts
 	if not peer_gone and (not Net.connected() or Net.silent_for() > _silence_limit()):
@@ -175,7 +176,7 @@ func _process(delta: float) -> void:
 func _take(msg: Array) -> void:
 	match msg[0]:
 		Versus.PEER_LEFT:
-			_peer_left()
+			_peer_left(Versus.host and Net.seated() and Net.connected())
 		Versus.READY:
 			if runner and not _going and msg[1] == Versus.round_number:
 				Net.send([Versus.GO, Versus.round_number])
@@ -533,12 +534,13 @@ func _bank(dispute: bool) -> void:
 
 
 ## The other player is gone (the relay said so, or they went silent: a closed or hidden tab). The referee plays on
-## against the AI; the Devil wins a round its runner fled.
-func _peer_left() -> void:
+## against the AI; the Devil wins a round its runner fled. `keep` = the relay said the guest left: the host's room stays.
+func _peer_left(keep := false) -> void:
 	if peer_gone:
 		return
 	peer_gone = true
-	Net.leave()  # the relay tells the other game, so a tab hidden past the limit comes back to a match that's over
+	if not keep:
+		Net.leave()  # the relay tells the other game, so a tab hidden past the limit comes back to a match that's over
 	if over or not started:
 		if _page == null:
 			_show_round()
@@ -740,6 +742,7 @@ func _maybe_next() -> void:
 		Versus.round_number = 1
 		Versus.results.clear()
 	Net.send(Versus.deal(0.0))  # the grab opened the room's first match only
+	Net.tell_match(true)
 	_begin_next()
 
 

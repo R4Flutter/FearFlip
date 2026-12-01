@@ -18,10 +18,40 @@ export const REFUSALS = {
 	taken: { error: 'taken', code: 4004 },
 	closed: { error: 'closed', code: 4005 },
 	self: { error: 'self', code: 4006 },
+	seat: { error: 'seat', code: 4010 },
 };
 
-export function refusal(ids, as, id) {
-	if (ids.length >= PLAYERS) return REFUSALS.full;
+// Why the room closed a connection that was in it: the host closed the room, the host's connection was lost, nothing
+// happened for too long, or the same player's new connection (or the next player) took its seat.
+export const CLOSED = {
+	host: { code: 4007, reason: 'host closed' },
+	lost: { code: 4008, reason: 'host lost' },
+	idle: { code: 4009, reason: 'idle' },
+	replaced: { code: 4011, reason: 'replaced' },
+};
+
+// plans/18's deadlines. A dropped player's seat waits for them: longer for a host who is alone (on a phone, sending the
+// code from another app can drop the game's connection, and nobody is kept waiting), shorter in a match.
+export const HOLD_MS = 20_000;
+export const HOLD_ALONE_MS = 120_000;
+export const HOLD_MATCH_MS = 10_000;
+// A room ends when nothing happens: one player waiting, two who never press PLAY, or a match that never ends.
+export const ALONE_MS = 15 * 60_000;
+export const TOGETHER_MS = 10 * 60_000;
+export const MATCH_MS = 60 * 60_000;
+// A connection that came to take a seat back must show its token this soon, and only so many may wait at once.
+export const PENDING_MS = 5_000;
+export const MAX_PENDING = 4;
+// A game in a room sends the text "ping" every 10 s (Net.PING_TEXT); one that has and then goes quiet this long is gone.
+const STALE_MS = 30_000;
+
+// Whether a connection's last ping (`at`, null for a game that never sent one) was too long ago.
+export function staleSince(at, now) {
+	return at != null && now - at.getTime() > STALE_MS;
+}
+
+export function refusal(ids, as, id, playing = false) {
+	if (ids.length >= PLAYERS || (playing && ids.length > 0)) return REFUSALS.full;
 	if (id && ids.includes(id)) return REFUSALS.self;
 	if (as === 'make' && ids.length > 0) return REFUSALS.taken;
 	if (as === 'join' && ids.length === 0) return REFUSALS.closed;

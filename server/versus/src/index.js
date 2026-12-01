@@ -1,16 +1,22 @@
 import { DurableObject } from 'cloudflare:workers';
 import { nameAllowed } from './names.js';
-import { ID, INVITE_MS, MAX_BODY, MAX_FOUND, ONLINE_MS, REPORTS_TO_HIDE, cleanAbout, cleanCard, cleanHere, cleanInvite, hash, query } from './players.js';
-import { CODE, MAX_BYTES, MAX_PER_SECOND, originAllowed, refusal } from './rules.js';
+import {
+	ID, INVITE_MS, MAX_BODY, MAX_FOUND, ONLINE_MS, REPORTS_TO_HIDE, cleanAbout, cleanCard, cleanHere, cleanInvite, cleanUninvite, hash, query,
+} from './players.js';
+import {
+	ALONE_MS, CLOSED, CODE, HOLD_ALONE_MS, HOLD_MATCH_MS, HOLD_MS, MATCH_MS, MAX_BYTES, MAX_PENDING, MAX_PER_SECOND, PENDING_MS, PLAYERS,
+	REFUSALS, TOGETHER_MS, originAllowed, refusal, staleSince,
+} from './rules.js';
 
-// VERSUS's relay (plans/12). Two players open /room/<CODE>?as=make|join&id=<FearFlip ID>; whatever one sends as binary
-// (the game's own messages) goes to the other. Text frames belong to the room: it tells players {"peer":"joined"|"left"}
-// and why one can't come in ({"error":"full"|"taken"|"closed"|"self"}, rules.js refusal), and a player's {"log":{...}}
-// goes to the logs, never on. The runner's game is the referee, so the room only checks
+// VERSUS's relay (plans/12, seats in plans/18). Two players open /room/<CODE>?as=make|join&id=<FearFlip ID>&seats=1;
+// whatever one sends as binary (the game's own messages) goes to the other. Text frames belong to the room: it tells
+// players their own seat ({"seat": token, "n": number}), {"peer":"joined"|"left"|"away"|"back", "n"} and why one can't
+// come in ({"error":"full"|"taken"|"closed"|"self"|"seat"}, rules.js refusal), and a player's {"log":{...}} goes to the
+// logs, never on. A game without seats=1 (an older one) hears only joined and left, with no number. The runner's game is the referee, so the room only checks
 // who comes in, how big and how fast (rules.js). Beside the rooms, the player directory: POST /player puts a
 // player's card up, GET /players?q= finds cards by the start of a name or by FearFlip ID (Directory), and the friends
 // drawer's two: POST /here (you're on the dashboard: your friends' cards with how long ago each was, and the invites
-// waiting for you) and POST /invite (a friend, to your VERSUS room). Moderation (audit H-05): a name on names.js's
+// waiting for you) and POST /invite (a friend, to your VERSUS room), taken back by POST /uninvite. Moderation (audit H-05): a name on names.js's
 // lists is refused, POST /block stops a player's invites and adds reaching you, POST /report hides a card from
 // everyone once REPORTS_TO_HIDE players reported it, and GET /reports + POST /review (only with env.REVIEW_KEY, a
 // secret: `npx wrangler secret put REVIEW_KEY`) let you look and clear or ban.
@@ -29,7 +35,7 @@ export default {
 	},
 };
 
-const DIRECTORY_ROUTES = ['/player', '/players', '/here', '/invite', '/block', '/report', '/reports', '/review'];
+const DIRECTORY_ROUTES = ['/player', '/players', '/here', '/invite', '/uninvite', '/block', '/report', '/reports', '/review'];
 // The review key must be at least this long to count (a short one would be guessable).
 const MIN_REVIEW_KEY = 16;
 
@@ -72,6 +78,12 @@ async function players(request, env, url) {
 		if (!invite) return reply({ error: 'bad invite' }, 400);
 		const refused = await directory.invite(invite.id, await hash(invite.secret), invite.to, invite.room);
 		return refused ? reply({ error: refused }, refused === 'no player' ? 404 : 403) : reply({ ok: true });
+	}
+	if (url.pathname === '/uninvite') {
+		const back = cleanUninvite(body);
+		if (!back) return reply({ error: 'bad uninvite' }, 400);
+		const refused = await directory.uninvite(back.id, await hash(back.secret), back.room);
+		return refused ? reply({ error: refused }, 403) : reply({ ok: true });
 	}
 	if (url.pathname === '/block' || url.pathname === '/report') {
 		const about = cleanAbout(body);
@@ -182,6 +194,14 @@ export class Directory extends DurableObject {
 		return '';
 	}
 
+	// `id` takes back its invites to `room`, whoever they went to. '' when done, else 'not yours'.
+	uninvite(id, owner, room) {
+		const refused = this.owns(id, owner);
+		if (refused) return refused;
+		this.ctx.storage.sql.exec('DELETE FROM invites WHERE from_id = ? AND room = ?', id, room);
+		return '';
+	}
+
 	// Puts a card up (or over its last one): false when `owner` (the secret's hash) isn't the one that holds `id`.
 	publish(id, owner, name, card) {
 		const sql = this.ctx.storage.sql;
@@ -253,72 +273,315 @@ export class Directory extends DurableObject {
 	}
 }
 
+// A room of two seats. A game that asks for it (seats=1) gets a secret token with its seat; when its connection drops
+// without a goodbye the seat is held, and a connection that shows the token (as=back, then {"seat": token} as its first
+// message, never in the address) takes it back. Nobody else can: a FearFlip ID is public, so it proves nothing. The host
+// (as=make) leaving closes the room. Each seat has a number no other seat in the room ever had, and notices carry it, so
+// a late one is never about the next player.
+//
+// The seats and deadlines live in storage, since a sleeping room keeps no memory; `cache` spares a read per message. A
+// connection's id is its tag (to find its socket) and in its attachment (a closed socket may have no tags). One alarm runs the soonest deadline. Pings are answered
+// without waking the room.
 export class Room extends DurableObject {
-	async fetch(request) {
-		const url = new URL(request.url);
-		const id = url.searchParams.get('id') ?? '';
-		const player = ID.test(id) ? id : '';
-		const [client, socket] = Object.values(new WebSocketPair());
-		const here = this.others(null);
-		const refused = refusal(here.map((ws) => ws.deserializeAttachment()?.id ?? ''), url.searchParams.get('as'), player);
-		if (refused) {
-			socket.accept();
-			socket.send(JSON.stringify({ error: refused.error }));
-			socket.close(refused.code, refused.error);
-			return new Response(null, { status: 101, webSocket: client });
-		}
-		// Hibernation: a room waiting for a friend costs nothing.
-		this.ctx.acceptWebSocket(socket);
-		socket.serializeAttachment({ second: 0, count: 0, id: player });
-		if (here.length === 1) {
-			for (const ws of [here[0], socket]) ws.send(JSON.stringify({ peer: 'joined' }));
-		}
-		return new Response(null, { status: 101, webSocket: client });
+	constructor(ctx, env) {
+		super(ctx, env);
+		this.cache = null;
+		ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
 	}
 
-	webSocketMessage(ws, message) {
+	async fetch(request) {
+		const url = new URL(request.url);
+		const as = url.searchParams.get('as');
+		const given = url.searchParams.get('id') ?? '';
+		const id = ID.test(given) ? given : '';
+		const keeps = url.searchParams.get('seats') === '1';
+		await this.settled();
+		const now = Date.now();
+		const [client, socket] = Object.values(new WebSocketPair());
+		const answer = new Response(null, { status: 101, webSocket: client });
+		if (as === 'back') {
+			const waiting = this.ctx.getWebSockets().filter((ws) => this.pending(ws)).length;
+			const why = this.seats().length === 0 ? REFUSALS.closed : waiting >= MAX_PENDING ? REFUSALS.full : null;
+			if (why) return this.turnAway(socket, why, answer);
+			this.accept(socket, crypto.randomUUID(), now + PENDING_MS);
+			await this.schedule();
+			return answer;
+		}
+		if (!this.playing()) this.freeStale(id, now);
+		const seats = this.seats();
+		const refused = refusal(seats.map((seat) => seat.id), as, id, this.playing());
+		if (refused) return this.turnAway(socket, refused, answer);
+		const seat = this.sit({ id, keeps, host: as === 'make' });
+		// Hibernation: a room waiting for a friend costs nothing.
+		this.accept(socket, seat.conn);
+		if (keeps) socket.send(JSON.stringify({ seat: seat.token, n: seat.n }));
+		for (const other of seats) {
+			this.notify(other, 'joined', seat);
+			this.notify(seat, 'joined', other);
+		}
+		await this.stir(now);
+		return answer;
+	}
+
+	turnAway(socket, why, answer) {
+		socket.accept();
+		socket.send(JSON.stringify({ error: why.error }));
+		socket.close(why.code, why.error);
+		return answer;
+	}
+
+	async webSocketMessage(ws, message) {
+		const conn = this.conn(ws);
+		if (this.pending(ws)) return this.takeBack(ws, conn, message);
+		const seat = this.seats().find((one) => one.conn === conn);
+		if (!seat) return; // its seat is gone: what it sent before it heard counts for nothing
 		const size = typeof message === 'string' ? message.length : message.byteLength;
-		if (size > MAX_BYTES) return this.drop(ws, 4002, 'too big');
 		const second = Math.floor(Date.now() / 1000);
 		const meter = ws.deserializeAttachment();
 		meter.count = meter.second === second ? meter.count + 1 : 1;
 		meter.second = second;
 		ws.serializeAttachment(meter);
-		if (meter.count > MAX_PER_SECOND) return this.drop(ws, 4003, 'too fast');
-		if (typeof message === 'string') return this.log(message);
-		for (const other of this.others(ws)) other.send(message);
+		if (size > MAX_BYTES || meter.count > MAX_PER_SECOND) {
+			const [code, reason] = size > MAX_BYTES ? [4002, 'too big'] : [4003, 'too fast'];
+			shut(ws, code, reason);
+			return this.leave(seat);
+		}
+		if (typeof message === 'string') return this.heard(seat, message);
+		for (const other of this.seats()) if (other.n !== seat.n) this.socket(other)?.send(message);
 	}
 
-	webSocketClose(ws) {
-		this.drop(ws, 1000, 'bye');
+	// `code` 1000 and 1001 are goodbyes (the game left, the page closed); anything else is a connection that dropped.
+	async webSocketClose(ws, code) {
+		shut(ws, 1000, 'bye'); // the goodbye's answer, if it has none yet
+		const seat = this.seats().find((one) => one.conn === this.conn(ws));
+		if (!seat) return; // replaced, turned away, or its seat already went: nobody hears it twice
+		if (!seat.keeps || code === 1000 || code === 1001) await this.leave(seat);
+		else await this.away(seat);
 	}
 
-	webSocketError(ws) {
-		this.drop(ws, 1011, 'error');
+	async webSocketError(ws) {
+		await this.webSocketClose(ws, 1006);
 	}
 
-	// Close `ws` (if it isn't already) and tell whoever is left.
-	drop(ws, code, reason) {
+	// The deadlines that have passed, each checked: an alarm may come early or twice.
+	async alarm() {
+		const now = Date.now();
+		for (const ws of this.ctx.getWebSockets()) {
+			const until = this.pending(ws);
+			if (until && until <= now) this.refuse(ws);
+		}
+		if (this.seats().length && this.room().idle <= now) return this.close(CLOSED.idle);
+		for (const seat of this.seats().filter((one) => one.until > 0 && one.until <= now)) {
+			if (seat.host) return this.close(CLOSED.lost);
+			await this.leave(seat);
+		}
+		await this.schedule();
+	}
+
+	// --- Seats ---------------------------------------------------------------------------------------------------
+
+	// [{n, conn ('' while held), token ('' for an older game), id, host, keeps, until (0 while connected)}]
+	seats() {
+		return this.load().seats;
+	}
+
+	// {next (the next seat's number), playing, idle (when the room ends if nothing happens)}
+	room() {
+		return this.load().room;
+	}
+
+	playing() {
+		return this.room().playing === 1;
+	}
+
+	// A room nobody ever sat in, or that closed, has no tables: asking about one stores nothing.
+	load() {
+		if (this.cache) return this.cache;
+		const sql = this.ctx.storage.sql;
+		const made = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'seats'").toArray().length > 0;
+		this.cache = made
+			? { seats: sql.exec('SELECT * FROM seats ORDER BY n').toArray(), room: sql.exec('SELECT * FROM room').one() }
+			: { seats: [], room: { next: 1, playing: 0, idle: 0 } };
+		return this.cache;
+	}
+
+	write(query, ...values) {
+		this.ctx.storage.sql.exec(query, ...values);
+		this.cache = null;
+	}
+
+	sit({ id, keeps, host }) {
+		const sql = this.ctx.storage.sql;
+		sql.exec(`CREATE TABLE IF NOT EXISTS seats (n INTEGER PRIMARY KEY, conn TEXT NOT NULL, token TEXT NOT NULL, id TEXT NOT NULL,
+				host INTEGER NOT NULL, keeps INTEGER NOT NULL, until INTEGER NOT NULL);
+			CREATE TABLE IF NOT EXISTS room (next INTEGER NOT NULL, playing INTEGER NOT NULL, idle INTEGER NOT NULL);
+			INSERT INTO room (next, playing, idle) SELECT 1, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM room)`);
+		this.cache = null;
+		const n = this.room().next;
+		const seat = { n, conn: crypto.randomUUID(), token: keeps ? newToken() : '', id, host: host ? 1 : 0, keeps: keeps ? 1 : 0, until: 0 };
+		this.write('INSERT INTO seats (n, conn, token, id, host, keeps, until) VALUES (?, ?, ?, ?, ?, ?, 0)',
+			n, seat.conn, seat.token, id, seat.host, seat.keeps);
+		this.write('UPDATE room SET next = ?', n + 1);
+		return seat;
+	}
+
+	// A connection that came for a seat shows its token: the seat is its again, and the one it had before goes quietly.
+	async takeBack(ws, conn, message) {
+		const token = typeof message === 'string' && message.length <= MAX_BYTES ? parse(message)?.seat : null;
+		const seat = typeof token === 'string' && token ? this.seats().find((one) => one.token === token) : null;
+		if (!seat) return this.refuse(ws);
+		const old = this.socket(seat);
+		this.write('UPDATE seats SET conn = ?, until = 0 WHERE n = ?', conn, seat.n);
+		ws.serializeAttachment({ conn, second: 0, count: 0, pending: 0 });
+		if (old) shut(old, CLOSED.replaced.code, CLOSED.replaced.reason);
+		const mine = this.seats().find((one) => one.n === seat.n);
+		const other = this.seats().find((one) => one.n !== seat.n);
+		ws.send(JSON.stringify({ seat: token, n: seat.n, back: true, peer: other ? { n: other.n, away: other.conn === '' } : null }));
+		if (other) this.notify(other, 'back', mine);
+		await this.schedule();
+	}
+
+	refuse(ws) {
+		ws.serializeAttachment({ ...ws.deserializeAttachment(), pending: 0 });
 		try {
-			ws.close(code, reason);
+			ws.send(JSON.stringify({ error: REFUSALS.seat.error }));
 		} catch {
 			// already closing
 		}
-		for (const other of this.others(ws)) other.send(JSON.stringify({ peer: 'left' }));
+		shut(ws, REFUSALS.seat.code, REFUSALS.seat.error);
 	}
 
-	others(ws) {
-		return this.ctx.getWebSockets().filter((other) => other !== ws && other.readyState === WebSocket.OPEN);
+	// `seat`'s player is gone for good. The host's going closes the room.
+	async leave(seat) {
+		if (seat.host) return this.close(CLOSED.host);
+		this.write('DELETE FROM seats WHERE n = ?', seat.n);
+		if (this.seats().length === 0) return this.wipe();
+		for (const other of this.seats()) this.notify(other, 'left', seat);
+		await this.stir(Date.now());
 	}
 
-	// A player's line for the dashboard's logs: {"log": {result, seconds, mode, ...}}. Anything else is ignored.
-	log(text) {
-		let line;
-		try {
-			line = JSON.parse(text);
-		} catch {
-			return;
+	// `seat`'s connection dropped: the seat waits for its token.
+	async away(seat) {
+		const alone = this.seats().length === 1;
+		const hold = this.playing() ? HOLD_MATCH_MS : alone ? HOLD_ALONE_MS : HOLD_MS;
+		this.write("UPDATE seats SET conn = '', until = ? WHERE n = ?", Date.now() + hold, seat.n);
+		for (const other of this.seats()) if (other.n !== seat.n) this.notify(other, 'away', seat);
+		await this.schedule();
+	}
+
+	// Someone is at the door: a guest who went silent gives up their seat, when the room is full or it's them coming back
+	// in a new game. Never the host: a hidden browser tab or a phone showing another app sends no pings, and that's how a
+	// host sends the code.
+	freeStale(id, now) {
+		const seats = this.seats();
+		for (const seat of seats) {
+			const ws = this.socket(seat);
+			if (seat.host || !seat.keeps || !ws || !staleSince(this.pingedAt(ws), now)) continue;
+			if (seats.length < PLAYERS && !(id && seat.id === id)) continue;
+			this.write('DELETE FROM seats WHERE n = ?', seat.n);
+			shut(ws, CLOSED.replaced.code, CLOSED.replaced.reason);
+			for (const other of this.seats()) this.notify(other, 'left', seat);
 		}
+	}
+
+	async close(why) {
+		for (const ws of this.ctx.getWebSockets()) shut(ws, why.code, why.reason);
+		await this.wipe();
+	}
+
+	// Nothing of a room outlives it: its tables and alarm go (deleteAll takes both).
+	async wipe() {
+		this.cache = null;
+		await this.ctx.storage.deleteAll();
+		this.cache = null;
+	}
+
+	// --- Connections ---------------------------------------------------------------------------------------------
+
+	accept(socket, conn, pending = 0) {
+		this.ctx.acceptWebSocket(socket, [conn]);
+		socket.serializeAttachment({ conn, second: 0, count: 0, pending });
+	}
+
+	conn(ws) {
+		return ws.deserializeAttachment()?.conn ?? '';
+	}
+
+	// A player can see their connection close before the room hears of it, and someone else be at the door by then: the
+	// room hears first. One whose close never comes (the object restarted) dropped without a goodbye.
+	async settled() {
+		const lost = () => this.seats().filter((seat) => seat.conn && !this.socket(seat));
+		for (let tries = 0; tries < SETTLE_TRIES && lost().length; tries++) await scheduler.wait(SETTLE_MS);
+		for (const seat of lost()) await (seat.keeps ? this.away(seat) : this.leave(seat));
+	}
+
+	socket(seat) {
+		if (!seat.conn) return null;
+		return this.ctx.getWebSockets(seat.conn).find((ws) => ws.readyState === WebSocket.OPEN) ?? null;
+	}
+
+	// When a connection that still has to show a token runs out of time (0: it doesn't have to).
+	pending(ws) {
+		return ws.deserializeAttachment()?.pending ?? 0;
+	}
+
+	pingedAt(ws) {
+		return this.ctx.getWebSocketAutoResponseTimestamp(ws);
+	}
+
+	// Tells `seat`'s player about `about`'s: joined, left, away or back. An older game knows only the first two.
+	notify(seat, peer, about) {
+		const ws = this.socket(seat);
+		if (!ws || (!seat.keeps && (peer === 'away' || peer === 'back'))) return;
+		const notice = seat.keeps ? { peer, n: about.n } : { peer };
+		if (seat.keeps && peer === 'joined' && about.conn === '') notice.away = true;
+		ws.send(JSON.stringify(notice));
+	}
+
+	// Text is for the room, never passed on. {"log": {...}} goes to the dashboard's logs (result, seconds, mode, ...);
+	// the host's {"match": true|false} says a match is on (a shorter hold, nobody new) or over.
+	async heard(seat, text) {
+		const line = parse(text);
 		if (line && typeof line.log === 'object' && line.log !== null) console.log(JSON.stringify({ room: this.ctx.id.name, ...line.log }));
+		if (seat.host && typeof line?.match === 'boolean') {
+			this.write('UPDATE room SET playing = ?', line.match ? 1 : 0);
+			await this.stir(Date.now());
+		}
+	}
+
+	// Something happened: the room's time starts again.
+	async stir(now) {
+		const idle = this.playing() ? MATCH_MS : this.seats().length >= PLAYERS ? TOGETHER_MS : ALONE_MS;
+		this.write('UPDATE room SET idle = ?', now + idle);
+		await this.schedule();
+	}
+
+	async schedule() {
+		if (this.seats().length === 0) return;
+		const times = [this.room().idle, ...this.seats().map((seat) => seat.until), ...this.ctx.getWebSockets().map((ws) => this.pending(ws))];
+		await this.ctx.storage.setAlarm(Math.min(...times.filter((time) => time > 0)));
+	}
+}
+
+const SETTLE_TRIES = 10;
+const SETTLE_MS = 30;
+
+function newToken() {
+	return [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function parse(text) {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return null;
+	}
+}
+
+function shut(ws, code, reason) {
+	try {
+		ws.close(code, reason);
+	} catch {
+		// already closing
 	}
 }

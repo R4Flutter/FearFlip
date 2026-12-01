@@ -606,6 +606,12 @@ static func invite(friend_id: String, room: String, done: Callable = Callable())
 		done.call(why)
 
 
+## Takes your invites to `room` back (server/versus POST /uninvite): it closed, or its match began.
+static func uninvite(room: String) -> void:
+	if not Net.http_server().is_empty():
+		Net.fetch_json(Net.http_server() + "/uninvite", {"id": id, "secret": secret, "room": room})
+
+
 # --- Block and report (audit H-05) ----------------------------------------------------------------------------------
 
 static func is_blocked(player_id: String) -> bool:

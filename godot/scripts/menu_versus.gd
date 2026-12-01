@@ -158,6 +158,8 @@ func _paint_versus() -> void:
 		hint.text = Net.problem
 	elif m._versus_starting:
 		hint.text = "LOADING THE ROUND"
+	elif in_room and Net.reconnecting():
+		hint.text = "RECONNECTING  ·  %d" % ceili(Net.back_left())
 	elif in_room and Net.peer_here:
 		hint.text = _friend_state()
 	elif in_room and Net.connected():
@@ -218,6 +220,8 @@ func _paint_versus() -> void:
 ## How your friend stands, in the room's first tile.
 func _friend_state() -> String:
 	var who := Versus.peer().left(12)
+	if Net.peer_away:
+		return "%s IS RECONNECTING" % who
 	if not m._friend_in:
 		return "%s IS JOINING" % who
 	if Net.silent_for() > Versus.LOBBY_SILENT:
@@ -227,7 +231,8 @@ func _friend_state() -> String:
 
 ## Your friend is on their dashboard and answering: a match dealt now reaches them.
 func _friend_ready() -> bool:
-	return m._friend_in and Versus.peer_in_lobby and Net.silent_for() <= Versus.LOBBY_SILENT
+	return m._friend_in and Versus.peer_in_lobby and not Net.peer_away and not Net.reconnecting() \
+			and Net.silent_for() <= Versus.LOBBY_SILENT
 
 
 ## What the big button does out of a room: "join" the code typed, else "create".
@@ -262,6 +267,8 @@ func _versus_pressed() -> void:
 		Versus.match_seed = Versus.new_seed()
 		Versus.round_number = 1
 		Net.send(Versus.deal(GrabScene.LENGTH))
+		Net.tell_match(true)
+		_withdraw_invites()
 		_begin_versus()
 
 
@@ -276,6 +283,7 @@ func _leave_room() -> void:
 ## The room is gone from here, whoever ended it: the link, the friend, the page's Invite button and any question about
 ## leaving it. Net.problem stays: the page says it.
 func _drop_room() -> void:
+	_withdraw_invites()
 	Net.leave()
 	m._friend_in = false
 	_host_gone_at = INF
@@ -284,6 +292,12 @@ func _drop_room() -> void:
 	Portal.hide_invite()
 	if m.cards.leave_up():
 		m.cards.dismiss()
+
+
+## The invites you sent to this room go: it's closing, or its match began (plans/18 B9).
+func _withdraw_invites() -> void:
+	if Versus.host and not Net.code.is_empty() and not m._room_invites.is_empty():
+		Profile.uninvite(Net.code)
 
 
 ## CANCEL ROOM, LEAVE ROOM, Esc or Android's Back: alone it's done at once, with a friend in it's asked first.
@@ -320,6 +334,9 @@ func come_back() -> void:
 	m._friend_in = Net.peer_here and not Versus.peer_name.is_empty()
 	if not Versus.host and not Net.peer_here:
 		_host_gone_at = _now()
+	Net.back_limit = Net.BACK_LOBBY
+	if Versus.host:
+		Net.tell_match(false)
 	if Versus.host and not Net.peer_here and _in_room():
 		Portal.show_invite(Net.code)
 	_greet()
@@ -540,6 +557,9 @@ func _tick_versus_room() -> void:
 			Versus.PEER_JOINED:
 				_host_gone_at = INF
 				_greet()
+			Versus.PEER_BACK, Versus.LINK_BACK:  # whatever either of you said meanwhile may be lost
+				if Net.peer_here:
+					_greet()
 			Versus.ROOM:
 				if not Versus.host:
 					Versus.take_room(msg)
@@ -570,6 +590,7 @@ func _tick_versus_room() -> void:
 				Versus.peer_card = {}
 				Versus.peer_in_lobby = false
 				m._friend_in = false
+				m._room_invites.clear()
 				if not Versus.host:
 					_host_gone_at = _now()
 				elif m.cards.leave_up():

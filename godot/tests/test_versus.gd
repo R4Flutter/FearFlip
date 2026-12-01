@@ -72,7 +72,7 @@ func test_the_relay_says_why_a_room_turned_you_away() -> void:
 		Net._notice(JSON.stringify({"error": refused}))
 		assert_eq(Net.problem, Net.PROBLEMS[Net.REFUSED[refused]], refused)
 		assert_eq(Net.taken, refused == "taken", "only a taken code is made again: " + refused)
-	assert_eq(Net.PROBLEMS[4006], "THAT'S YOUR OWN ROOM")
+	assert_eq(Net.PROBLEMS[4006], "YOU'RE ALREADY IN THAT ROOM")
 	Net.problem = ""
 	Net.taken = false
 

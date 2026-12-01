@@ -344,6 +344,140 @@ func test_a_guest_never_becomes_the_host() -> void:
 	assert_eq(Net.problem, MenuVersus.HOST_LEFT)
 
 
+# --- Seats (phase 2: B4, B5, B6, B9) -----------------------------------------------------------------------------
+
+## A seated link, as the relay's first notices make it.
+func _seat(friend := 2) -> void:
+	Net.code = CODE
+	Net._socket = WebSocketPeer.new()
+	Net._opened = true
+	Net._notice('{"seat":"%s","n":1}' % "ab".repeat(16))
+	if friend > 0:
+		Net._notice('{"peer":"joined","n":%d}' % friend)
+
+
+func _drained() -> Array:
+	return Net.drain().map(func(msg: Array) -> int: return msg[0])
+
+
+func test_a_late_left_is_never_about_the_next_player() -> void:
+	_seat(2)
+	Net._notice('{"peer":"left","n":2}')
+	Net._notice('{"peer":"joined","n":3}')
+	_drained()
+	for _i in 4:
+		Net._notice('{"peer":"left","n":2}')
+	Net._notice('{"peer":"away","n":2}')
+	assert_true(Net.peer_here and not Net.peer_away, "the new friend stays")
+	assert_eq(_drained(), [])
+	Net._notice('{"peer":"left","n":3}')
+	Net._notice('{"peer":"left","n":3}')
+	assert_eq(_drained(), [Versus.PEER_LEFT], "theirs, once")
+	Net._notice('{"peer":"joined"}')
+	Net._notice('{"peer":"left"}')
+	assert_eq(_drained(), [Versus.PEER_JOINED, Versus.PEER_LEFT], "an older relay's notices have no number")
+
+
+func test_a_dropped_link_comes_back_for_its_seat() -> void:
+	_seat()
+	_drained()
+	Net._closed(1006, Net._now())
+	assert_true(Net.reconnecting(), "the seat is held")
+	assert_true(Net.problem.is_empty() and not Net.connected() and Net.code == CODE, "still your room")
+	assert_eq(_drained(), [Versus.LINK_LOST])
+	Net._closed(-1, Net._now())
+	assert_true(Net.reconnecting(), "a try that failed isn't the end")
+	assert_eq(_drained(), [], "lost once")
+	Net._notice('{"seat":"%s","n":1,"back":true,"peer":{"n":2,"away":true}}' % "ab".repeat(16))
+	assert_false(Net.reconnecting())
+	assert_true(Net.peer_here and Net.peer_away, "and your friend dropped meanwhile")
+	assert_eq(_drained(), [Versus.LINK_BACK])
+	Net._notice('{"peer":"back","n":2}')
+	assert_false(Net.peer_away)
+	assert_eq(_drained(), [Versus.PEER_BACK])
+
+
+func test_coming_back_finds_who_is_there_now() -> void:
+	_seat(2)
+	_drained()
+	Net._closed(1006, Net._now())
+	Net._notice('{"seat":"%s","n":1,"back":true,"peer":null}' % "ab".repeat(16))
+	assert_eq(_drained(), [Versus.LINK_LOST, Versus.PEER_LEFT, Versus.LINK_BACK], "your friend left")
+	assert_false(Net.peer_here)
+	Net._closed(1006, Net._now())
+	Net._notice('{"seat":"%s","n":1,"back":true,"peer":{"n":5,"away":false}}' % "ab".repeat(16))
+	assert_eq(_drained(), [Versus.LINK_LOST, Versus.PEER_JOINED, Versus.LINK_BACK], "someone new came")
+	Net._closed(1006, Net._now())
+	Net._notice('{"seat":"%s","n":1,"back":true,"peer":{"n":6,"away":false}}' % "ab".repeat(16))
+	assert_eq(_drained(), [Versus.LINK_LOST, Versus.PEER_LEFT, Versus.PEER_JOINED, Versus.LINK_BACK], "another one")
+
+
+func test_coming_back_ends() -> void:
+	_seat()
+	_drained()
+	Net._closed(1006, Net._now())
+	Net._come_back(Net._now() + Net.BACK_LOBBY + 1.0)
+	assert_false(Net.reconnecting())
+	assert_eq(Net.problem, Net.DROPPED)
+	assert_eq(_drained(), [Versus.LINK_LOST, Versus.PEER_LEFT])
+	for why: int in [4007, 4008, 4009, 4010, 4011]:
+		Net.problem = ""
+		_seat()
+		Net._closed(why, Net._now())
+		assert_eq(Net.problem, Net.PROBLEMS[why], "the relay's own reasons are final")
+		assert_false(Net.reconnecting() or Net.seated())
+	Net.problem = ""
+	Net.code = CODE
+	Net._socket = WebSocketPeer.new()
+	Net._opened = true
+	Net._closed(1006, Net._now())
+	assert_eq(Net.problem, Net.DROPPED, "an older relay holds no seat")
+
+
+func test_a_silent_relay_is_a_dead_link_but_a_sleeping_game_is_not() -> void:
+	_seat()
+	assert_eq(Net._ponged_at, INF, "an older relay never says pong: never called dead")
+	Net._notice("pong")
+	assert_true(Net._ponged_at != INF)
+	Net._ponged_at = Net._now() - Net.PONG_LIMIT - 5.0
+	Net._polled_at = Net._now() - 60.0  # the tab was hidden for a minute
+	Net._socket = null
+	Net.poll()
+	assert_true(Net._now() - Net._ponged_at < 1.0, "hear it again before giving up on it")
+
+
+func test_the_lobby_says_who_is_coming_back() -> void:
+	var menu := _spawn_menu()
+	_enter(menu, true, true)
+	Net._heard_at = Net._now()
+	Net.peer_away = true
+	assert_false(menu.versus_page._friend_ready(), "no match for someone who is away")
+	menu._paint_versus()
+	assert_true(_texts(menu._versus_room).has("AMAN IS RECONNECTING"), str(_texts(menu._versus_room)))
+	Net.peer_away = false
+	Net._token = "ab".repeat(16)
+	Net._dropped(Net._now())
+	menu._tick_versus_room()
+	assert_true(menu._in_room(), "still in the room")
+	assert_true(menu._friend_in)
+	assert_true(str(_texts(menu._versus_room)).contains("RECONNECTING"), str(_texts(menu._versus_room)))
+	assert_false(menu.versus_page._friend_ready())
+	assert_true(_chip(menu).visible, "and you can still leave")
+
+
+func test_a_host_keeps_the_room_when_the_guest_leaves_a_match() -> void:
+	var main := _spawn_versus(true)
+	_seat()
+	assert_true(main.versus.runner)
+	main.versus._peer_left(true)
+	assert_eq(Net.code, CODE, "the room stays")
+	assert_true(main.versus._page != null and main.versus._page.find_child("BackToRoom", true, false) != null, "and so does the way back to it")
+	var other := _spawn_versus(true)
+	_seat()
+	other.versus._peer_left()
+	assert_true(Net.code.is_empty(), "gone quiet with no word from the relay: the link closes")
+
+
 # --- A match you can leave (B7), and a Devil who quit (B16) -----------------------------------------------------
 
 func test_esc_leaves_a_match_that_has_not_started() -> void:

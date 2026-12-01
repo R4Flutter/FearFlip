@@ -76,6 +76,12 @@ export function cleanInvite(body) {
 	return typeof body.room === 'string' && CODE.test(body.room) ? { ...me, to: body.to, room: body.room } : null;
 }
 
+// Taking your invites to a room back ({id, secret, room}): it closed, or its match began. null when it isn't one.
+export function cleanUninvite(body) {
+	const me = who(body);
+	return me && typeof body.room === 'string' && CODE.test(body.room) ? { ...me, room: body.room } : null;
+}
+
 // What a search asks: {id} for a FearFlip ID, else the names from `from` (inclusive) to `to` (exclusive), which is
 // every name starting with it. null asks nothing.
 export function query(text) {
