@@ -1,7 +1,8 @@
+import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it } from 'vitest';
 import worker from '../src/index.js';
-import { MAX_BYTES, MAX_PER_SECOND, originAllowed } from '../src/rules.js';
+import { MAX_BURST, MAX_BYTES, MAX_PER_SECOND, allowance, originAllowed } from '../src/rules.js';
 
 const opened = [];
 
@@ -137,12 +138,31 @@ describe('a room', () => {
 		const b = await join('SPAMM');
 		await a.next();
 		await b.next();
-		// Twice the limit and one more: however the burst falls across a second's edge, one second holds too many.
-		for (let i = 0; i <= MAX_PER_SECOND * 2; i++) a.ws.send(new Uint8Array([i]));
+		// Its burst all but spent (the test shouldn't depend on how fast this machine sends 400): then far over the rate.
+		await runInDurableObject(env.ROOMS.getByName('SPAMM'), (_room, state) => {
+			for (const ws of state.getWebSockets()) ws.serializeAttachment({ ...ws.deserializeAttachment(), left: 3, at: Date.now() });
+		});
+		for (let i = 0; i < 250; i++) a.ws.send(new Uint8Array([i]));
 		let got;
 		do got = await a.next();
 		while (!got.close);
 		expect(got).toEqual({ close: 4003 });
+	});
+
+	// plans/18 B19: after a 3 s stall everything came at once, and the relay threw an honest player out.
+	it('keeps a player whose network stalled and then delivered everything at once', async () => {
+		const a = await join('STALL');
+		const b = await join('STALL');
+		await a.next();
+		await b.next();
+		const held = MAX_PER_SECOND * 10;
+		for (let i = 0; i < held; i++) a.ws.send(new Uint8Array([i % 200]));
+		for (let i = 0; i < held; i++) expect(bytes(await b.next())).toEqual([i % 200]);
+		expect(allowance(MAX_BURST, 0, 0)).toBe(MAX_BURST - 1);
+		expect(allowance(0.5, 0, 0)).toBeLessThan(0);
+		expect(allowance(0, 0, 1000)).toBe(MAX_PER_SECOND - 1);
+		expect(allowance(5, 0, 3_600_000)).toBe(MAX_BURST - 1); // a long quiet saves up no more than one burst
+		expect(allowance(5, 1000, 0)).toBe(4); // a clock that went back gives nothing
 	});
 
 	it("keeps a player's log line to itself and never passes text on", async () => {

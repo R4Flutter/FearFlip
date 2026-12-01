@@ -2,7 +2,7 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'c
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it } from 'vitest';
 import worker from '../src/index.js';
-import { ALONE_MS, CLOSED, HOLD_ALONE_MS, HOLD_MATCH_MS, HOLD_MS, MATCH_MS, MAX_PENDING, MAX_PER_SECOND, TOGETHER_MS, staleSince } from '../src/rules.js';
+import { ALONE_MS, CLOSED, HOLD_ALONE_MS, HOLD_MATCH_MS, HOLD_MS, MATCH_MS, MAX_PENDING, TOGETHER_MS, staleSince } from '../src/rules.js';
 
 // plans/18: seats. A game that asks for them (seats=1) gets a secret token, keeps its seat through a dropped connection
 // and comes back with the token; the host leaving closes the room; every room has a deadline.
@@ -202,7 +202,10 @@ describe('leaving', () => {
 
 	it('tells the other player once, however a player goes (B5)', async () => {
 		const { host, guest, guestSeat } = await pair('FLQQD');
-		for (let i = 0; i <= MAX_PER_SECOND * 2 + 10; i++) guest.ws.send(new Uint8Array([i]));
+		await runInDurableObject(stub('FLQQD'), (_room, state) => {
+			for (const ws of state.getWebSockets()) ws.serializeAttachment({ ...ws.deserializeAttachment(), left: 3, at: Date.now() });
+		});
+		for (let i = 0; i < 250; i++) guest.ws.send(new Uint8Array([i]));
 		let got;
 		do got = await host.next();
 		while (Array.isArray(got));

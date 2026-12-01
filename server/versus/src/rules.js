@@ -5,7 +5,11 @@
 export const CODE = /^[A-HJ-NP-Z2-9]{5}$/;
 export const PLAYERS = 2;
 export const MAX_BYTES = 256;
+// A player may send this much a second for as long as they like, and this much at once: a network that stalls delivers
+// all it held together, and that's no flood (plans/18 B19: a 3 s stall got an honest player kicked). It covers a stall
+// as long as a seat is ever held in a match, at the busiest a game gets.
 export const MAX_PER_SECOND = 30;
+export const MAX_BURST = 400;
 
 // Why a game may not come into a room, as {error, code} (the notice it gets, then the close), or null to let it in.
 // `ids` = the FearFlip IDs of the players in the room ('' for a game that sent none), `as` = what the game came to do
@@ -44,6 +48,12 @@ export const PENDING_MS = 5_000;
 export const MAX_PENDING = 4;
 // A game in a room sends the text "ping" every 10 s (Net.PING_TEXT); one that has and then goes quiet this long is gone.
 const STALE_MS = 30_000;
+
+// A player's allowance after a message at `now`, from what `left` at `at`: it refills at MAX_PER_SECOND up to MAX_BURST.
+// Below 0 they've sent too much.
+export function allowance(left, at, now) {
+	return Math.min(MAX_BURST, left + (Math.max(0, now - at) / 1000) * MAX_PER_SECOND) - 1;
+}
 
 // Whether a connection's last ping (`at`, null for a game that never sent one) was too long ago.
 export function staleSince(at, now) {

@@ -4,8 +4,8 @@ import {
 	ID, INVITE_MS, MAX_BODY, MAX_FOUND, ONLINE_MS, REPORTS_TO_HIDE, cleanAbout, cleanCard, cleanHere, cleanInvite, cleanUninvite, hash, query,
 } from './players.js';
 import {
-	ALONE_MS, CLOSED, CODE, HOLD_ALONE_MS, HOLD_MATCH_MS, HOLD_MS, MATCH_MS, MAX_BYTES, MAX_PENDING, MAX_PER_SECOND, PENDING_MS, PLAYERS,
-	REFUSALS, TOGETHER_MS, originAllowed, refusal, staleSince,
+	ALONE_MS, CLOSED, CODE, HOLD_ALONE_MS, HOLD_MATCH_MS, HOLD_MS, MATCH_MS, MAX_BURST, MAX_BYTES, MAX_PENDING, PENDING_MS, PLAYERS,
+	REFUSALS, TOGETHER_MS, allowance, originAllowed, refusal, staleSince,
 } from './rules.js';
 
 // VERSUS's relay (plans/12, seats in plans/18). Two players open /room/<CODE>?as=make|join&id=<FearFlip ID>&seats=1;
@@ -336,12 +336,12 @@ export class Room extends DurableObject {
 		const seat = this.seats().find((one) => one.conn === conn);
 		if (!seat) return; // its seat is gone: what it sent before it heard counts for nothing
 		const size = typeof message === 'string' ? message.length : message.byteLength;
-		const second = Math.floor(Date.now() / 1000);
+		const now = Date.now();
 		const meter = ws.deserializeAttachment();
-		meter.count = meter.second === second ? meter.count + 1 : 1;
-		meter.second = second;
+		meter.left = allowance(meter.left, meter.at, now);
+		meter.at = now;
 		ws.serializeAttachment(meter);
-		if (size > MAX_BYTES || meter.count > MAX_PER_SECOND) {
+		if (size > MAX_BYTES || meter.left < 0) {
 			const [code, reason] = size > MAX_BYTES ? [4002, 'too big'] : [4003, 'too fast'];
 			shut(ws, code, reason);
 			return this.leave(seat);
@@ -432,7 +432,7 @@ export class Room extends DurableObject {
 		if (!seat) return this.refuse(ws);
 		const old = this.socket(seat);
 		this.write('UPDATE seats SET conn = ?, until = 0 WHERE n = ?', conn, seat.n);
-		ws.serializeAttachment({ conn, second: 0, count: 0, pending: 0 });
+		ws.serializeAttachment({ conn, left: MAX_BURST, at: Date.now(), pending: 0 });
 		if (old) shut(old, CLOSED.replaced.code, CLOSED.replaced.reason);
 		const mine = this.seats().find((one) => one.n === seat.n);
 		const other = this.seats().find((one) => one.n !== seat.n);
@@ -500,7 +500,7 @@ export class Room extends DurableObject {
 
 	accept(socket, conn, pending = 0) {
 		this.ctx.acceptWebSocket(socket, [conn]);
-		socket.serializeAttachment({ conn, second: 0, count: 0, pending });
+		socket.serializeAttachment({ conn, left: MAX_BURST, at: Date.now(), pending });
 	}
 
 	conn(ws) {
