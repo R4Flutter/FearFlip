@@ -1,0 +1,21 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	// FearFlip's opt-in play stats (audit 27 Nov 2026, H-01) on the FREE tier: Workers (100k requests a day) + D1
+	// (5 GB, 100k row writes a day). The free plan never bills: past a cap, requests fail until the next UTC day and
+	// the game keeps its events queued. Each send writes about 3 rows.
+	"name": "fearflip-analytics",
+	"main": "src/index.js",
+	"compatibility_date": "2026-10-01",
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "fearflip-analytics",
+			// `npx wrangler d1 create fearflip-analytics` prints the real id: paste it here before deploying.
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			"migrations_dir": "migrations"
+		}
+	],
+	// The dashboard's key is the secret STATS_KEY (`npx wrangler secret put STATS_KEY`), never here. Without it the
+	// stats routes answer 404.
+	"dev": { "port": 8791 }
+}

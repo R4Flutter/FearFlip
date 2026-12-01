@@ -35,8 +35,9 @@ export function cleanCard(body) {
 
 // Profile.MAX_FRIENDS: the most friends one "here" asks about.
 export const MAX_FRIENDS = 50;
-// A player counts as online this long after their game's last "here" (Profile.HERE_EVERY is 20 s, so two missed).
-export const ONLINE_MS = 60_000;
+// A player counts as online this long after their game's last "here" (Profile.HERE_IDLE is 60 s on an idle dashboard,
+// HERE_EVERY 20 s with the drawer open or in a room; audit MP-05): two idle ones can go missing.
+export const ONLINE_MS = 150_000;
 // An invite waits this long for the friend's next "here", then it's gone (a room outlives no one anyway).
 export const INVITE_MS = 180_000;
 
@@ -56,6 +57,17 @@ export function cleanHere(body) {
 	if (!friends.every((friend) => typeof friend === 'string' && ID.test(friend))) return null;
 	return { ...me, friends: [...new Set(friends)].filter((friend) => friend !== me.id) };
 }
+
+// A block or a report ({id, secret, player}, a block may carry `on: false` to lift it): about another player. null
+// when it isn't one (yourself included).
+export function cleanAbout(body) {
+	const me = who(body);
+	if (!me || typeof body.player !== 'string' || !ID.test(body.player) || body.player === me.id) return null;
+	return { ...me, player: body.player, on: body.on !== false };
+}
+
+// Distinct players' reports that hide a card from search, ADDED YOU and invites until someone reviews it (audit H-05).
+export const REPORTS_TO_HIDE = 3;
 
 // An invite ({id, secret, to, room}): come to my VERSUS room. null when it isn't one.
 export function cleanInvite(body) {
