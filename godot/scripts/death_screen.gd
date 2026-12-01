@@ -14,10 +14,23 @@ const MENU_SCENE := "res://scenes/main_menu.tscn"
 const GLASS_SFX := "res://assets/audio/glass_break.mp3"
 const HEART_SFX := "res://assets/audio/sfx_heartbeat.mp3"
 const VIEW := Vector2(1280, 720)
-const TITLE_H := 130.0
+const TITLE_H := 124.0
+const TITLE_TOP := 62.0
 const TITLE_SPLIT := 0.513  # x fraction of gameover_title.png between GAME and OVER
-const BUTTON_SIZE := Vector2(360, 117)
-const BUTTON_TOP := 440.0
+const BUTTON_SIZE := Vector2(340, 110)
+const BUTTON_TOP := 420.0
+## The rows (user, 29 Nov 2026: "lots of small text makes it ugly"; references Resident Evil Requiem and Phantom
+## Blade Zero on interfaceingame.com): ONE hero (GAME OVER), the cause as a quiet tracked line under it (never a second
+## headline), the Voice, the numbers as tiles, the lesson as a tip. Each row has one face (UiKit type system).
+const CAUSE_TOP := 194.0
+const VOICE_TOP := 226.0
+const STATS_TOP := 270.0
+const STAT_W := 200.0
+const STAT_H := 76.0
+const RULE_TOP := 360.0
+const FOOTER_SIDE := 48.0
+const FOOTER_BOTTOM := 24.0
+const COUNT_TIME := 0.8
 const BUTTON_GAP := 30.0
 const ICON_CELL := 160
 enum Icon { HEART, RETRY, HOME, SKULL, AD, HOURGLASS }
@@ -33,7 +46,7 @@ const SPENT := Color(0.4, 0.4, 0.42)
 ## Unfinished business (plans/06 E5) sits under the menu link: what this run banked, the unlock bar,
 ## and how far the next shortcut is.
 const BUSINESS_TOP := 640.0
-const UNLOCK_BAR_SIZE := Vector2(320, 6)
+const UNLOCK_BAR_SIZE := Vector2(320, 4)
 
 var _stage: Control
 var _dim: ColorRect
@@ -45,13 +58,20 @@ var _title: Control
 var _over: TextureRect
 var _cause: Label
 var _rule: Label
+## The Voice's line (Lore.voice), in the lore face under the numbers.
 var _detail: Label
+## How close you were, as tiles: [figure, caption] each (main.gd builds them per mode).
+var _stats: HBoxContainer
+var _stat_values: Array = []
 var _retry: Button
 var _retry_sub: Label
 var _revive: Button
 var _revive_sub: Label
 var _heart: TextureRect
 var _menu: Button
+## The bottom bar: every way out as a keycap and its word (R TRY AGAIN, V REVIVE, ESC MAIN MENU, C COPY RESULT).
+var _footer: HBoxContainer
+var _revive_hint: Button
 ## A Daily's result line (plans/06 F1), copied to the clipboard for pasting anywhere.
 var _share: Button
 var _share_text := ""
@@ -66,6 +86,10 @@ var _font: Font
 var _leaving := false
 ## REVIVE's ad is loading or playing: every key waits (an R restart under it would put the ad over the new run).
 var _waiting_ad := false
+
+
+## Long enough for a dodge pressed too late (hold_focus).
+const DODGE_GUARD := 0.9
 
 
 func _ready() -> void:
@@ -103,18 +127,13 @@ func _ready() -> void:
 	_build_title()
 	_build_text()
 	_retry = _big_button(load(ART + "ui_play_button.png"), Icon.RETRY, "TRY AGAIN", "NEW RUN  ·  [R]", 0)
-	_retry_sub = _retry.get_node("Content/Line/Words/Sub")
+	_retry_sub = _retry.get_node("Content/Sub")
 	_revive = _big_button(load(ART + "ui_revive_button.png"), Icon.HEART, "REVIVE", "", 1)
-	_revive_sub = _revive.get_node("Content/Line/Words/Sub")
+	_revive_sub = _revive.get_node("Content/Sub")
 	_heart = _revive.get_node("Content/Line/Icon")
 	_retry.pressed.connect(_leave.bind(false))
 	_revive.pressed.connect(_leave.bind(true))
-	_menu = _text_link("MAIN MENU   [ESC]")
-	_menu.pressed.connect(_to_menu)
-	_share = _text_link("COPY RESULT   [C]")
-	_share.position.x = VIEW.x * 0.5 + 30
-	_share.pressed.connect(_copy_result)
-	_share.visible = false
+	_build_footer()
 	_build_business()
 	_flash = _rect(Color(1, 0.1, 0.05, 0.0))
 	_glass = _sound(GLASS_SFX, -4.0)
@@ -141,21 +160,33 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func show_death(title: String, rule: String, detail: String, revive_text: String, can_revive: bool,
-		retry_text := "NEW RUN  ·  [R]", business := "", share := "") -> void:
+		retry_text := "NEW RUN  ·  [R]", business := "", share := "", stats: Array = []) -> void:
 	_share_text = share
 	_share.visible = not share.is_empty()
-	_share.text = TouchControls.keyless("COPY RESULT   [C]")
-	_menu.position.x = VIEW.x * 0.5 - (210.0 if _share.visible else 90.0)
+	_hint_words(_share, "COPY RESULT")
+	_revive_hint.visible = can_revive
 	_cause.text = title
 	_rule.text = rule
-	_detail.text = detail
+	_detail.text = "“%s”" % detail if not detail.is_empty() else ""
+	_fill_stats(stats)
 	_business.text = business
+	# The strip grows upward from the bottom edge, so extra lines (season, news) never run off the screen.
+	_business_box.reset_size()
+	var strip := _business_box.get_combined_minimum_size()
+	_business_box.size = Vector2(maxf(strip.x, UNLOCK_BAR_SIZE.x), strip.y)
+	# Bottom right, across from the footer's keys: what the run banked is a footnote, not a headline.
+	_business_box.position = Vector2(VIEW.x - FOOTER_SIDE - _business_box.size.x, VIEW.y - FOOTER_BOTTOM - strip.y)
 	_unlock_bar.value = MetaState.unlock_progress()
-	_retry_sub.text = TouchControls.keyless(retry_text)
-	_revive_sub.text = revive_text
+	# The keys live in the footer's keycaps (Resident Evil's footer, not "[R]" typed into a line): the line under a
+	# plate only says where it takes you.
+	_retry_sub.text = TouchControls.strip_keys(retry_text).strip_edges().trim_suffix("·").strip_edges()
+	_revive_sub.text = TouchControls.strip_keys(revive_text).strip_edges().trim_suffix("·").strip_edges()
 	_revive.disabled = not can_revive
 	_stage.position = _home()
 	_revive.modulate = Color.WHITE if can_revive else SPENT
+	# A revive that can't run is hidden, not greyed (audit U-04, 29 Nov 2026): TRY AGAIN stands alone, centred.
+	_revive.visible = can_revive
+	_retry.position.x = VIEW.x * 0.5 - BUTTON_SIZE.x - BUTTON_GAP * 0.5 if can_revive else (VIEW.x - BUTTON_SIZE.x) * 0.5
 	_heart.texture = _icon(Icon.AD if can_revive and Ads.on_page() else Icon.HEART)  # says it costs an ad
 	_leaving = false
 	visible = true
@@ -163,11 +194,19 @@ func show_death(title: String, rule: String, detail: String, revive_text: String
 	_impact()
 
 
+## TRY AGAIN takes the focus (so Space or A presses it) only `seconds` from now: the Hunt's Dodge is the same key.
+func hold_focus(seconds: float) -> void:
+	_retry.release_focus()
+	get_tree().create_timer(seconds, true, false, true).timeout.connect(func() -> void:
+		if visible and not _leaving and get_viewport().gui_get_focus_owner() == null:
+			_retry.grab_focus())
+
+
 # --- Motion -----------------------------------------------------------------------------------
 
 func _copy_result() -> void:
 	Daily.copy(_share_text)
-	_share.text = "COPIED"
+	_hint_words(_share, "COPIED")
 
 
 ## The hit, then the verdict, then the way back. Seen every death, so it's over in ~1.5 s.
@@ -188,12 +227,28 @@ func _impact() -> void:
 	tween.tween_property(_title, "scale", Vector2.ONE, 0.3).from(Vector2.ONE * 1.8).set_delay(0.35).set_ease(Tween.EASE_IN)
 	tween.tween_callback(_shake.bind(8.0, 0.25)).set_delay(0.65)
 
-	var delay := 0.75
-	for node: Control in [_cause.get_parent() as Control, _rule, _detail]:
-		node.modulate.a = 0.0
-		tween.tween_property(node, "modulate:a", 1.0, 0.3).set_delay(delay)
-		delay += 0.1
-	tween.tween_property(_rule, "visible_ratio", 1.0, 0.7).from(0.0).set_delay(0.85).set_trans(Tween.TRANS_LINEAR)
+	# The verdict lands like a stamp (in, big, settles), the lesson types out, then each number rises and counts up.
+	var verdict := _cause.get_parent() as Control
+	verdict.pivot_offset = verdict.size * 0.5
+	verdict.modulate.a = 0.0
+	tween.tween_property(verdict, "modulate:a", 1.0, 0.2).set_delay(0.7)
+	if not Settings.reduce_motion:
+		tween.tween_property(verdict, "scale", Vector2.ONE, 0.35).from(Vector2.ONE * 1.25).set_delay(0.7)
+	_rule.modulate.a = 0.0
+	tween.tween_property(_rule, "modulate:a", 1.0, 0.3).set_delay(0.85)
+	tween.tween_property(_rule, "visible_ratio", 1.0, 0.6).from(0.0).set_delay(0.85).set_trans(Tween.TRANS_LINEAR)
+	var delay := 0.95
+	for tile: Control in _stats.get_children():
+		tile.modulate.a = 0.0
+		tween.tween_property(tile, "modulate:a", 1.0, 0.3).set_delay(delay)
+		if not Settings.reduce_motion and tile.get_child_count() > 0:
+			var body: Control = tile.get_child(0)
+			tween.tween_property(body, "position:y", 0.0, 0.45).from(18.0).set_delay(delay).set_trans(Tween.TRANS_BACK)
+		delay += 0.07
+	for entry: Array in _stat_values:
+		_count_up(entry[0], entry[1], entry[2], 1.0)
+	_detail.modulate.a = 0.0
+	tween.tween_property(_detail, "modulate:a", 1.0, 0.5).set_delay(1.25)
 
 	delay = 1.1
 	for button: Button in [_retry, _revive]:
@@ -205,7 +260,7 @@ func _impact() -> void:
 		delay += 0.1
 	if not _revive.disabled:
 		tween.tween_callback(_heartbeat.play).set_delay(delay)
-	for node: Control in [_menu, _business_box]:
+	for node: Control in [_footer, _business_box]:
 		node.modulate.a = 0.0
 		tween.tween_property(node, "modulate:a", 1.0, 0.4).set_delay(delay)
 
@@ -321,7 +376,7 @@ func _build_title() -> void:
 	var width := TITLE_H * texture.get_width() / texture.get_height()
 	_title = Control.new()
 	_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_title.position = Vector2((VIEW.x - width) * 0.5, 80)
+	_title.position = Vector2((VIEW.x - width) * 0.5, TITLE_TOP)
 	_title.size = Vector2(width, TITLE_H)
 	_title.pivot_offset = _title.size * 0.5
 	_stage.add_child(_title)
@@ -333,25 +388,124 @@ func _build_title() -> void:
 
 
 func _build_text() -> void:
+	# The cause, under GAME OVER: small, widely tracked caps between two fading hairlines (RE Requiem's title rhythm).
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 10)
-	row.position = Vector2(0, 222)
-	row.size = Vector2(VIEW.x, 44)
+	row.add_theme_constant_override("separation", 18)
+	row.position = Vector2(0, CAUSE_TOP)
+	row.size = Vector2(VIEW.x, 26)
 	_stage.add_child(row)
-	var skull := _image(row, _icon(Icon.SKULL), Vector2.ZERO, Vector2.ZERO)
-	skull.custom_minimum_size = Vector2(40, 40)
-	_cause = _label(row, 28, UiKit.BLOOD)
+	row.add_child(_side_rule(false))
+	_cause = UiKit.text(row, "", UiKit.Face.UI, 18, UiKit.BLOOD, 7)
 	_cause.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_rule = _label(_stage, 18, UiKit.BONE)
-	_detail = _label(_stage, 15, UiKit.BONE)
-	for entry: Array in [[_rule, 278.0], [_detail, 346.0]]:
-		var label: Label = entry[0]
+	row.add_child(_side_rule(true))
+	_rule = UiKit.text(_stage, "", UiKit.Face.UI_LIGHT, 16, Color(UiKit.BONE, 0.8), 1)
+	_rule.position = Vector2(260, RULE_TOP)
+	_rule.size = Vector2(VIEW.x - 520, 0)
+	_stats = HBoxContainer.new()
+	_stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stats.alignment = BoxContainer.ALIGNMENT_CENTER
+	_stats.add_theme_constant_override("separation", 0)
+	_stats.position = Vector2(0, STATS_TOP)
+	_stats.size = Vector2(VIEW.x, STAT_H)
+	_stage.add_child(_stats)
+	_detail = UiKit.text(_stage, "", UiKit.Face.LORE, UiKit.TYPE_BODY + 2, Color(UiKit.GOLD, 0.9))
+	_detail.position = Vector2(200, VOICE_TOP)
+	_detail.size = Vector2(VIEW.x - 400, 0)
+	for label: Label in [_rule, _detail]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		label.position = Vector2(240, entry[1])
-		label.size = Vector2(800, 0)
+
+
+## The numbers as tiles: a big figure over a quiet caption, brass hairlines between them. A figure that starts with a
+## whole number ("374 M", "3 / 10") counts up to it.
+func _fill_stats(stats: Array) -> void:
+	for child in _stats.get_children():
+		_stats.remove_child(child)
+		child.queue_free()
+	_stat_values.clear()
+	for i in stats.size():
+		if i > 0:
+			var rule := TextureRect.new()
+			rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			rule.texture = _hairline()
+			rule.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			rule.stretch_mode = TextureRect.STRETCH_SCALE
+			rule.custom_minimum_size = Vector2(2, STAT_H - 14)
+			rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			_stats.add_child(rule)
+		var tile := Control.new()
+		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tile.custom_minimum_size = Vector2(STAT_W, STAT_H)
+		_stats.add_child(tile)
+		var body := VBoxContainer.new()  # what rises in; the tile holds its place in the row
+		body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		body.alignment = BoxContainer.ALIGNMENT_CENTER
+		body.add_theme_constant_override("separation", -2)
+		body.size = Vector2(STAT_W, STAT_H)
+		tile.add_child(body)
+		var figure := UiKit.text(body, str(stats[i][0]), UiKit.Face.UI, UiKit.TYPE_NUMBER, UiKit.BONE)
+		figure.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		figure.set_meta("final", figure.text)  # what it counts up to
+		var caption := UiKit.text(body, str(stats[i][1]), UiKit.Face.UI_LIGHT, UiKit.TYPE_CAPTION, UiKit.ASH, 2)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var lead := RegEx.create_from_string("^(\\d+)(.*)$").search(figure.text)
+		if lead != null:
+			_stat_values.append([figure, int(lead.get_string(1)), lead.get_string(2)])
+
+
+func _count_up(label: Label, target: int, rest: String, delay: float) -> void:
+	if Settings.reduce_motion or target <= 1:
+		label.text = str(target) + rest
+		return
+	label.text = "0" + rest
+	var tween := label.create_tween()
+	tween.tween_interval(delay)
+	tween.tween_method(func(v: float) -> void: label.text = str(roundi(v)) + rest, 0.0, float(target), COUNT_TIME) \
+			.set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+	label.pivot_offset = label.size * 0.5
+	tween.tween_property(label, "scale", Vector2.ONE * 1.08, 0.08)
+	tween.tween_property(label, "scale", Vector2.ONE, 0.14)
+
+
+## A horizontal hairline beside the cause, fading out away from the words.
+func _side_rule(right: bool) -> TextureRect:
+	var line := GradientTexture2D.new()
+	line.width = 120
+	line.height = 2
+	line.gradient = Gradient.new()
+	line.gradient.set_color(0, Color(UiKit.BLOOD, 0.7) if right else Color(UiKit.BLOOD, 0.0))
+	line.gradient.set_color(1, Color(UiKit.BLOOD, 0.0) if right else Color(UiKit.BLOOD, 0.7))
+	var rect := TextureRect.new()
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.texture = line
+	rect.custom_minimum_size = Vector2(120, 2)
+	rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return rect
+
+
+## A vertical brass hairline that fades out at both ends.
+func _hairline() -> Texture2D:
+	var line := GradientTexture2D.new()
+	line.width = 2
+	line.height = 64
+	line.fill_from = Vector2(0.5, 0.0)
+	line.fill_to = Vector2(0.5, 1.0)
+	line.gradient = Gradient.new()
+	line.gradient.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	line.gradient.colors = PackedColorArray([Color(UiKit.BRASS, 0.0), Color(UiKit.BRASS, 0.6), Color(UiKit.BRASS, 0.0)])
+	return line
+
+
+## Every figure as one line ("374 M TO THE EXIT  ·  3 / 10 FLOOR"), for tests and anything that wants it as text.
+func stat_text() -> String:
+	var parts: Array[String] = []
+	for tile in _stats.get_children():
+		var labels := tile.find_children("*", "Label", true, false)
+		if labels.size() == 2:
+			parts.append("%s %s" % [labels[0].get_meta("final"), (labels[1] as Label).text])
+	return "  ·  ".join(parts)
 
 
 ## A framed art button: icon + title + hint centred on the panel; hover grows it, focus follows the mouse.
@@ -386,63 +540,97 @@ func _big_button(art: Texture2D, icon: Icon, title: String, sub: String, slot: i
 	content.add_child(line)
 	var glyph := _image(line, _icon(icon), Vector2.ZERO, Vector2.ZERO)
 	glyph.name = "Icon"
-	glyph.custom_minimum_size = Vector2(54, 54)
+	glyph.custom_minimum_size = Vector2(44, 44)
 	glyph.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	glyph.pivot_offset = Vector2(27, 27)
-	var words := VBoxContainer.new()
-	words.name = "Words"
-	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	words.add_theme_constant_override("separation", -4)
-	line.add_child(words)
-	_label(words, 34, Color.WHITE).text = title
-	var hint := _label(words, 13, UiKit.BONE)
+	glyph.pivot_offset = Vector2(22, 22)
+	# The plate holds one thing: the action (user, 29 Nov 2026: a small sub line inside it ran off its glow and read
+	# as clutter). Its context ("NEW RUN · ACT 1 · [R]") sits under the plate, on the dark, where it can be read.
+	var word := UiKit.text(line, title, UiKit.Face.UI, 32, Color.WHITE, 1)
+	word.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var hint := UiKit.text(content, sub, UiKit.Face.UI_LIGHT, UiKit.TYPE_CAPTION + 1, UiKit.BONE, 2)
 	hint.name = "Sub"
-	hint.text = sub
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.position = Vector2(0, BUTTON_SIZE.y - 6)
+	hint.size = Vector2(BUTTON_SIZE.x, 0)
 	button.mouse_entered.connect(button.grab_focus)
 	button.focus_entered.connect(_grow.bind(button, true))
 	button.focus_exited.connect(_grow.bind(button, false))
 	return button
 
 
-func _text_link(text: String) -> Button:
+## The footer, bottom left: each way out as its keycap and a word, clickable (and tappable: a phone gets the words
+## alone, at a fingertip's height). The references (Resident Evil Requiem, Phantom Blade Zero) keep keys here and
+## nowhere else.
+func _build_footer() -> void:
+	_footer = HBoxContainer.new()
+	_footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_footer.add_theme_constant_override("separation", 26)
+	_footer.position = Vector2(FOOTER_SIDE - 6.0, VIEW.y - FOOTER_BOTTOM - 40.0)
+	_stage.add_child(_footer)
+	_hint("R", "TRY AGAIN").pressed.connect(_leave.bind(false))
+	_revive_hint = _hint("V", "REVIVE")
+	_revive_hint.pressed.connect(_leave.bind(true))
+	_menu = _hint("ESC", "MAIN MENU")
+	_menu.pressed.connect(_to_menu)
+	_share = _hint("C", "COPY RESULT")
+	_share.pressed.connect(_copy_result)
+	_share.visible = false
+
+
+func _hint(key: String, words: String) -> Button:
 	var button := Button.new()
-	button.text = TouchControls.keyless(text)
 	button.flat = true
-	button.icon = _icon(Icon.HOME)
-	button.expand_icon = true
-	button.add_theme_constant_override("icon_max_width", 26)
-	button.add_theme_font_override("font", _font)
-	button.add_theme_font_size_override("font_size", 16)
-	button.add_theme_color_override("font_color", UiKit.BONE)
-	for state in ["font_hover_color", "font_focus_color", "font_hover_pressed_color"]:
-		button.add_theme_color_override(state, UiKit.BLOOD)
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	var tall := TouchControls.TAP_HEIGHT if TouchControls.active() else 34.0  # a fingertip's height, same centre
-	button.position = Vector2(VIEW.x * 0.5 - 90, BUTTON_TOP + BUTTON_SIZE.y + 36 - (tall - 34.0) * 0.5)
-	button.size = Vector2(180, tall)
+	_footer.add_child(button)
+	var line := HBoxContainer.new()
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_theme_constant_override("separation", 10)
+	line.set_anchors_preset(Control.PRESET_FULL_RECT)
+	button.add_child(line)
+	if not TouchControls.active():
+		# keycap.png's plate fills only the middle ~60% of its square: drawn at 30 px it was a sliver, so it gets room.
+		var cap := UiKit.keycap(line, key)
+		cap.custom_minimum_size = Vector2(maxf(52.0, 15.0 * key.length() + 34.0), 46)
+		var letter := cap.get_child(0) as Label
+		letter.add_theme_font_override("font", UiKit.face(UiKit.Face.UI))
+		letter.add_theme_font_size_override("font_size", 15)
+	var label := UiKit.text(line, words, UiKit.Face.UI, 16, UiKit.BONE, 2)
+	label.name = "Words"
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.size_flags_vertical = Control.SIZE_FILL
+	var fit := func() -> void: button.custom_minimum_size = Vector2(line.get_combined_minimum_size().x,
+			TouchControls.TAP_HEIGHT if TouchControls.active() else 46.0)
+	line.minimum_size_changed.connect(fit)
+	fit.call()
 	button.mouse_entered.connect(button.grab_focus)
-	_stage.add_child(button)
+	button.focus_entered.connect(func() -> void: label.add_theme_color_override("font_color", UiKit.BLOOD))
+	button.focus_exited.connect(func() -> void: label.add_theme_color_override("font_color", UiKit.BONE))
 	return button
+
+
+func _hint_words(button: Button, words: String) -> void:
+	(button.find_child("Words", true, false) as Label).text = words
 
 
 func _build_business() -> void:
 	_business_box = VBoxContainer.new()
 	_business_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_business_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	_business_box.add_theme_constant_override("separation", 8)
+	_business_box.add_theme_constant_override("separation", 6)
 	_business_box.position = Vector2(240, BUSINESS_TOP)
 	_business_box.size = Vector2(800, 40)
 	_stage.add_child(_business_box)
-	_business = _label(_business_box, 15, UiKit.BONE)
-	_business.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_business = UiKit.text(_business_box, "", UiKit.Face.UI_LIGHT, UiKit.TYPE_CAPTION, UiKit.ASH, 2)
+	_business.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_business.add_theme_constant_override("line_spacing", 2)
 	_unlock_bar = ProgressBar.new()
 	_unlock_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_unlock_bar.show_percentage = false
 	_unlock_bar.max_value = 1.0
 	_unlock_bar.step = 0.0
 	_unlock_bar.custom_minimum_size = UNLOCK_BAR_SIZE
-	_unlock_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_unlock_bar.size_flags_horizontal = Control.SIZE_SHRINK_END
 	var track := StyleBoxFlat.new()
 	track.bg_color = Color(0, 0, 0, 0.6)
 	track.set_corner_radius_all(3)
@@ -472,18 +660,6 @@ func _image(parent: Node, texture: Texture2D, at: Vector2, extent: Vector2) -> T
 	rect.position = at
 	rect.size = extent
 	return rect
-
-
-func _label(parent: Node, font_size: int, color: Color) -> Label:
-	var label := Label.new()
-	label.add_theme_font_override("font", _font)
-	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_color", color)
-	if font_size >= 16:
-		label.add_theme_constant_override("outline_size", floori(font_size / 6.0))
-		label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	parent.add_child(label)
-	return label
 
 
 func _sound(path: String, volume_db: float) -> AudioStreamPlayer:

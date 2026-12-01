@@ -563,7 +563,7 @@ func _build() -> void:
 		burst.emitting = false
 		_bursts.append(burst)
 	var n := maxi(int(move["to"]["season"]), 1)
-	_overline = _label(_stage, "SEASON %d  ·  %s" % [n, Season.theme(n)["name"]], 13, ASH, _display)
+	_overline = _label(_stage, "SEASON %d  ·  %s" % [n, Season.theme(n)["name"]], 14, ASH, UiKit.face(UiKit.Face.UI_LIGHT, 4))
 	_overline.name = "Overline"
 	_centre_line(_overline, OVERLINE_TOP)
 	var rules := Hairlines.new()
@@ -588,14 +588,14 @@ func _build() -> void:
 	_gain_box.position = Vector2(0, GAIN_TOP)
 	_stage.add_child(_gain_box)
 	_gain = _label(_gain_box, "+0", 52, UiKit.GOLD, _numbers, 7)
-	var unit := _label(_gain_box, "DREAD", 15, ASH, _display)
+	var unit := _label(_gain_box, "DREAD", 15, ASH, UiKit.face(UiKit.Face.UI_LIGHT, 4))
 	unit.size_flags_vertical = Control.SIZE_SHRINK_END
 	unit.custom_minimum_size.y = 46
 	unit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_total = _label(_stage, "", 17, UiKit.BONE, _numbers)
 	_total.name = "Total"
 	_centre_line(_total, TOTAL_TOP)
-	_roads = _label(_stage, _roads_words(), 12, ASH, _display)
+	_roads = _label(_stage, _roads_words(), 14, ASH, UiKit.face(UiKit.Face.UI_LIGHT, 2))
 	_roads.name = "Roads"
 	_centre_line(_roads, ROADS_TOP)
 	_flash = ColorRect.new()

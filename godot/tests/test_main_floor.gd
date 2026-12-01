@@ -887,7 +887,7 @@ func test_a_floor_shows_its_cards_after_its_title() -> void:
 func test_the_title_card_names_the_act_and_the_floor() -> void:
 	var main := _spawn_floor([], 3)
 	var words: Array = main.floor_card.find_children("*", "Label", true, false).map(func(label: Label) -> String: return label.text)
-	assert_true(words.has(main.rule.act_name.to_upper()), str(words))
+	assert_true(words.has(main.rule.act_name.to_upper().capitalize()), str(words))  # the display face, title case
 	assert_true(words.has("FLOOR 3 / %d" % StageRule.FLOORS_PER_ACT), str(words))
 	main._show_message("EMPTY")
 	assert_true(main.floor_card.is_queued_for_deletion(), "news clears it")
@@ -958,7 +958,7 @@ func test_an_ending_waits_for_you_to_carry_on() -> void:
 	var ending: Control = main.get_node("Overlays/Ending")
 	var texts := ending.find_children("*", "Label", true, false).map(func(label: Label) -> String: return label.text)
 	assert_true(texts.has(Lore.ACT_ENDINGS[0]), str(texts))
-	assert_true(texts.has("THE END OF ACT I"))
+	assert_true(texts.has("The End of Act I"), str(texts))  # the display face, title case
 	assert_true(ending.find_child("CarryOn", true, false) is Button)
 
 
@@ -966,7 +966,8 @@ func test_the_voice_speaks_on_the_death_screen() -> void:
 	var main := _spawn_floor([], 3)
 	main._lose_game("devil")
 	var line := Lore.voice("devil", MetaState.stat("deaths"), clampf(main._progress(), 0.0, 1.0), main.rule.floor_in_act)
-	assert_true(main.death_screen._detail.text.ends_with(line), main.death_screen._detail.text)
+	assert_true(main.death_screen._detail.text.contains(line), main.death_screen._detail.text)
+	assert_true(main.death_screen.stat_text().contains("TO THE EXIT"), main.death_screen.stat_text())
 
 
 func test_worn_gear_shapes_the_flashlight_and_the_flip() -> void:
@@ -1150,9 +1151,9 @@ func test_dying_in_the_daily_offers_its_result_and_practice() -> void:
 	assert_true(main.death_screen._revive.disabled, "one life in the Daily")
 	assert_true(main.death_screen._share.visible, "the ranked result, ready to copy")
 	assert_eq(main.death_screen._share_text, Daily.share_text(Daily.today(), Daily.result, Daily.result_time))
-	var detail: String = main.death_screen._detail.text
-	assert_true(detail.contains("Daily #%d, floor 2 / %d" % [Daily.number(Daily.today()), Daily.FLOORS]), detail)
-	assert_false(detail.contains("Act "), "a Daily isn't an act")
+	var detail: String = main.death_screen.stat_text()
+	assert_true(detail.contains("2 / %d DAILY #%d" % [Daily.FLOORS, Daily.number(Daily.today())]), detail)
+	assert_false(detail.contains("ACT "), "a Daily isn't an act")
 	Daily.result.clear()
 	Daily.result_time = 0.0
 
@@ -1263,8 +1264,8 @@ func test_dying_in_the_long_night_offers_another_run_not_a_revive() -> void:
 	main._lose_game("devil")
 	assert_true(main.death_screen._retry_sub.text.begins_with("RUN IT AGAIN"), main.death_screen._retry_sub.text)
 	assert_true(main.death_screen._revive.disabled, "no revives in a race")
-	var detail: String = main.death_screen._detail.text
-	assert_true(detail.contains("The Long Night #3"), detail)
+	var detail: String = main.death_screen.stat_text()
+	assert_true(detail.contains("LONG NIGHT #3"), detail)
 	_clear_race()
 
 
@@ -1520,7 +1521,7 @@ func test_dying_in_the_abyss_names_the_depth_and_the_deepest() -> void:
 	MetaState.abyss_best = 12
 	var main := _spawn_floor([], StageRule.LAST_FLOOR + 7)
 	main._lose_game("devil")
-	var detail: String = main.death_screen._detail.text
-	assert_true(detail.contains("The Abyss, depth 7"), detail)
-	assert_true(detail.contains("deepest 12"), detail)
-	assert_eq(main.death_screen._retry_sub.text, "NEW RUN  ·  THE ABYSS  ·  [R]")
+	var detail: String = main.death_screen.stat_text()
+	assert_true(detail.contains("7 ABYSS DEPTH"), detail)
+	assert_true(detail.contains("12 DEEPEST"), detail)
+	assert_eq(main.death_screen._retry_sub.text, "NEW RUN  ·  THE ABYSS")  # its key is the footer's keycap

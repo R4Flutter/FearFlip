@@ -173,6 +173,7 @@ func tick(delta: float) -> void:
 
 func _go(next: Step) -> void:
 	step = next
+	RunState.log_event("tutorial_step", {"step": Step.keys()[next], "s_in": snappedf(_t, 0.1)})  # the FTUE funnel
 	_t = 0.0
 	main.paper_map.sheet.highlight = RINGS.get(next, "")
 

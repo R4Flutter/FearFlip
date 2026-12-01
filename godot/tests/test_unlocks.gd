@@ -21,6 +21,21 @@ func teardown() -> void:
 	RunState.start_run(1)
 
 
+## ARCHITECTURE.md rule 7 (audit E-01): real money buys looks only. Nothing that changes a run is sellable, and no
+## Altar row prices anything but shards.
+func test_money_never_buys_a_runs_odds() -> void:
+	for kind: String in ["omen", "slot", "torch"]:
+		assert_false(Unlocks.SELLABLE_KINDS.has(kind), "%s changes a run: shards only" % kind)
+	for kind: String in Unlocks.SELLABLE_KINDS:
+		assert_true(Unlocks.KINDS.has(kind), "%s is an Altar kind" % kind)
+	for entry: Dictionary in Unlocks.ALTAR:
+		var id: String = entry["id"]
+		assert_true(entry["cost"] is int and entry["cost"] >= 0, "%s costs whole shards" % id)
+		for paid: String in ["sku", "price", "usd", "iap", "store"]:
+			if entry.has(paid):
+				assert_true(Unlocks.SELLABLE_KINDS.has(entry["kind"]), "%s (%s) may not be sold for money" % [id, entry["kind"]])
+
+
 func test_every_altar_item_is_a_real_option() -> void:
 	var defaults := {}
 	var cheapest := 9999
@@ -179,7 +194,8 @@ func test_next_unlock_fills_the_bar() -> void:
 		pass
 	assert_eq(MetaState.next_unlock(), "", "everything owned")
 	for entry: Dictionary in Unlocks.ALTAR:
-		if not entry.has("event") and not entry.has("gift"):  # an event's cosmetics wait for it (test_live_ops), a gift is claimed
+		# An event's cosmetics wait for it (test_live_ops), a gift is claimed, a Fear Pass look is won (test_season_pass).
+		if not entry.has("event") and not entry.has("gift") and not entry.has("pass"):
 			assert_true(MetaState.owns(entry["id"]), entry["id"])
 	assert_eq(MetaState.unlock_progress(), 1.0)
 
@@ -261,10 +277,10 @@ func test_a_challenge_item_is_given_or_paid_out_if_you_own_it() -> void:
 	assert_eq(MetaState.shards, shards + Unlocks.item(item)["cost"], "already yours: its price instead")
 
 
-func test_a_first_bestiary_sighting_pays_once() -> void:
+func test_a_first_sighting_pays_once() -> void:
 	var shards := MetaState.shards
 	var news := MetaState.record({"devil_wakes": 1})
-	assert_true(news.has("BESTIARY  ·  THE DEVIL"), str(news))
+	assert_true(news.has("FIRST SIGHTING  ·  THE DEVIL"), str(news))
 	assert_eq(MetaState.shards, shards + MetaState.BESTIARY_SHARDS)
 	assert_eq(MetaState.record({"devil_wakes": 1}), [], "seen already")
 	assert_eq(MetaState.shards, shards + MetaState.BESTIARY_SHARDS)

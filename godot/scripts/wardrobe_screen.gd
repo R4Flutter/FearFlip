@@ -8,15 +8,16 @@ extends SafeArea  # its panels hug the edges: clear of a phone's notch
 ## WORN / GIFT / a padlock). A drag on the body turns it. MainMenu._open_wardrobe builds it and lends it its helpers.
 
 const TABS: Array[Array] = [["hero", "CHARACTER"], ["outfit", "OUTFIT"]]
-const INFO := Rect2(24, 92, 300, 580)
-const SIDE := Rect2(776, 92, 480, 580)
-const PAD := 12.0
+## Both panels' rects, as the profile's: content starts UiKit.PANEL_PAD in, clear of the iron frame (_plate).
+const INFO := Rect2(12, 80, 336, 620)
+const SIDE := Rect2(764, 80, 504, 620)
+const INFO_INNER := Vector2(280, 540)
 const TABS_H := 34.0
-const GRID := Rect2(12, 92, 456, 476)
-const CARD := Vector2(146, 200)
+const GRID := Rect2(0, 72, 448, 468)
+const CARD := Vector2(138, 190)  # three and the scroll bar across GRID
 const GAP := 9.0
 const NAME_H := 40.0
-const ACTION_H := 52.0
+const ACTION_H := 54.0
 ## A card's rarity glow, from its foot up (share of its height), and its strength.
 const GLOW_RISE := 0.75
 const GLOW_ALPHA := 0.55
@@ -48,7 +49,7 @@ func _ready() -> void:
 	_build_tabs(side)
 	_count = menu._label(side, "", 12, UiKit.DIM)
 	_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	menu._place(_count, Vector2(PAD, PAD + TABS_H + 14), Vector2(GRID.size.x, 0))
+	menu._place(_count, Vector2(0, TABS_H + 10), Vector2(GRID.size.x, 0))
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
@@ -60,9 +61,9 @@ func _ready() -> void:
 	_grid.add_theme_constant_override("h_separation", int(GAP))
 	_grid.add_theme_constant_override("v_separation", int(GAP))
 	scroll.add_child(_grid)
-	var hint := menu._label(self, "DRAG TO TURN", 11, Color(UiKit.BONE, 0.45), menu._tracked(menu._body, 3))
+	var hint := menu._label(self, "DRAG TO TURN", 14, Color(UiKit.BONE, 0.72), menu._tracked(menu._body, 3))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu._place(hint, Vector2(INFO.end.x, MainMenu.VIEW.y - 34), Vector2(SIDE.position.x + wide - INFO.end.x, 0))
+	menu._place(hint, Vector2(INFO.end.x, MainMenu.VIEW.y - 44), Vector2(SIDE.position.x + wide - INFO.end.x, 0))
 	if _pick.is_empty():
 		_pick = MetaState.wearing(_kind)
 	_refresh()
@@ -113,7 +114,7 @@ func _build_tabs(side: Control) -> void:
 	strip.set_content_margin_all(2)
 	bar.add_theme_stylebox_override("panel", strip)
 	side.add_child(bar)
-	menu._place(bar, Vector2(PAD, PAD), Vector2(GRID.size.x, TABS_H))
+	menu._place(bar, Vector2.ZERO, Vector2(GRID.size.x, TABS_H))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 0)
 	bar.add_child(row)
@@ -160,11 +161,11 @@ func _fill_grid() -> void:
 	_paint_cards()
 
 
-## This tab's rows: a gift shows once its season has opened.
+## This tab's rows: a gift or a Fear Pass look shows once its season has opened.
 func _rows() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	for entry: Dictionary in Unlocks.of_kind(_kind):
-		if not entry.has("gift") or Season.current() >= entry["gift"] or MetaState.owns(entry["id"]):
+		if Season.current() >= int(entry.get("gift", entry.get("pass", 0))) or MetaState.owns(entry["id"]):
 			rows.append(entry)
 	return rows
 
@@ -255,11 +256,11 @@ func _fill_info() -> void:
 	if entry.is_empty():
 		return
 	var tint := rarity_color(entry)
-	var width := INFO.size.x - 2 * PAD - 8
+	var width := INFO_INNER.x
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)
 	_info.add_child(column)
-	menu._place(column, Vector2(PAD + 4, PAD + 6), Vector2(width, 0))
+	menu._place(column, Vector2.ZERO, Vector2(width, 0))
 	var grade := "%s %s" % [entry.get("rarity", "COMMON"), "OUTFIT" if _kind == "outfit" else "CHARACTER"]
 	var pill := _pill(column, grade, tint, 12)
 	pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -282,13 +283,15 @@ func _fill_info() -> void:
 			dot.custom_minimum_size = Vector2(10, 18)
 			menu._label(line, part, 14, UiKit.BONE)
 	var action := _action_button()
-	menu._place(action, Vector2(PAD + 4, INFO.size.y - PAD - ACTION_H - 4), Vector2(width, ACTION_H))
+	menu._place(action, Vector2(0, INFO_INNER.y - ACTION_H), Vector2(width, ACTION_H))
 
 
 ## Where it comes from, in a few words.
 func _source(entry: Dictionary) -> String:
 	if entry.has("gift"):
 		return "SEASON %d GIFT" % entry["gift"]
+	if entry.has("pass"):
+		return "SEASON %d PASS  ·  LEVEL %d" % [entry["pass"], entry["pass_level"]]
 	if entry["cost"] == 0:
 		return "YOURS FROM THE START"
 	return "THE ALTAR  ·  %d SHARDS" % entry["cost"]
@@ -308,9 +311,16 @@ func _action_button() -> Button:
 	elif not MetaState.owns(id):
 		button.text = "SEASON %d GIFT" % item["gift"] if item.has("gift") else "AT THE ALTAR"
 		button.disabled = true
+		if Season.current() <= int(item.get("pass", -1)):
+			button.text = "PASS LEVEL %d" % item["pass_level"]
+		elif _kind == "outfit" and item["cost"] > 0:  # the Altar lists no outfits: a past season's suit is bought here
+			button.text = "BUY  ·  %d" % item["cost"]
+			button.disabled = not MetaState.can_buy(id)
+			button.pressed.connect(_buy.bind(id))
 	elif MetaState.wearing(_kind) == id:
 		button.text = "EQUIPPED"
 		button.disabled = true
+		button.add_theme_color_override("font_disabled_color", UiKit.GOLD)  # worn: a state to read, not a dead button
 	else:
 		button.text = "EQUIP"
 		button.pressed.connect(_equip.bind(id))
@@ -331,6 +341,18 @@ func _equip(id: String) -> void:
 	if action != null:
 		action.grab_focus()
 	_flash(UiKit.GOLD, 0.25)
+
+
+func _buy(id: String) -> void:
+	if not MetaState.buy(id):
+		return
+	menu._shard_count.text = str(MetaState.shards)
+	play_claim(self)
+	_flash(rarity_color(Unlocks.item(id)), 0.5)
+	_refresh()
+	var action := _info.get_node_or_null("Action") as Button
+	if action != null:
+		action.grab_focus()
 
 
 func _claim(id: String) -> void:
@@ -400,13 +422,17 @@ func _pill(parent: Control, words: String, tint: Color, font_size := 10) -> Pane
 func _plate(rect: Rect2) -> Control:
 	var plate := Panel.new()
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := UiKit.card_style()
-	style.bg_color.a = 0.86
-	plate.add_theme_stylebox_override("panel", style)
+	plate.add_theme_stylebox_override("panel", UiKit.panel_style(0.94))  # the painted horned panel (29 Nov 2026)
 	add_child(plate)
 	menu._place(plate, rect.position, rect.size)
-	UiKit.corners(self, plate)
-	return menu._holder(plate, "Contents")
+	if not UiKit.painted():
+		UiKit.corners(self, plate)
+	var contents := menu._holder(plate, "Contents")
+	contents.offset_left = UiKit.PANEL_PAD.x
+	contents.offset_top = UiKit.PANEL_PAD.y
+	contents.offset_right = -UiKit.PANEL_PAD.x
+	contents.offset_bottom = -UiKit.PANEL_PAD.y
+	return contents
 
 
 func _clear(node: Node) -> void:

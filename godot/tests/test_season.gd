@@ -26,11 +26,13 @@ func setup() -> void:
 	RunState.load_save()
 	Season.on = true
 	Season.at = Season.opens(1) + HOUR
+	Season.first_escape_on = false  # exact payouts below; test_the_first_escape_of_a_day_lifts_the_low_tiers has the road
 
 
 func teardown() -> void:
 	Season.on = false
 	Season.at = 0.0
+	Season.first_escape_on = true
 	RunState.mode = "campaign"
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(PROFILE))
 	MetaState._loaded = false
@@ -321,6 +323,25 @@ func test_the_lantern_needs_real_play_and_its_daily_owns_the_date() -> void:
 	assert_eq(Season.dread, before - Season.VERSUS_LOSS)
 
 
+## Audit S-02: a casual player sat in BRONZE all season. The day's first escape (a season floor or a ranked Daily
+## floor, a medal improved or not) pays FIRST_ESCAPE once a UTC day, never times the Lantern, and only below GOLD.
+func test_the_first_escape_of_a_day_lifts_the_low_tiers() -> void:
+	Season.first_escape_on = true
+	Season.refresh(1)
+	assert_eq(Season.record(1, 2, "bronze"), Season.RECORD_DREAD[1] + Season.FIRST_ESCAPE, "a new medal and the day's first escape")
+	assert_eq(Season.record(1, 2, "bronze"), 0, "once a day")
+	Season.at += 86400.0
+	assert_eq(Season.record(1, 2, "bronze"), Season.FIRST_ESCAPE, "the next day: an escape that improves nothing still counts")
+	Season.at += 86400.0
+	var day := Season.today()
+	Season.light(day, "key")
+	assert_eq(Season.daily("bronze", false, day), roundi(Season.DAILY_DREAD["bronze"] * Season.LANTERN) + Season.FIRST_ESCAPE,
+			"the Daily's floor at x1.5, the first escape not")
+	Season.at += 86400.0
+	Season.dread = Season.TIERS[Season.FIRST_ESCAPE_BELOW]["from"]
+	assert_eq(Season.record(1, 2, "bronze"), 0, "from GOLD up the road pays nothing")
+
+
 func test_seven_lit_days_give_a_ward_and_a_gap_starts_over() -> void:
 	Season.refresh(1)
 	for d in Season.WARD_DAYS:
@@ -409,7 +430,8 @@ func test_the_dashboard_shows_the_season_and_its_card_once() -> void:
 	var title := menu._campaign.find_child("Season", true, false) as Label
 	assert_eq(title.text, "SEASON 1  ·  THE HOLLOW BELL")
 	assert_eq((menu._campaign.find_child("SeasonTier", true, false) as Label).text, "BRONZE V  ·  484 TO SILVER")
-	assert_eq((menu._campaign.find_child("SeasonLantern", true, false) as Label).text, "TODAY'S DAILY LIGHTS ×1.5")
+	assert_eq((menu._campaign.find_child("SeasonLantern", true, false) as Label).text, "×1.5")
+	assert_eq((menu._campaign.find_child("SeasonLanternWhen", true, false) as Label).text, "UNLIT")
 	assert_true(menu._profile_card.find_child("Crest", true, false) != null, "your tier on your own card")
 	for theme: Dictionary in Season.THEMES:
 		var longest := "SEASON 16  ·  %s" % theme["name"]
@@ -439,6 +461,53 @@ func test_before_season_1_the_dashboard_counts_down_to_it() -> void:
 	assert_eq(menu._season_card, null)
 	assert_eq(menu._acts.find_child("SeasonMedals", true, false), null)
 	assert_eq(menu._profile_card.find_child("Crest", true, false), null)
+
+
+# --- audit C-01: every season opens the acts again; audit R-03: the Lantern lights in any mode -------------------
+
+func test_a_new_season_opens_every_act_again_for_a_veteran() -> void:
+	MetaState.acts_unlocked = 2
+	RunState.start_run(1)
+	RunState.run_season = 1
+	RunState.master_act("A")  # Act I's Gate escaped in Season 1
+	assert_true(MetaState.act_cleared(1))
+	assert_false(RunState.start_run(1), "no replays within the season")
+	assert_eq(MetaState.play_act(), 2, "PLAY goes on to Act II")
+	Season.at = Season.opens(2) + HOUR
+	assert_false(MetaState.act_cleared(1), "Season 2: Act I is open again")
+	assert_eq(MetaState.play_act(), 1, "the climb starts at Act I's new floors")
+	assert_true(RunState.start_run(1))
+	assert_eq(RunState.run_season, 2)
+	Season.record(2, Season.gate_floor(1), "bronze")
+	assert_true(Season.seal_broken("act1"), "the PLATINUM seal can break again")
+	Season.dread = 1600
+	assert_eq(Season.TIERS[Season.tier()]["id"], "platinum", "so the veteran climbs past GOLD")
+
+
+func test_a_run_from_last_season_clears_nothing_in_the_new_one() -> void:
+	RunState.start_run(1)
+	Season.at = Season.opens(2) + HOUR
+	Season.clear_act(1, 1)  # a Season 1 run's Gate, escaped after Monday's change
+	assert_false(MetaState.act_cleared(1))
+	Season.clear_act(2, 1)
+	assert_true(MetaState.act_cleared(1))
+	_relaunch()
+	assert_true(MetaState.act_cleared(1), "kept in the profile")
+
+
+func test_the_campaign_lights_the_lantern_too() -> void:
+	RunState.start_run(1)
+	var main := _floor_scene()
+	assert_false(Season.lit(Season.today()))
+	main._take_key(0)
+	assert_true(Season.lit(Season.today()), "a key on a campaign floor lights today's Lantern")
+
+
+func test_a_tutorial_floor_lights_nothing() -> void:
+	RunState.start_tutorial()
+	var main := _floor_scene()
+	main._take_key(0)
+	assert_false(Season.lit(Season.today()))
 
 
 func _menu() -> MainMenu:

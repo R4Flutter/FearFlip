@@ -49,8 +49,8 @@ const QUESTS: Array[Dictionary] = [
 	{"id": "q_daily_play", "text": "Play today's Daily.", "stat": "daily_runs", "goal": 1, "shards": 15},
 	{"id": "q_daily_clear", "text": "Finish today's Daily.", "stat": "daily_clears", "goal": 1, "shards": 30},
 	{"id": "q_note_1", "text": "Find a lore note.", "stat": "notes", "goal": 1, "shards": 20},
-	{"id": "q_deaths_3", "text": "Die 3 times. It happens.", "stat": "deaths", "goal": 3, "shards": 15},
 ]
+## (No quest pays for dying: its fastest way done would be walking into the Devil. Audit R-07, 28 Nov 2026.)
 
 ## The profile's Daily state (saved in MetaState's file): the last ranked try and its result, the streak, and the
 ## day's quests (dealt on quest_day; their counters start from quest_base; `rerolled` = the one swapped out).
@@ -206,6 +206,7 @@ static func check_quests() -> Array[String]:
 		if not quests_done.has(id) and progress(id) >= quest(id)["goal"]:
 			quests_done.append(id)
 			MetaState.shards += quest(id)["shards"]
+			SeasonPass.earn(SeasonPass.QUEST_EMBERS)
 			news.append("QUEST  ·  " + quest(id)["text"])
 	return news
 

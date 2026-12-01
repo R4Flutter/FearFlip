@@ -356,6 +356,57 @@ func test_a_player_gone_mid_grab_stops_it() -> void:
 
 ## A real versus floor for the runner (the room's maker, round 1) or the Devil (its friend): fixed seed, never the save.
 ## `intro` = the grab the host dealt (seconds; 0 = none).
+## Audit MP-02: the Devil's game checks the referee's END against what it saw (the clock since GO, the keys and the
+## exit the referee reported, the shortest escape the maze allows), and a round the two disagree on counts for nobody.
+func test_the_devils_game_checks_what_the_referee_says() -> void:
+	var fast := 30.0
+	assert_true(Versus.agrees(Versus.Result.ESCAPED, 95.0, 94.0, 2, 2, true, 40.0, fast), "an escape it saw happen")
+	assert_false(Versus.agrees(Versus.Result.ESCAPED, 95.0, 94.0, 1, 2, true, 40.0, fast), "a key short")
+	assert_false(Versus.agrees(Versus.Result.ESCAPED, 95.0, 94.0, 2, 2, false, 40.0, fast), "the exit never opened")
+	assert_false(Versus.agrees(Versus.Result.ESCAPED, 20.0, 20.5, 2, 2, true, 40.0, fast), "faster than the maze allows")
+	assert_false(Versus.agrees(Versus.Result.ESCAPED, 60.0, 95.0, 2, 2, true, 40.0, fast), "a time shaved off")
+	assert_false(Versus.agrees(Versus.Result.CAUGHT, 180.0, 95.0, 0, 2, false, 40.0, fast), "a catch stretched later")
+	assert_true(Versus.agrees(Versus.Result.CAUGHT, 95.0, 96.5, 0, 2, false, 40.0, fast), "a catch, the trips apart")
+	assert_false(Versus.agrees(Versus.Result.TIME, 95.0, 95.0, 0, 2, false, 40.0, fast), "out of time with time left")
+	assert_true(Versus.agrees(Versus.Result.TIME, 240.0, 240.0, 0, 2, false, 0.0, fast), "the clock ran out here too")
+	assert_true(Versus.agrees(Versus.Result.RUNNER_LEFT, 5.0, 90.0, 0, 2, false, 40.0, fast), "a forfeit isn't checked")
+	var layout := FloorLayout.generate(42, 12)
+	assert_true(Versus.min_escape_seconds(layout, 6.0, 2.4) > 0.0, "a real maze takes time to cross")
+	var played := {"host_ran": true, "result": Versus.Result.ESCAPED, "seconds": 90.0}
+	var other := {"host_ran": false, "result": Versus.Result.CAUGHT, "seconds": 80.0, "disputed": true}
+	assert_eq(Versus.winner(_rounds([played, other])), "", "a disputed round leaves the match without a winner")
+	assert_eq(Versus.decode(Versus.encode([Versus.CONFIRM, 1, 0])), [Versus.CONFIRM, 1, 0], "CONFIRM on the wire")
+
+
+func test_a_lying_escape_is_disputed_and_banks_nothing() -> void:
+	MetaState.stats = {}
+	var main := _spawn_versus(false)
+	main.versus._take([Versus.GO, 1])
+	main.elapsed = 5.0
+	main.versus._take([Versus.END, 1, Versus.Result.ESCAPED, 5.0])  # five seconds in, no key, no exit
+	assert_true(main.versus.over and main.versus.disputed, "disputed")
+	assert_true(Versus.results[-1]["disputed"])
+	assert_eq(MetaState.stat("vs_rounds"), 1, "a round played (Weekly counts it)")
+	assert_eq(MetaState.stat("vs_hunts"), 1)
+	assert_eq(MetaState.stat("vs_devil_wins"), 0, "no loss or win on the career")
+	assert_eq(main.versus._title(), VersusMatch.DISPUTED_TITLE)
+
+
+func test_the_referee_banks_once_the_devil_agrees() -> void:
+	MetaState.stats = {}
+	var main := _spawn_versus(true)
+	main.versus._take([Versus.READY, 1])
+	main._lose_game("devil")
+	assert_true(main.versus._awaiting_confirm, "waits for the Devil's word")
+	assert_eq(MetaState.stat("vs_rounds"), 0, "nothing banked yet")
+	main.versus._take([Versus.CONFIRM, 1, 0])
+	assert_false(main.versus._awaiting_confirm)
+	assert_true(main.versus.disputed, "the Devil disputed it")
+	assert_eq(MetaState.stat("vs_rounds"), 1, "a round played, nothing more")
+	main.versus._take([Versus.CONFIRM, 1, 1])
+	assert_true(main.versus.disputed, "a second CONFIRM changes nothing")
+
+
 func _spawn_versus(as_runner: bool, hard := false, intro := 0.0) -> Node3D:
 	Versus.reset()
 	Versus.host = as_runner

@@ -13,7 +13,7 @@ const FRAME := ART + "card_frame.png"
 const BACKDROP := ART + "pick_backdrop.png"
 const SIGILS := ART + "omen_sigils.png"
 const SIGIL_CELL := 256
-const CARD_SIZE := Vector2(250, 340)
+const CARD_SIZE := Vector2(250, 375)  # tall enough for a three-line rule over the frame's ring
 ## The words' margins inside card_frame.png (left, top, right, bottom): its border, the skull, the ring.
 const FRAME_INSET := Vector4(24, 42, 24, 50)
 const CARD_GAP := 28
@@ -57,12 +57,10 @@ func _ready() -> void:
 	column.grow_vertical = GROW_DIRECTION_BOTH
 	column.add_theme_constant_override("separation", 22)
 	add_child(column)
-	_title = _label(column, 32, UiKit.BONE)
+	# The picker's one display line (UiKit type system): the gothic face, title case (set in show()).
+	_title = UiKit.text(column, "", UiKit.Face.DISPLAY, 44, UiKit.BONE)
+	_title.mouse_filter = MOUSE_FILTER_IGNORE
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var tracked := FontVariation.new()
-	tracked.base_font = _font
-	tracked.spacing_glyph = 4
-	_title.add_theme_font_override("font", tracked)
 	_row = HBoxContainer.new()
 	_row.mouse_filter = MOUSE_FILTER_IGNORE
 	_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -106,7 +104,7 @@ func _show(title: String, ids: Array, pickable: bool) -> void:
 	_ids.assign(ids)
 	_pickable = pickable
 	mouse_filter = MOUSE_FILTER_STOP if pickable else MOUSE_FILTER_IGNORE
-	_title.text = title
+	_title.text = title.capitalize().replace(" A ", " a ").replace(" The ", " the ").replace(" Of ", " of ")
 	_title.visible = title != ""
 	_backdrop.visible = pickable and _backdrop.texture != null
 	for child in _row.get_children():
@@ -143,6 +141,7 @@ func _card(id: String, index: int) -> Button:
 	if frame != null:
 		var framed := StyleBoxTexture.new()
 		framed.texture = frame
+		framed.set_meta(UiKit.SAFE, {"inset": FRAME_INSET, "art": Vector2.ZERO})
 		framed.modulate_color = Color.WHITE.lerp(color, 0.3)
 		style = framed
 	else:
@@ -165,7 +164,7 @@ func _card(id: String, index: int) -> Button:
 	body.offset_bottom = -inset.w
 	body.add_theme_constant_override("separation", 8)
 	button.add_child(body)
-	var tag := _label(body, 12, color)
+	var tag := _label(body, 14, color)
 	tag.text = KIND_TAGS.get(kind, "")
 	tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var tracked := FontVariation.new()
@@ -195,6 +194,7 @@ func _card(id: String, index: int) -> Button:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	UiKit.rule(body, 0.0, true)
 	var text := _label(body, 15, UiKit.BONE)
+	text.add_theme_font_override("font", UiKit.face(UiKit.Face.UI_LIGHT))  # a card's rule: running text, Oswald Regular
 	text.text = card.get("text", "")
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

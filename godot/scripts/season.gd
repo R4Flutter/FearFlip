@@ -10,12 +10,13 @@ extends RefCounted
 ## (like LiveOps) unless a test turns it on and sets `at`.
 ## The private ladder (plans/14 §4, Phase 1b): every road pays dread, but only for progress that can't be repeated for
 ## profit (a ranked Daily floor, a better season record, a new Long Night medal, a counted VERSUS round). Dread climbs
-## TIERS, whose top ones need this season's Gates broken as seals; the Lantern (lit by real play on today's Daily)
+## TIERS, whose top ones need this season's Gates broken as seals; the Lantern (lit by real play in any mode)
 ## doubles the day's gains. It's yours alone until the server checks every road (Phase 2): nothing here is shown to
 ## other players, and there are no Labyrinth Lords or board places.
 
-## Season 1 opens Monday 9 Nov 2026, 09:00 UTC (the Long Night's week 5), and the next one SEASON_SECONDS after each:
-## permanent, whenever the game ships.
+## Season 1 opens with the release (user, 28 Nov 2026: "my release will be Season 1"), a Monday 09:00 UTC, and the
+## next one SEASON_SECONDS after each: permanent once the game ships. Before it is preseason (random campaign mazes).
+## Moving it moves no maze (seeds come from the season's number), but refresh tests/season_golden.json's dates.
 const EPOCH := "2026-11-09T09:00:00"
 const SEASON_SECONDS := 8 * 7 * 86400
 ## How a season's mazes are made, oldest first: rules(n) is the last entry from season `from` on. A change that would
@@ -79,10 +80,16 @@ const VERSUS_WIN := 6
 const VERSUS_LOSS := 3
 const VERSUS_ROUNDS := 8
 const VERSUS_RIVAL_ROUNDS := 3
-## The Lantern (plans/14 §1): real play on today's Daily (a key, an escape, or LANTERN_CELLS cells explored on one floor)
+## The Lantern (plans/14 §1, any mode since audit R-03): real play (a key, an escape, LANTERN_CELLS cells explored on one
+## floor, or a VERSUS round)
 ## lights it, and every gain that UTC day counts LANTERN times. Every WARD_DAYS lit days in a row give a Ward (one held at
 ## most), which takes the next VERSUS loss instead of you.
 const LANTERN := 1.5
+## The first escape of a UTC day (a season floor or a ranked Daily floor, improved or not) pays FIRST_ESCAPE while you
+## stand below TIERS[FIRST_ESCAPE_BELOW] (GOLD), never times the Lantern (audit S-02: a casual player sat in BRONZE all
+## season). A catch-up road for the low tiers: it moves nothing near the seals.
+const FIRST_ESCAPE := 6
+const FIRST_ESCAPE_BELOW := 2
 const LANTERN_CELLS := 40
 const WARD_DAYS := 7
 ## Art slots (plans/14 §5; prompts in assets/ASSET_PROMPTS_2026-10-24.md): crest_<tier id>.png; code stand-ins until then.
@@ -98,6 +105,9 @@ static var saving := true
 ## played before (newest last) and the last season the dashboard announced.
 static var held := 0
 static var medals := {}
+## The acts cleared this season (audit C-01): "no replays" holds within a season, and a new season opens every act
+## again, so a veteran plays its 50 new floors, breaks its Gates' seals and climbs the whole ladder.
+static var cleared_acts: Array = []
 static var history: Array = []
 static var announced := 0
 ## The ladder: this season's dread (and what it started at), whether a Long Night medal broke the Diamond seal, the
@@ -116,6 +126,10 @@ static var versus_rivals := {}
 ## The VERSUS rounds paid today, by round key: a round reported twice pays once.
 static var versus_paid: Array = []
 static var skip_logged := ""
+## The UTC day the first escape paid (FIRST_ESCAPE); `first_escape_on` false leaves the road out (test_season's exact
+## payouts, apart from its own test).
+static var escape_day := ""
+static var first_escape_on := true
 ## The ladder's last move, for the result screens (LeagueProgress): where it stood before the first change since a
 ## result screen last showed it, what each road landed since, and why a round moved nothing ("ward", "safe", "capped").
 ## Memory only, and take_move() clears it: a move is shown once, and showing it never pays.
@@ -222,10 +236,11 @@ static func record(n: int, floor_number: int, got: String) -> int:
 	if n <= 0 or n != current() or floor_number < 1 or floor_number > StageRule.LAST_FLOOR:
 		return 0
 	refresh(n)
+	var first := _first_escape("floors")
 	var rank := Race.MEDALS.find(got) + 1
 	var had := int(medals.get(floor_number, 0))
 	if rank <= had:
-		return 0
+		return first
 	_mark()  # before the medal lands: a Gate's seal breaks with it
 	medals[floor_number] = rank
 	var base := RECORD_DREAD[rank] - RECORD_DREAD[had]
@@ -234,7 +249,24 @@ static func record(n: int, floor_number: int, got: String) -> int:
 		for seal: String in ["act1", "act3", "act5"]:
 			if floor_number == _seal_floor(seal):
 				RunState.log_event("seal_broken", {"seal": seal, "season": n})
-	return pay("floors", base)
+	return pay("floors", base) + first
+
+
+## Act `act`'s Gate escaped on a run of season n: kept for the season open now only (a run that crossed the season
+## line clears nothing in the new one).
+static func clear_act(n: int, act: int) -> void:
+	if n <= 0 or n != current():
+		return
+	refresh(n)
+	if act not in cleared_acts:
+		cleared_acts.append(act)
+		_save()
+
+
+## True once act `act` is cleared this season.
+static func act_cleared(act: int) -> bool:
+	refresh(current())
+	return act in cleared_acts
 
 
 ## Floor `floor_number`'s best medal this season ("" for none).
@@ -265,6 +297,7 @@ static func refresh(n: int) -> void:
 		else:
 			held = n  # a first season: nothing to carry over
 		medals.clear()
+		cleared_acts.clear()
 		night_seal = false
 		start_dread = dread
 		RunState.log_event("season_start", {"season": held, "dread": dread})
@@ -471,8 +504,8 @@ static func lit(day: String) -> bool:
 	return not day.is_empty() and lantern_day == day
 
 
-## Real play on `day`'s Daily (the ranked try or the practice after it; `by`: "key", "escape" or "cells") lights that
-## day's Lantern, once: the Daily owns its date, even when it ends after midnight. Every WARD_DAYS lit days in a row
+## Real play on `day` (`by`: "key", "escape", "cells" or "versus"; any mode, audit R-03) lights that day's Lantern,
+## once: a Daily owns its date, even when it ends after midnight. Every WARD_DAYS lit days in a row
 ## give a Ward. True the moment it lights.
 static func light(day: String, by: String, seconds := 0.0) -> bool:
 	if current() <= 0 or day.is_empty() or lantern_day == day:
@@ -488,8 +521,8 @@ static func light(day: String, by: String, seconds := 0.0) -> bool:
 
 ## Lands `base` dread from `road` ("daily", "floors", "night" or "versus") at `day`'s Lantern (a Daily's own date; else
 ## the UTC day it's banked): a gain counts LANTERN times while it burns, a loss never, and dread never falls below your
-## tier's floor. It goes to the season open now. Returns the dread that landed.
-static func pay(road: String, base: int, day := "") -> int:
+## tier's floor. It goes to the season open now. `lantern` false: never times the Lantern. Returns the dread that landed.
+static func pay(road: String, base: int, day := "", lantern := true) -> int:
 	var n := current()
 	if n <= 0 or base == 0:
 		return 0
@@ -499,7 +532,7 @@ static func pay(road: String, base: int, day := "") -> int:
 		day = today()
 	var was := tier()
 	var before := dread
-	dread = maxi(dread + (roundi(base * LANTERN) if base > 0 and lit(day) else base), int(TIERS[was]["from"]) if base < 0 else 0)
+	dread = maxi(dread + (roundi(base * LANTERN) if base > 0 and lantern and lit(day) else base), int(TIERS[was]["from"]) if base < 0 else 0)
 	var landed := dread - before
 	_moved_by[road] = int(_moved_by.get(road, 0)) + landed
 	if gain_day != today():
@@ -518,7 +551,15 @@ static func pay(road: String, base: int, day := "") -> int:
 
 ## A ranked Daily floor escaped with medal `got`, paid as the Daily's own date (`day`); the fifth adds DAILY_ALL_FLOORS.
 static func daily(got: String, all_floors: bool, day: String) -> int:
-	return pay("daily", int(DAILY_DREAD[got]) + (DAILY_ALL_FLOORS if all_floors else 0), day)
+	return pay("daily", int(DAILY_DREAD[got]) + (DAILY_ALL_FLOORS if all_floors else 0), day) + _first_escape("daily")
+
+
+## The day's first escape on `road` (FIRST_ESCAPE): once a UTC day, below GOLD only, the Lantern left out.
+static func _first_escape(road: String) -> int:
+	if not first_escape_on or current() <= 0 or escape_day == today() or tier() >= FIRST_ESCAPE_BELOW:
+		return 0
+	escape_day = today()
+	return pay(road, FIRST_ESCAPE, "", false)
 
 
 ## The Long Night medals new to this week (`ids`): each pays once, and the first breaks the Diamond seal.
@@ -600,6 +641,7 @@ static func _save() -> void:
 static func load_state(cfg: ConfigFile) -> void:
 	held = cfg.get_value("season", "held", 0)
 	medals = cfg.get_value("season", "medals", {})
+	cleared_acts = cfg.get_value("season", "cleared_acts", [])
 	history = cfg.get_value("season", "history", [])
 	announced = cfg.get_value("season", "announced", 0)
 	dread = cfg.get_value("season", "dread", 0)
@@ -615,11 +657,13 @@ static func load_state(cfg: ConfigFile) -> void:
 	versus_rivals = cfg.get_value("season", "versus_rivals", {})
 	versus_paid = cfg.get_value("season", "versus_paid", [])
 	skip_logged = cfg.get_value("season", "skip_logged", "")
+	escape_day = cfg.get_value("season", "escape_day", "")
 
 
 static func save_state(cfg: ConfigFile) -> void:
 	cfg.set_value("season", "held", held)
 	cfg.set_value("season", "medals", medals)
+	cfg.set_value("season", "cleared_acts", cleared_acts)
 	cfg.set_value("season", "history", history)
 	cfg.set_value("season", "announced", announced)
 	cfg.set_value("season", "dread", dread)
@@ -635,6 +679,7 @@ static func save_state(cfg: ConfigFile) -> void:
 	cfg.set_value("season", "versus_rivals", versus_rivals)
 	cfg.set_value("season", "versus_paid", versus_paid)
 	cfg.set_value("season", "skip_logged", skip_logged)
+	cfg.set_value("season", "escape_day", escape_day)
 
 
 static func _epoch() -> float:

@@ -22,7 +22,7 @@ const CHEST_TEXT := {"shards": "CHEST", "omen": "OMEN TOKEN", "note": "LORE NOTE
 ## Hidden mercy (plans/06 G3): from this many deaths on one campaign floor, that floor is kinder (Cards.MERCY) until
 ## it's cleared. Never shown.
 const MERCY_DEATHS := 3
-## A bestiary entry's first sighting (D1).
+## A threat's first sighting (Lore.BESTIARY; its screen is gone, user, 30 Nov 2026, the shards it paid are not).
 const BESTIARY_SHARDS := 5
 ## The first unlock costs about one losing first run (the P2 gate); a new profile starts 20% of the way.
 const FIRST_UNLOCK_COST := 70
@@ -78,7 +78,12 @@ static func load_profile() -> void:
 	tutorial_done = cfg.get_value("meta", "tutorial_done", false)
 	Daily.load_state(cfg)
 	Race.load_state(cfg)
+	Hunt.load_state(cfg)
 	Season.load_state(cfg)
+	Weekly.load_state(cfg)
+	SeasonPass.load_state(cfg)
+	RoomCards.load_state(cfg)
+	Retention.load_state(cfg)
 	if Profile.load_state(cfg):
 		save()  # a new profile keeps the ID it was given on its first launch
 
@@ -100,7 +105,12 @@ static func save() -> void:
 	cfg.set_value("meta", "tutorial_done", tutorial_done)
 	Daily.save_state(cfg)
 	Race.save_state(cfg)
+	Hunt.save_state(cfg)
 	Season.save_state(cfg)
+	Weekly.save_state(cfg)
+	SeasonPass.save_state(cfg)
+	RoomCards.save_state(cfg)
+	Retention.save_state(cfg)
 	Profile.save_state(cfg)
 	cfg.save(profile_path)
 	Portal.push(profile_path)
@@ -115,11 +125,13 @@ static func stat(key: String) -> int:
 	return stats.get(key, 0)
 
 
-## Banks counters (stat -> amount) and pays what they complete: every challenge, each bestiary entry seen for the
-## first time, the day's quests (Daily) and a profile level (Profile). Returns what to announce.
+## Banks counters (stat -> amount) and pays what they complete: every challenge, each threat (Lore.BESTIARY) seen for the
+## first time, the day's quests (Daily), the Fear Pass (SeasonPass) and a profile level (Profile). Returns what to announce.
 static func record(counts: Dictionary) -> Array[String]:
 	Daily.refresh_quests(Daily.today())
+	SeasonPass.refresh()  # before the counters move: a new season's missions count from here
 	var was_level := Profile.level()
+	var was_pass := SeasonPass.level()
 	var news: Array[String] = []
 	for key: String in counts:
 		var before := stat(key)
@@ -131,8 +143,10 @@ static func record(counts: Dictionary) -> Array[String]:
 		for beast: Dictionary in Lore.BESTIARY:
 			if beast["seen"] == key and before == 0 and stats[key] > 0:
 				shards += BESTIARY_SHARDS
-				news.append("BESTIARY  ·  " + beast["name"])
+				news.append("FIRST SIGHTING  ·  " + beast["name"])
 	news.append_array(Daily.check_quests())
+	news.append_array(Weekly.check())
+	news.append_array(SeasonPass.bank(counts, was_pass))
 	if Profile.level() > was_level:
 		news.append("LEVEL UP  ·  %d" % Profile.level())
 	save()
@@ -307,9 +321,10 @@ static func _pay(challenge: Dictionary) -> void:
 		grant(challenge["item"])
 
 
-## Not a gift (claimed, never bought), what comes before it is owned, and it's in season (an event's cosmetics: LiveOps).
+## Not a gift (claimed, never bought), what comes before it is owned, and it's in season (an event's cosmetics: LiveOps;
+## a Fear Pass look once its season is over).
 static func _reachable(item: Dictionary) -> bool:
-	return not item.has("gift") and (not item.has("after") or owns(item["after"])) and LiveOps.in_season(item)
+	return not item.has("gift") and Season.current() > int(item.get("pass", -1)) and (not item.has("after") or owns(item["after"])) and LiveOps.in_season(item)
 
 
 static func floor_clear_shards(floor_in_act: int, grade: String) -> int:
@@ -347,14 +362,21 @@ static func is_act_unlocked(act: int) -> bool:
 
 ## Its Gate has fallen: a completed act never starts again (user, 24 Nov 2026: "once level is complete, can't
 ## replay"). The Abyss is endless, so it never counts as cleared.
+## In a season it's this season's clears (Season.act_cleared, audit C-01): every season opens the acts again.
 static func act_cleared(act: int) -> bool:
-	return act >= 1 and act <= StageRule.ACT_COUNT and stat("clears_act_%d" % act) > 0
+	if act < 1 or act > StageRule.ACT_COUNT:
+		return false
+	if Season.current() > 0:
+		return Season.act_cleared(act)
+	return stat("clears_act_%d" % act) > 0
 
 
 ## The act PLAY starts: the newest act open and not cleared, else the Abyss once it's open, else 0 (every act that's
-## out is cleared and the next isn't out yet).
+## out is cleared and the next isn't out yet). In a season the climb starts over at the lowest act not cleared this
+## season, so a veteran meets the season's floors in order (Act I's Gate first: the PLATINUM seal).
 static func play_act() -> int:
-	for act in range(acts_unlocked, 0, -1):
+	var order := range(1, acts_unlocked + 1) if Season.current() > 0 else range(acts_unlocked, 0, -1)
+	for act: int in order:
 		if not act_cleared(act):
 			return act
 	return StageRule.ABYSS_ACT if abyss_open() else 0

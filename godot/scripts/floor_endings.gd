@@ -28,12 +28,18 @@ func _win_game() -> void:
 	if RunState.is_tutorial():
 		_finish_tutorial()
 		return
+	if m.moves != null:
+		m.moves.stop()
+		m.moves.hunt.escaped()
+		return
 	var grade := StageRule.grade(m.elapsed, m.tour_m, m.feel.walk_speed, m.floor_revives, m.chased_time)
 	var pay := MetaState.floor_clear_shards(m.rule.floor_in_act, grade)
 	if m.rule.is_gate:
 		pay += MetaState.act_clear_shards(m.rule.act)
 	m._earn(pay, "GRADE " + grade, Art.cell(Art.HUD + "grades.png", StageRule.GRADES.find(grade), 512))  # 2x2: S A / B C
 	m._count("floors")
+	if m.rule.act == StageRule.ABYSS_ACT:
+		m._count("abyss_floors")  # a weekly mission's counter (Weekly)
 	if grade == "S":
 		m._count("grade_s")
 	if m.rule.is_sanctuary:
@@ -116,9 +122,13 @@ func _season_floor() -> String:
 	return words
 
 
-## The Lantern (plans/14 §1): real play on today's Daily, ranked or practice, lights it once (the Daily owns its date).
+## The Lantern (plans/14 §1): real play lights it once a day, in any mode (audit R-03, 28 Nov 2026: the campaign,
+## the Long Night and VERSUS count, not only the Daily). A Daily owns its date; everything else lights today's.
 func _light_lantern(by: String) -> void:
-	if m.fixed_seed == 0 and RunState.is_daily() and Season.light(RunState.daily_date, by, m.elapsed):
+	if m.fixed_seed != 0 or RunState.is_tutorial() or RunState.is_hunt():
+		return  # the Hunt pays nothing on any ladder (plans/15 §2)
+	var day := RunState.daily_date if RunState.is_daily() else Season.today()
+	if Season.light(day, by, m.elapsed):
 		m._pop("LANTERN LIT  ·  ×%s TODAY" % Season.LANTERN)
 
 
@@ -141,6 +151,8 @@ func _show_ladder(parent: Node) -> Control:
 	var move := Season.take_move()
 	if move.is_empty() or not is_instance_valid(parent):
 		return null
+	if int(move["from"].get("dread", 0)) == int(move["to"].get("dread", 0)) and (move["notes"] as Array).is_empty():
+		return null  # the ladder only when dread actually moved (audit U-04): a +0 death goes straight to TRY AGAIN
 	var screen := FloorScene.LeagueProgress.new()
 	screen.move = move
 	parent.add_child(screen)
@@ -179,10 +191,12 @@ func _finish_daily() -> void:
 ## The tutorial's chest: what the real floors add, then the dashboard (the menu marks it done).
 func _finish_tutorial() -> void:
 	RunState.end_run()
+	RunState.log_event("tutorial_done", {"s": snappedf(m.elapsed, 1.0)})  # the FTUE funnel (audit H-01)
 	m._show_message("YOU ESCAPED")
 	m.get_tree().create_timer(FloorScene.FLOOR_CLEAR_TIME).timeout.connect(_show_ending.bind("TUTORIAL COMPLETE",
 			"That's a floor: read the map, open the boxes, take every key, then reach the chest. Real floors add a " +
-			"clock (top right): escape before it runs out. Each act is ten floors, and dying starts the act over. " +
+			"clock (top right): escape before it runs out. Each act is ten floors. In Act I a death sends you back to " +
+			"the start of that floor; from Act II on it starts the act over. " +
 			"Press PLAY to begin Act I. The Guide (the helmet, top right of the menu) plays this again."))
 
 
@@ -259,6 +273,8 @@ func _finish_race() -> void:
 	var result := Race.finish(RunState.race_week, m.elapsed, m.race_splits, m.race_par, m.race_breach)
 	# Each medal new to this week pays the season once, and the first breaks the Diamond seal (plans/14 §4).
 	result["dread"] = Season.night(Race.medals.filter(func(id: String) -> bool: return not had.has(id)))
+	for line in Weekly.check():  # a Long Night medal may finish a weekly mission
+		m._pop(line)
 	if result["best"]:
 		Race.save_ghost(RunState.race_week, race_tape)
 		if RunState.race_week == Race.this_week():  # a run begun before Monday's reset stays off the new board
@@ -299,8 +315,8 @@ func _show_race_result(result: Dictionary, was: float) -> void:
 			Race.share_text(RunState.race_week, Race.best, Race.top_medal()), m._restart_game)
 
 
-## `again` (optional) adds RUN IT AGAIN, focused first: the Long Night's next try.
-func _show_ending(title: String, text: String, share := "", again := Callable()) -> void:
+## `again` (optional) adds RUN IT AGAIN (or `again_words`), focused first: the Long Night's next try, the Hunt's next level.
+func _show_ending(title: String, text: String, share := "", again := Callable(), again_words := "RUN IT AGAIN") -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	m._show_message("")
 	# A cinematic page (user, 24 Oct 2026: top-tier UI): the ending art under ink, letterbox bars, and the words on a
@@ -331,9 +347,7 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 		page.add_child(bar)
 	var card := PanelContainer.new()
 	card.name = "Card"
-	var style := UiKit.card_style()
-	style.bg_color.a = 0.84
-	card.add_theme_stylebox_override("panel", style)
+	card.add_theme_stylebox_override("panel", UiKit.panel_style(0.92, 52.0))  # the painted horned panel (29 Nov 2026)
 	card.set_anchors_preset(Control.PRESET_CENTER)
 	card.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	card.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -341,34 +355,22 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 18)
 	card.add_child(column)
-	var display := FontVariation.new()
-	display.base_font = DeathScreen.ui_font()
-	display.spacing_glyph = 3
-	var heading := Label.new()
-	heading.text = title
+	# The page's one display line in the gothic face, title case; the ending itself is what the world says, so it reads
+	# in the Fell italic (UiKit type system).
+	var heading := UiKit.text(column, title.capitalize().replace(" Of ", " of ").replace(" The ", " the "),
+			UiKit.Face.DISPLAY, 44, FloorScene.GOLD)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	heading.add_theme_font_override("font", display)
-	heading.add_theme_font_size_override("font_size", 34)
-	heading.add_theme_color_override("font_color", FloorScene.GOLD)
-	heading.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	heading.add_theme_constant_override("outline_size", 6)
-	column.add_child(heading)
 	UiKit.rule(column, 0.0, true)
-	var words := Label.new()
-	words.text = text
+	var words := UiKit.text(column, text, UiKit.Face.LORE, 22, UiKit.BONE)
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	words.custom_minimum_size.x = FloorScene.ENDING_WIDTH
-	words.add_theme_font_override("font", DeathScreen.ui_font())
-	words.add_theme_font_size_override("font_size", 19)
 	words.add_theme_constant_override("line_spacing", 6)
-	words.add_theme_color_override("font_color", UiKit.BONE)
-	column.add_child(words)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 16)
 	column.add_child(buttons)
-	var carry_on := _ending_button(buttons, "CarryOn", TouchControls.keyless("CARRY ON   [ENTER]"), not again.is_valid())
+	var carry_on := _ending_button(buttons, "CarryOn", "CARRY ON   [ENTER]", not again.is_valid())
 	carry_on.pressed.connect(func() -> void:
 		page.queue_free()
 		_offer_picks())
@@ -380,13 +382,14 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 		buttons.move_child(copy, 0)
 	carry_on.grab_focus()
 	if again.is_valid():
-		var retry := _ending_button(buttons, "RunAgain", "RUN IT AGAIN", true)
+		var retry := _ending_button(buttons, "RunAgain", again_words, true)
 		retry.pressed.connect(func() -> void:
 			page.queue_free()
 			again.call())
 		buttons.move_child(retry, carry_on.get_index())
 		retry.grab_focus()
-	UiKit.corners(page, card)
+	if not UiKit.painted():
+		UiKit.corners(page, card)
 	page.modulate.a = 0.0
 	page.create_tween().tween_property(page, "modulate:a", 1.0, 0.6)
 	_show_ladder(page)  # the run's ladder first (a Long Night medal, a Daily, a Gate's seal), then this page
@@ -396,11 +399,22 @@ func _show_ending(title: String, text: String, share := "", again := Callable())
 func _ending_button(parent: Control, node_name: String, text: String, primary: bool) -> Button:
 	var button := Button.new()
 	button.name = node_name
-	button.text = text
-	button.custom_minimum_size.x = 220
-	button.add_theme_font_override("font", DeathScreen.ui_font())
+	button.text = TouchControls.strip_keys(text).strip_edges()  # the key rides a keycap at the chip's end instead
+	button.custom_minimum_size.x = 260
+	button.add_theme_font_override("font", UiKit.face(UiKit.Face.UI, 2))
 	button.add_theme_font_size_override("font_size", 19)
 	UiKit.chip(button, primary)
+	var key := RegEx.create_from_string("\\[([^\\]]+)\\]").search(text)
+	if key != null and not TouchControls.active():
+		var cap := UiKit.keycap(button, key.get_string(1))
+		# The words are centred, so each side gets the keycap's room: ENTER used to cover half of CARRY ON.
+		var words := UiKit.face(UiKit.Face.UI, 2).get_string_size(button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x
+		button.custom_minimum_size.x = maxf(300.0, words + 2.0 * (cap.custom_minimum_size.x + 20.0 + 12.0))
+		cap.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+		cap.offset_left = -cap.custom_minimum_size.x - 20.0
+		cap.offset_right = -20.0
+		cap.offset_top = -cap.custom_minimum_size.y * 0.5
+		cap.offset_bottom = cap.custom_minimum_size.y * 0.5
 	button.mouse_entered.connect(button.grab_focus)
 	parent.add_child(button)
 	return button

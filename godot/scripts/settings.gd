@@ -28,6 +28,13 @@ static var fullscreen := false
 static var reduce_flashing := false
 ## No flip roll, Flipping Time tilt, camera shake or head-bob.
 static var reduce_motion := false
+## Field of view in degrees (audit U-07), inside FOV_RANGE; 0 keeps the game's own (PlayerFeel.base_fov, DEFAULT_FOV).
+const FOV_RANGE := Vector2(65, 100)
+const DEFAULT_FOV := 72.0
+static var fov := 0.0
+## Words on screen for the warnings you'd otherwise only hear, with the side they come from (audit U-06): the wall
+## pounding, his heartbeat and footsteps, a floor creaking. For deaf and hard-of-hearing players, and sound off.
+static var captions := false
 static var _loaded := false
 
 
@@ -53,6 +60,9 @@ static func read(path: String) -> void:
 	fullscreen = cfg.get_value("video", "fullscreen", false)
 	reduce_flashing = cfg.get_value("comfort", "reduce_flashing", false)
 	reduce_motion = cfg.get_value("comfort", "reduce_motion", false)
+	var degrees: float = cfg.get_value("video", "fov", 0.0)
+	fov = clampf(degrees, FOV_RANGE.x, FOV_RANGE.y) if degrees > 0.0 else 0.0
+	captions = cfg.get_value("comfort", "captions", false)
 
 
 static func save() -> void:
@@ -66,6 +76,8 @@ static func save() -> void:
 	cfg.set_value("video", "fullscreen", fullscreen)
 	cfg.set_value("comfort", "reduce_flashing", reduce_flashing)
 	cfg.set_value("comfort", "reduce_motion", reduce_motion)
+	cfg.set_value("video", "fov", fov)
+	cfg.set_value("comfort", "captions", captions)
 	cfg.save(settings_path)
 
 

@@ -398,7 +398,7 @@ func _build_player() -> void:
 	m.camera = Camera3D.new()
 	m.camera.current = true
 	m.camera.cull_mask &= ~FloorScene.PLAYER_LAYER  # never the inside of your own head
-	m.camera.fov = m.feel.base_fov
+	m.camera.fov = m.base_fov()
 	m.camera_pivot.add_child(m.camera)
 	m.box_hands = BoxHands.new()
 	m.box_hands.name = "BoxHands"

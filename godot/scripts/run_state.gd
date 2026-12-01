@@ -54,10 +54,13 @@ static var start_floor := 1
 ## The run's checkpoint (plans/10 §4): what it held once it stood on its act's Sanctuary with every pick settled, so
 ## a death past it restarts there (restart_at_sanctuary). Empty until then; a new run or a new act starts without one.
 static var sanctuary := {}
+## Act I checkpoints every floor (audit G-01; _mark_sanctuary).
+static var act_one_checkpoints := true
 ## True once the run has ended (death or act clear): playing again starts a new run, never resumes it.
 static var run_over := false
 ## The run's kind (plans/06 §6): "campaign" (saved), "daily" (today's ranked try), "practice" (the Daily again,
-## for nothing), "race" (the Long Night, plans/11) or "versus" (a 1v1 round, plans/12). Only a campaign saves mid-run,
+## for nothing), "race" (the Long Night, plans/11), "versus" (a 1v1 round, plans/12) or "hunt" (the skill moves,
+## plans/15). Only a campaign saves mid-run,
 ## so the others never touch it; leave_daily() reloads the campaign.
 static var mode := "campaign"
 ## In a Daily: its floor (1..Daily.FLOORS) and the date it belongs to.
@@ -65,6 +68,9 @@ static var daily_floor := 0
 static var daily_date := ""
 ## In the Long Night: the week whose maze it is.
 static var race_week := 0
+## In the Hunt: its level, or the drill being practised (-1: none, the real thing).
+static var hunt_level := 1
+static var hunt_drill := -1
 ## The playtest log (plans/06 P0, read for the §7 KPIs): one JSON line per event. Only the game writes it: a -s script
 ## (the test runner) or the editor's own test runner leaves it off unless a test turns it on with its own path.
 static var events_path := "user://events.jsonl"
@@ -220,7 +226,15 @@ static func start_versus(seed_value: int) -> void:
 	_start_side_run(seed_value, Versus.STAGE_FLOOR, [])
 
 
-## A Daily, a Long Night or a versus round, beside the campaign: its own seed and floor, no revives, nothing owed.
+## The Hunt (plans/15): a level on a new maze, or a drill (Hunt.Drill) on the one they share. Nothing folded in.
+static func start_hunt(level: int, drill := -1) -> void:
+	mode = "hunt"
+	hunt_level = clampi(level, 1, Hunt.open_level)
+	hunt_drill = drill
+	_start_side_run(Hunt.DRILL_SEED if drill >= 0 else randi_range(1, 0x7FFFFFFE), Hunt.STAGE_FLOOR, [])
+
+
+## A Daily, a Long Night, a Hunt or a versus round, beside the campaign: its own seed and floor, no revives, nothing owed.
 static func _start_side_run(seed_value: int, floor_number: int, cards: Array) -> void:
 	run_seed = seed_value
 	run_season = 0
@@ -267,6 +281,15 @@ static func is_tutorial() -> bool:
 	return mode == "tutorial"
 
 
+static func is_hunt() -> bool:
+	return mode == "hunt"
+
+
+## One floor on its own, with no time limit: the clock counts up, and R R runs it again.
+static func is_one_floor() -> bool:
+	return is_race() or is_tutorial() or is_hunt()
+
+
 ## A floor banks its shards and counters: not in practice or the Long Night, where the same maze again would be a farm
 ## (the Long Night pays its medals once a week instead).
 static func banks() -> bool:
@@ -283,14 +306,15 @@ static func is_game() -> bool:
 static func log_event(kind: String, data := {}) -> void:
 	if not log_events:
 		return
+	var line := data.duplicate()
+	line.merge({"e": kind, "t": int(Time.get_unix_time_from_system()), "s": _session})
+	Telemetry.record(line)  # opt-in remote analytics (audit H-01): queued here, sent only after a yes
 	var file := FileAccess.open(events_path, FileAccess.READ_WRITE)
 	if file == null:
 		file = FileAccess.open(events_path, FileAccess.WRITE)
 	if file == null:
 		return
 	file.seek_end()
-	var line := data.duplicate()
-	line.merge({"e": kind, "t": int(Time.get_unix_time_from_system()), "s": _session})
 	file.store_line(JSON.stringify(line))
 
 
@@ -376,6 +400,7 @@ static func master_act(gate_grade: String) -> Array[String]:
 	var earned := act_stars()
 	MetaState.award_stars(act(), earned)
 	var counts := {"acts": 1, "clears_act_%d" % act(): 1}
+	Season.clear_act(run_season, act())
 	if earned[0]:
 		counts["acts_clean"] = 1
 	if earned[2]:
@@ -409,6 +434,8 @@ static func has_progress() -> bool:
 
 ## Same run + same floor = same maze: bug reports replay exactly. A season run's floors are the season's (plans/14).
 static func floor_seed() -> int:
+	if is_hunt():
+		return run_seed  # the drills' one maze must be the same for everyone: never through hash()
 	return Season.floor_seed(run_season, current_floor) if run_season > 0 else hash([run_seed, current_floor])
 
 
@@ -498,6 +525,10 @@ static func take(id: String) -> void:
 static func mod(key: String, base: float) -> float:
 	if is_versus():
 		return Versus.mod(key, base)
+	if is_hunt():  # the same kit for everyone: a level changes timing only. A drill stages everything itself
+		if hunt_drill >= 0 and key in ["traps", "circles", "devil"]:
+			return 0.0
+		return base * Hunt.FLIP_INTERVAL if key == "flip_interval" else base
 	if is_race():
 		return Cards.fold(floor_cards + run_cards, key, base)
 	var ids: Array[String] = floor_cards + run_cards + MetaState.gear() + Cards.ranks(rank)
@@ -510,7 +541,7 @@ static func mod(key: String, base: float) -> float:
 
 
 static func _deal() -> void:
-	if is_versus():
+	if is_versus() or is_hunt():
 		floor_cards.clear()
 		return
 	if is_race():
@@ -540,11 +571,24 @@ static func use_revive() -> bool:
 	return true
 
 
-## Standing on the act's Sanctuary with nothing owed: the checkpoint is set, once per act.
+## Standing on the act's Sanctuary with nothing owed: the checkpoint is set, once per act. In Act I every floor past the
+## first is one (audit G-01: a new player who dies on floor 2 retries floor 2, not the whole act); from Act II on, the
+## Sanctuary rule holds.
 static func _mark_sanctuary() -> void:
-	if sanctuary.is_empty() and picks.is_empty() and is_campaign() and StageRule.for_floor(current_floor).is_sanctuary:
+	if not picks.is_empty() or not is_campaign():
+		return
+	var rule := StageRule.for_floor(current_floor)
+	var act_one := act_one_checkpoints and rule.act == 1 and current_floor > StageRule.act_start(1)
+	if act_one or (sanctuary.is_empty() and rule.is_sanctuary):
 		sanctuary = {"cards": run_cards.duplicate(), "revives_used": revives_used, "act_revives": act_revives,
-				"act_points": act_points, "act_floors": act_floors, "act_sprinted": act_sprinted}
+				"act_points": act_points, "act_floors": act_floors, "act_sprinted": act_sprinted, "floor": current_floor}
+
+
+## The floor TRY AGAIN goes back to (0: none): the act's Sanctuary, or an Act I floor.
+static func checkpoint_floor() -> int:
+	if not has_sanctuary():
+		return 0
+	return int(sanctuary.get("floor", StageRule.act_start(act()) + StageRule.SANCTUARY_FLOOR - 1))
 
 
 static func has_sanctuary() -> bool:
@@ -559,7 +603,7 @@ static func restart_at_sanctuary() -> bool:
 		return false
 	if run_season == 0:
 		run_seed = randi() | 1
-	current_floor = StageRule.act_start(act()) + StageRule.SANCTUARY_FLOOR - 1
+	current_floor = checkpoint_floor()
 	run_cards.assign(sanctuary["cards"])
 	revives_used = sanctuary["revives_used"]
 	act_revives = sanctuary["act_revives"]

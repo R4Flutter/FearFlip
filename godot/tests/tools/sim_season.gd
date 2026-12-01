@@ -5,6 +5,9 @@ extends SceneTree
 ##   godot --headless --path godot -s res://tests/tools/sim_season.gd -- [trials, default 200]
 ## Nothing is saved (Season.saving off; throwaway save paths besides). The players are assumptions until playtests: each
 ## kind is a row of KINDS (days played, how often the Daily, floors a day, the Long Night, VERSUS) and a SKILL.
+## The campaign goes through the game's own act rules (28 Nov 2026): PLAY starts MetaState.play_act(), an act cleared
+## this season never starts again (Season.clear_act, audit C-01), Act I retries the floor you died on (G-01), and real
+## play in any mode lights the Lantern (R-03). `season` 2 + `veteran` = a player who cleared Acts I-V in Season 1.
 
 ## How often each skill escapes (a Daily floor; a season floor f: base + slope * f) and which medal an escape earns.
 const SKILL := {
@@ -24,7 +27,10 @@ const KINDS: Array[Dictionary] = [
 	{"name": "VERSUS only", "skill": "average", "days": [0, 1, 2, 3, 4, 5, 6], "daily": 0.0, "floors": 0, "night": 0.0, "versus": 5, "win": 0.5},
 	{"name": "weekend only", "skill": "average", "days": [5, 6], "daily": 1.0, "floors": 6, "night": 0.5, "versus": 2, "win": 0.5},
 	{"name": "late joiner, from week 5", "skill": "average", "days": [0, 1, 2, 3, 4, 5, 6], "from": 28, "daily": 1.0, "floors": 4, "night": 0.7, "versus": 2, "win": 0.5},
+	{"name": "Season 2 veteran", "skill": "average", "days": [0, 1, 2, 3, 4, 5, 6], "daily": 1.0, "floors": 4, "night": 0.7, "versus": 2, "win": 0.5, "season": 2, "veteran": true},
 ]
+## A veteran's Season 1: every act cleared (lifetime), every Gate escaped and a Long Night medal, DIAMOND at its end.
+const VETERAN_DREAD := 2100
 const DAYS := 56
 const ROADS: Array[String] = ["daily", "floors", "night", "versus"]
 
@@ -41,9 +47,10 @@ func _initialize() -> void:
 	var results := {}
 	print("SEASON SIMULATOR · %d seasons per kind · tiers %s" % [trials, ", ".join(Season.TIERS.map(func(t: Dictionary) -> String:
 			return "%s %d" % [t["name"], t["from"]]))])
-	print("LANTERN x%.1f · Daily %s +%d · record %s gate +%d · Long Night %s · VERSUS +%d/-%d (%d a day, %d a rival)" % [
+	print("LANTERN x%.1f · Daily %s +%d · record %s gate +%d · Long Night %s · VERSUS +%d/-%d (%d a day, %d a rival) · first escape +%d below %s" % [
 			Season.LANTERN, Season.DAILY_DREAD, Season.DAILY_ALL_FLOORS, Season.RECORD_DREAD, Season.GATE_DREAD, Season.NIGHT_DREAD,
-			Season.VERSUS_WIN, Season.VERSUS_LOSS, Season.VERSUS_ROUNDS, Season.VERSUS_RIVAL_ROUNDS])
+			Season.VERSUS_WIN, Season.VERSUS_LOSS, Season.VERSUS_ROUNDS, Season.VERSUS_RIVAL_ROUNDS, Season.FIRST_ESCAPE,
+			Season.TIERS[Season.FIRST_ESCAPE_BELOW]["name"]])
 	for kind: Dictionary in KINDS:
 		results[kind["name"]] = _kind(kind, trials)
 	print("")
@@ -62,7 +69,7 @@ func _kind(kind: Dictionary, trials: int) -> Dictionary:
 		by_road[road] = 0
 	for t in trials:
 		rng.seed = hash([kind["name"], t])
-		Season.load_state(ConfigFile.new())
+		_start(kind)
 		var run := _season(kind, by_road)
 		finals.append(Season.tier())
 		for i: int in run:
@@ -86,22 +93,46 @@ func _kind(kind: Dictionary, trials: int) -> Dictionary:
 	return row
 
 
+## A fresh profile for `kind`: nothing at all, or a veteran's (every act cleared for life, Season 1 ended at DIAMOND).
+func _start(kind: Dictionary) -> void:
+	var cfg := ConfigFile.new()
+	MetaState.stats = {}
+	MetaState.acts_unlocked = 1
+	if kind.get("veteran", false):
+		for act in range(1, StageRule.ACT_COUNT + 1):
+			MetaState.stats["clears_act_%d" % act] = 1
+		MetaState.acts_unlocked = StageRule.ACT_COUNT
+		var gates := {}
+		for act in range(1, StageRule.ACT_COUNT + 1):
+			gates[Season.gate_floor(act)] = 1
+		cfg.set_value("season", "held", int(kind.get("season", 1)) - 1)
+		cfg.set_value("season", "dread", VETERAN_DREAD)
+		cfg.set_value("season", "medals", gates)
+		cfg.set_value("season", "night_seal", true)
+	Season.load_state(cfg)
+
+
 ## One season: returns the first day (0-based) each tier was reached.
 func _season(kind: Dictionary, by_road: Dictionary) -> Dictionary:
 	var skill: Dictionary = SKILL[kind["skill"]]
 	var reached := {}
-	var run_floor := 1  # where the act-run stands
 	var night_tried := false
+	var run_floor := 0  # where the act-run stands (0: none yet)
 	for d in DAYS:
-		Season.at = Season.opens(1) + d * 86400.0 + 12 * 3600.0
+		Season.at = Season.opens(int(kind.get("season", 1))) + d * 86400.0 + 12 * 3600.0
+		if run_floor == 0:
+			run_floor = _play()
 		var weekday := d % 7
 		if weekday == 0:
 			night_tried = false  # a new Long Night week (Monday 09:00 UTC, before noon)
 		if d >= kind.get("from", 0) and kind["days"].has(weekday):
+			if (kind["floors"] > 0 or kind["versus"] > 0) and rng.randf() < 0.97:
+				Season.light(Season.today(), "key")  # real play in any mode (R-03)
 			if not kind.get("skip", []).has(weekday) and rng.randf() < kind["daily"]:
 				_daily(skill, by_road)
 			for i in kind["floors"]:
-				run_floor = _floor(skill, run_floor, by_road)
+				if run_floor > 0:
+					run_floor = _floor(skill, run_floor, by_road)
 			if not night_tried:  # the week's Long Night, on the first day played
 				night_tried = true
 				if rng.randf() < kind["night"]:
@@ -129,31 +160,36 @@ func _daily(skill: Dictionary, by_road: Dictionary) -> void:
 		_paid("daily", by_road, func() -> int: return Season.daily(got, k == Daily.FLOORS, day))
 
 
-## One season floor of an act-run, the one the run stands on: escaped, the run goes on (a floor already escaped can still
-## improve its medal); dead, TRY AGAIN starts it over from the act's first floor, or its Sanctuary once past it. Once
-## floor 50 falls, runs replay the act with the fewest medals. Returns where the run stands next.
-func _floor(skill: Dictionary, f: int, by_road: Dictionary) -> int:
-	var line: Array = skill["floor"]
-	if rng.randf() >= maxf(line[0] + line[1] * f, 0.1):
-		var start := StageRule.act_start(StageRule.act_of(f))
-		var sanctuary := start + StageRule.SANCTUARY_FLOOR - 1
-		return sanctuary if f > sanctuary else start
-	var got := _medal(skill)
-	_paid("floors", by_road, func() -> int: return Season.record(1, f, got))
-	if f < StageRule.LAST_FLOOR:
-		return f + 1
-	var act := 1
-	for a in range(1, StageRule.ACT_COUNT + 1):
-		if _act_medals(a) < _act_medals(act):
-			act = a
+## Where PLAY starts a run: MetaState.play_act()'s first floor, or 0 when no season act is left to start (every one
+## cleared this season: the Abyss, or nothing).
+func _play() -> int:
+	var act := MetaState.play_act()
+	if act < 1 or act > StageRule.ACT_COUNT or MetaState.act_cleared(act):
+		return 0
 	return StageRule.act_start(act)
 
 
-func _act_medals(act: int) -> int:
-	var total := 0
-	for f in range(StageRule.act_start(act), StageRule.act_start(act) + StageRule.FLOORS_PER_ACT):
-		total += int(Season.medals.get(f, 0))
-	return total
+## One season floor of an act-run, the one the run stands on: escaped, the run goes on (a floor already escaped can still
+## improve its medal); dead, TRY AGAIN starts it over from the act's first floor, or its Sanctuary once past it (Act I:
+## the floor itself). Escaping a Gate clears the act for the season and the next run starts at PLAY's act. Returns where
+## the run stands next (0: no season floors left).
+func _floor(skill: Dictionary, f: int, by_road: Dictionary) -> int:
+	var line: Array = skill["floor"]
+	var act := StageRule.act_of(f)
+	if rng.randf() >= maxf(line[0] + line[1] * f, 0.1):
+		var start := StageRule.act_start(act)
+		if act == 1 and RunState.act_one_checkpoints and f > start:
+			return f
+		var sanctuary := start + StageRule.SANCTUARY_FLOOR - 1
+		return sanctuary if f > sanctuary else start
+	var got := _medal(skill)
+	var n := Season.current()
+	_paid("floors", by_road, func() -> int: return Season.record(n, f, got))
+	if f != Season.gate_floor(act):
+		return f + 1
+	Season.clear_act(n, act)
+	MetaState.acts_unlocked = maxi(MetaState.acts_unlocked, mini(act + 1, StageRule.ACT_COUNT))
+	return _play()
 
 
 func _medal(skill: Dictionary) -> String:
@@ -195,4 +231,9 @@ func _check(r: Dictionary) -> int:
 		t.call(r[name]["p50"] >= 1 and r[name]["p50"] <= 2, "%s ends SILVER-GOLD (median %s)" % [name, _tier(r[name]["p50"])])
 	var late: Dictionary = r["late joiner, from week 5"]
 	t.call(late["p50"] >= 2, "a late joiner from week 5 reaches GOLD (median %s)" % _tier(late["p50"]))
+	var casual: Dictionary = r["casual"]
+	t.call(casual["p50"] >= 1 and casual["p90"] <= 2, "a casual player leaves BRONZE, never past GOLD (median %s, p90 %s)" % [
+			_tier(casual["p50"]), _tier(casual["p90"])])
+	var veteran: Dictionary = r["Season 2 veteran"]
+	t.call(veteran["p50"] >= 3, "a Season 2 veteran plays the new floors and reaches PLATINUM (median %s)" % _tier(veteran["p50"]))
 	return missed.size()

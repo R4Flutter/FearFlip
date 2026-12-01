@@ -87,6 +87,27 @@ func test_locked_acts_wear_the_padlock_until_the_act_before_is_cleared() -> void
 				"card %d" % act)
 
 
+func test_an_act_tile_shows_its_ten_floors_and_a_locked_one_names_the_act_to_clear() -> void:
+	var menu := _spawn_menu(3)  # a run waiting on Act I's floor 3
+	(menu._campaign.get_node("Stars1") as Button).pressed.emit()
+	var page := menu.get_node_or_null("ActFloors") as Control
+	assert_true(page != null, "the act's floors page opens")
+	var floors := page.find_child("Map", true, false).get_children().filter(func(node: Node) -> bool:
+		return String(node.name).begins_with("Floor"))
+	assert_eq(floors.size(), StageRule.FLOORS_PER_ACT)
+	var states: Array = page.get("states")
+	assert_eq(states[0], "done")
+	assert_eq(states[1], "done")
+	assert_eq(states[2], "next", "floor 3 is where the run waits")
+	assert_eq(states[3], "ahead")
+	assert_true(page.find_child("PlayAct", true, false) != null, "CONTINUE from the page")
+	page.call("close")
+	(menu._campaign.get_node("Stars3") as Button).pressed.emit()
+	assert_eq(menu.get_node_or_null("ActFloors"), null, "a locked act opens nothing")
+	var toast := menu._campaign.find_child("ActToast", true, false)
+	assert_eq((toast.get_node("Words") as Label).text, "COMPLETE ACT II FIRST")
+
+
 func test_one_shard_pill_and_the_unfinished_business_cards() -> void:
 	MetaState.shards = 35
 	RunState.best_floor = 7
@@ -103,8 +124,10 @@ func test_one_shard_pill_and_the_unfinished_business_cards() -> void:
 
 func test_the_hub_replaces_every_coming_soon() -> void:
 	var menu := _spawn_menu(1)
-	for row: String in ["Daily", "Altar", "Mirror", "Bestiary", "Archive", "Settings"]:
+	for row: String in ["Daily", "Altar", "Mirror", "Settings"]:
 		assert_true(menu._menu.has_node(row), row)
+	for gone: String in ["Bestiary", "Archive"]:
+		assert_false(menu._menu.has_node(gone), gone + " is out (user, 30 Nov 2026): the mail button is the Archive")
 	assert_true(menu._top_bar.has_node("Guide"), "how to play sits up top, by the shards")
 	for gone: String in ["Character", "Progression", "Shop"]:
 		assert_false(menu._menu.has_node(gone), gone)
@@ -165,17 +188,6 @@ func test_the_mirror_shows_stars_and_challenges() -> void:
 	assert_eq(menu._screen, null)
 
 
-func test_the_bestiary_keeps_what_you_have_not_met_hidden() -> void:
-	MetaState.stats = {"devil_wakes": 2, "deaths_devil": 3}
-	var menu := _spawn_menu(1)
-	menu._open_bestiary()
-	var texts := _texts(menu._screen)
-	assert_true(texts.has("THE DEVIL"))
-	assert_false(texts.has("THE PHANTOM"), "not met yet")
-	assert_true(texts.has("???"))
-	assert_true(texts.any(func(text: String) -> bool: return text.contains("CAUGHT YOU  3")), str(texts))
-
-
 func test_the_archive_keeps_found_notes_and_seen_endings() -> void:
 	MetaState.notes_found = 2
 	MetaState.stats = {"clears_act_1": 1}
@@ -187,6 +199,8 @@ func test_the_archive_keeps_found_notes_and_seen_endings() -> void:
 	assert_false(texts.has(Lore.NOTES[2]))
 	assert_true(texts.has(Lore.ACT_ENDINGS[0]))
 	assert_false(texts.has(Lore.ACT_ENDINGS[1]))
+	menu._close_screen()
+	assert_eq(menu.get_viewport().gui_get_focus_owner(), inbox, "closing it comes back to the mail button")
 
 
 func test_an_open_screen_keeps_focus_inside_it() -> void:
@@ -576,7 +590,7 @@ func test_the_drawer_lists_friends_online_first_with_their_invites() -> void:
 	assert_ne(rows[0].find_child("Profile_FF-500002", true, false), null, "every friend has a PROFILE button")
 	assert_ne(drawer._list.find_child("Join_FF-500002", true, false), null, "the invite waits with JOIN")
 	assert_true(drawer._badge.visible, "and a badge on the tab")
-	drawer._set_filter(true)
+	drawer._set_filter(drawer.Tab.ONLINE)
 	assert_eq(drawer._list.find_children("Friend_*", "Button", false, false).size(), 1, "ONLINE shows only who's on")
 	(drawer._list.find_child("Later_FF-500002", true, false) as Button).pressed.emit()
 	assert_true(Profile.invites.is_empty(), "turned down")
@@ -684,6 +698,59 @@ func test_the_drawer_shows_who_added_you_and_adds_them_back() -> void:
 	assert_true(Profile.added.is_empty())
 	assert_false(drawer._badge.visible)
 	drawer.close(true)
+
+
+## User, 30 Nov 2026: PROFILE was cut off at the friends list's right edge. In every kind of row, each button lies inside
+## its row at the size its painted ends need, none over another, and the words stop short of them.
+func test_every_button_in_the_friends_list_fits_its_row() -> void:
+	Profile.friends.assign([_friend("FF-500051", "WIDOWMAKER", {"level": 88}), _friend("FF-500052", "MOTH", {"level": 88}),
+			_friend("FF-500056", "SAGE", {"level": 88})])
+	Profile.presence = {"FF-500051": {"online": true, "ago": 0}, "FF-500052": {"online": false, "ago": 3540},
+			"FF-500056": {"online": true, "ago": 0}}
+	Profile.invites.assign([_friend("FF-500051", "WIDOWMAKER", {"room": "K7QMX", "ago": 3540})])
+	Profile.added.assign([_friend("FF-500053", "OWL", {"level": 88})])
+	Profile.rivals.assign([_friend("FF-500054", "WIDOWMAKER", {"level": 88, "won": 12, "lost": 10, "drawn": 14}),
+			_friend("FF-500052", "MOTH", {"level": 88})])
+	var menu := _spawn_menu(1)
+	var drawer := menu._friends
+	menu._friend_in = true  # SAGE is in your room: IN ROOM, the widest words beside PROFILE
+	Versus.peer_card = _friend("FF-500056", "SAGE")
+	drawer.open()
+	assert_true(drawer._list.find_child("Invite_FF-500056", true, false).text == "IN ROOM")
+	_check_rows(drawer, 5)
+	drawer._set_filter(drawer.Tab.RIVALS)
+	_check_rows(drawer, 2)
+	drawer._query = "W"
+	drawer._show_found([_friend("FF-500055", "WREN", {"level": 88, "floors": 999, "deaths": 1}), _friend(Profile.id, "ME")], "W")
+	_check_rows(drawer, 2)
+	var find := drawer._panel.get_node("FriendFind") as Button
+	assert_true(find.position.x + find.size.x <= drawer.PANEL_W - drawer.PAD + 0.5, "FIND stays inside the panel")
+	assert_true(drawer._search.position.x + drawer._search.size.x <= find.position.x, "beside the bar, not over it")
+	drawer.close(true)
+	menu._friend_in = false
+	Profile.rivals.clear()
+	Versus.reset()
+
+
+## Every row with a name in the drawer's list (`count` of them): its buttons and words keep clear of each other.
+func _check_rows(drawer: Control, count: int) -> void:
+	var rows: Array = drawer._list.get_children().filter(func(node: Node) -> bool: return node.has_node("Name"))
+	assert_eq(rows.size(), count)
+	for row: Button in rows:
+		var buttons: Array = row.get_children().filter(func(node: Node) -> bool: return node is Button)
+		assert_eq(buttons.size(), 2, String(row.name))
+		var right: float = drawer._row_width()
+		for i in range(buttons.size() - 1, -1, -1):
+			var button: Button = buttons[i]
+			var needs := button.get_combined_minimum_size()
+			assert_true(button.size.x >= needs.x - 0.5 and button.size.y >= needs.y - 0.5, "%s: all of it" % button.name)
+			assert_true(button.position.x + button.size.x <= right + 0.5, "%s: clear on its right" % button.name)
+			assert_true(button.position.y >= 0.0 and button.position.y + button.size.y <= drawer.ROW_H, "%s: in its row" % button.name)
+			right = button.position.x
+		for words: Node in row.get_children():
+			if words is Label or words is HBoxContainer:
+				var ends: float = words.position.x + words.get_combined_minimum_size().x
+				assert_true(ends <= right + 0.5, "%s: %s ends at %.0f, the buttons start at %.0f" % [row.name, words.name, ends, right])
 
 
 ## JOIN on an invite never strands a friend already in your room with you; one for the room you're in just shows it.

@@ -11,14 +11,21 @@ const XP := {"floors": 100, "sigils": 15, "chests": 10, "close_calls": 20, "nigh
 ## Level L to L + 1 takes LEVEL_STEP x L experience: level 2 at 400, 5 at 4,000, 10 at 18,000.
 const LEVEL_STEP := 400
 const NAME_LENGTH := 16
+const NAME_SHORTEST := 3
+## A name is picked once, after the tutorial, and changes at most this often after that (user, 30 Nov 2026: "the
+## username should not be changed a lot"): friends find you by it.
+const RENAME_DAYS := 30
 const NAME_CHARACTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_"
 const NAMELESS := "NAMELESS"
 const MAX_RIVALS := 8
 ## The most friends a profile keeps (the relay answers about this many at once: server/versus MAX_FRIENDS).
 const MAX_FRIENDS := 50
-## How often the dashboard says "here" (s): your friends see you online, and you hear their invites. The relay counts
-## you online for 60 s after one (server/versus ONLINE_MS).
+## How often the dashboard says "here" (s): your friends see you online, and you hear their invites. HERE_EVERY while
+## the friends drawer is open or you're in a VERSUS room; HERE_IDLE otherwise (audit MP-05: an idle dashboard is 60
+## requests an hour, not 180). The relay counts you online for 150 s after one (server/versus ONLINE_MS), so two
+## idle "here"s can go missing before a friend sees you drop off.
 const HERE_EVERY := 20.0
+const HERE_IDLE := 60.0
 ## A badge's worth (shards, or its Altar item's price) at which it turns silver, then gold.
 const TIER_WORTH := Vector2i(40, 100)
 ## What you can show, open once `stat` (a MetaState stat, or "level") reaches `goal`; the first of each kind is
@@ -40,6 +47,11 @@ const STYLE := {
 		{"id": "void", "name": "VOID", "stat": "level", "goal": 30, "need": "LEVEL 30", "color": Color(0.6, 0.3, 1.0)},
 		{"id": "horned", "name": "HORNED", "stat": "vs_wins", "goal": 10, "need": "WIN 10 VERSUS MATCHES",
 				"color": Color(1.0, 0.76, 0.28)},
+		# The Fear Pass's, as are the last four titles: SeasonPass.style_stat is the stat that opens each (plans/16).
+		{"id": "wreath", "name": "WREATH", "stat": "own_frame_wreath", "goal": 1, "need": "SEASON 1 PASS  ·  10", "color": Color(0.9, 0.3, 0.2)},
+		{"id": "rune", "name": "RUNE", "stat": "own_frame_rune", "goal": 1, "need": "SEASON 1 PASS  ·  20", "color": Color(1.0, 0.5, 0.2)},
+		{"id": "eldritch", "name": "ELDRITCH", "stat": "own_frame_eldritch", "goal": 1, "need": "SEASON 1 PASS  ·  30", "color": Color(0.85, 0.2, 0.3)},
+		{"id": "bloodmoon", "name": "BLOOD MOON", "stat": "own_frame_bloodmoon", "goal": 1, "need": "SEASON 1 PASS  ·  35", "color": Color(1.0, 0.2, 0.15)},
 	],
 	"title": [
 		{"id": "lost_soul", "name": "LOST SOUL", "stat": "level", "goal": 1, "need": ""},
@@ -52,6 +64,10 @@ const STYLE := {
 		{"id": "escape_artist", "name": "ESCAPE ARTIST", "stat": "vs_escapes", "goal": 10, "need": "ESCAPE 10 VERSUS ROUNDS"},
 		{"id": "master_devil", "name": "MASTER DEVIL", "stat": "vs_devil_wins", "goal": 25, "need": "WIN 25 ROUNDS AS THE DEVIL"},
 		{"id": "the_escaped", "name": "THE ESCAPED", "stat": "clears_act_5", "goal": 1, "need": "CLEAR ACT V"},
+		{"id": "first_bell", "name": "THE FIRST BELL", "stat": "own_title_first_bell", "goal": 1, "need": "SEASON 1 PASS  ·  1"},
+		{"id": "bellringer", "name": "BELLRINGER", "stat": "own_title_bellringer", "goal": 1, "need": "SEASON 1 PASS  ·  13"},
+		{"id": "night_warden", "name": "NIGHT WARDEN", "stat": "own_title_night_warden", "goal": 1, "need": "SEASON 1 PASS  ·  23"},
+		{"id": "last_toll", "name": "THE LAST TOLL", "stat": "own_title_last_toll", "goal": 1, "need": "SEASON 1 PASS  ·  39"},
 	],
 }
 ## VERSUS's CARD after its type, by name: what a rival sees of you, and anyone who finds you in the player directory.
@@ -66,6 +82,8 @@ static var secret := ""
 static var _published := ""
 ## Your own pick (guests and off the web); a portal username wins over it.
 static var chosen_name := ""
+## When you last picked a name (unix s; 0 for a name from before it was kept: one change is free).
+static var named_at := 0
 ## The CrazyGames username once the menu fetched it ("" for a guest or off the web).
 static var portal_name := ""
 ## Worn style, kind -> id (STYLE); a kind missing, or not open yet, wears its first.
@@ -92,6 +110,12 @@ static var presence := {}
 ## down stays gone (_answered) until its friend invites you again to another room.
 static var invites: Array[Dictionary] = []
 static var _answered: Array[String] = []
+## The IDs you blocked (audit H-05): their invites and adds never reach you (the relay drops them too: POST /block),
+## they're off your friends, and a VERSUS room they come into closes. Saved.
+static var blocked: Array[String] = []
+## True once the directory refused your name (a word its lists hold): the card stays down until you pick another.
+## Not saved: the next publish asks again.
+static var name_refused := false
 
 
 ## Read with the rest of profile.cfg (MetaState.load_profile). True for a profile that just got its ID or its directory
@@ -100,11 +124,14 @@ static func load_state(cfg: ConfigFile) -> bool:
 	id = cfg.get_value("profile", "id", "")
 	secret = cfg.get_value("profile", "secret", "")
 	chosen_name = clean_name(cfg.get_value("profile", "name", ""))
+	named_at = cfg.get_value("profile", "named_at", 0)
 	worn = cfg.get_value("profile", "worn", {})
 	play_time = cfg.get_value("profile", "play_time", 0.0)
 	rivals.assign(cfg.get_value("profile", "rivals", []))
 	friends.assign(cfg.get_value("profile", "friends", []))
 	ignored.assign(cfg.get_value("profile", "ignored", []))
+	blocked.assign(cfg.get_value("profile", "blocked", []))
+	name_refused = false
 	presence = {}
 	invites.clear()
 	added.clear()
@@ -120,11 +147,13 @@ static func save_state(cfg: ConfigFile) -> void:
 	cfg.set_value("profile", "id", id)
 	cfg.set_value("profile", "secret", secret)
 	cfg.set_value("profile", "name", chosen_name)
+	cfg.set_value("profile", "named_at", named_at)
 	cfg.set_value("profile", "worn", worn)
 	cfg.set_value("profile", "play_time", play_time)
 	cfg.set_value("profile", "rivals", rivals)
 	cfg.set_value("profile", "friends", friends)
 	cfg.set_value("profile", "ignored", ignored)
+	cfg.set_value("profile", "blocked", blocked)
 
 
 ## "FF-" and six digits, minted once per profile. Random: the player directory turns away an ID another game put up
@@ -145,18 +174,35 @@ static func shown_name() -> String:
 	return wire.to_upper() if not wire.is_empty() else NAMELESS
 
 
+## True while you have no name at all: the dashboard asks for one (MenuCards.open_name).
+static func name_due() -> bool:
+	return portal_name.is_empty() and chosen_name.is_empty()
+
+
+## Days until you can change your name; 0 when you can: you have none yet, the directory refused it (nobody can find
+## you until it changes), or RENAME_DAYS have passed. A clock turned back never makes it longer than that.
+static func rename_wait(now := Time.get_unix_time_from_system()) -> int:
+	if chosen_name.is_empty() or name_refused:
+		return 0
+	return clampi(ceili((named_at + RENAME_DAYS * 86400.0 - now) / 86400.0), 0, RENAME_DAYS)
+
+
 ## A portal username isn't changed here (CrazyGames wants its own names in multiplayer).
-static func can_rename() -> bool:
-	return portal_name.is_empty()
+static func can_rename(now := Time.get_unix_time_from_system()) -> bool:
+	return portal_name.is_empty() and rename_wait(now) == 0
 
 
-static func rename(text: String) -> void:
+## Takes `text` as your name if you may change it now and enough of it is left once cleaned; true if it did.
+static func rename(text: String, now := Time.get_unix_time_from_system()) -> bool:
 	var cleaned := clean_name(text)
-	if cleaned == chosen_name:
-		return
+	if cleaned == chosen_name or cleaned.length() < NAME_SHORTEST or not can_rename(now):
+		return false
 	chosen_name = cleaned
+	named_at = int(now)
+	name_refused = false
 	Versus.my_name = wire_name()
 	MetaState.save()
+	return true
 
 
 ## Letters, digits, spaces, - and _, in upper case, NAME_LENGTH at most.
@@ -285,13 +331,16 @@ static func showcase() -> Array[Dictionary]:
 
 ## One VERSUS round on your side (VersusMatch._record, once the round joined Versus.results): the career counts, banked
 ## like a floor's (MetaState.record pays the VERSUS challenges), and once both rounds are in, the match and your record
-## against that rival. A round someone left counts for nothing, so a friend quitting can't farm wins.
-static func note_round(ran: bool, result: int) -> Array[String]:
+## against that rival. A round someone left counts for nothing, so a friend quitting can't farm wins. A `disputed` one
+## (the two games disagreed on it, audit MP-02) counts as a round played and nothing more.
+static func note_round(ran: bool, result: int, disputed := false) -> Array[String]:
 	var news: Array[String] = []
 	if result >= Versus.Result.RUNNER_LEFT:
 		return news
 	var counts := {"vs_rounds": 1}
 	counts["vs_runs" if ran else "vs_hunts"] = 1
+	if disputed:
+		return MetaState.record(counts)
 	if result == Versus.Result.ESCAPED:
 		if ran:
 			counts["vs_escapes"] = 1
@@ -363,6 +412,10 @@ static func publish() -> void:
 	_published = sending
 	var answer: Variant = await Net.fetch_json(Net.http_server() + "/player", body)
 	if answer is Dictionary and answer.get("ok", false):
+		name_refused = false
+		return
+	if answer is Dictionary and answer.get("error", "") == "name":
+		name_refused = true  # kept as sent (_published), so the same name isn't asked again until it changes
 		return
 	_published = ""
 	if answer is Dictionary and answer.get("error", "") == "taken":
@@ -507,7 +560,7 @@ static func take_here(answer: Variant) -> bool:
 	for entry: Variant in answer["invites"]:
 		var cards := _cards([entry])
 		var room := str(entry.get("room", "")) if not cards.is_empty() else ""
-		if Net.clean_code(room).is_empty() or _answered.has(str(cards[0]["id"]) + ":" + room):
+		if Net.clean_code(room).is_empty() or _answered.has(str(cards[0]["id"]) + ":" + room) or is_blocked(cards[0]["id"]):
 			continue
 		var invite: Dictionary = cards[0]
 		invite["room"] = room
@@ -518,7 +571,7 @@ static func take_here(answer: Variant) -> bool:
 	var new_adds: Array = answer["added"] if answer.get("added") is Array else []  # an older relay sends none
 	for entry: Variant in new_adds:
 		var cards := _cards([entry])
-		if cards.is_empty() or cards[0]["id"] == id or is_friend(cards[0]["id"]) or ignored.has(cards[0]["id"]):
+		if cards.is_empty() or cards[0]["id"] == id or is_friend(cards[0]["id"]) or ignored.has(cards[0]["id"]) 				or is_blocked(cards[0]["id"]):
 			continue
 		var adder: Dictionary = cards[0]
 		adder["online"] = entry.get("online", false) == true
@@ -551,3 +604,51 @@ static func invite(friend_id: String, room: String, done: Callable = Callable())
 		why = "" if answer.get("ok", false) else str(answer.get("error", "out of reach"))
 	if done.is_valid():
 		done.call(why)
+
+
+# --- Block and report (audit H-05) ----------------------------------------------------------------------------------
+
+static func is_blocked(player_id: String) -> bool:
+	return blocked.has(player_id)
+
+
+## Blocks `player_id` (or lifts it, `on` false): off your friends and ADDED YOU, their invites dropped here and on the
+## relay. Kept here even when the relay can't be reached; `done` gets "" once the relay has it too, else why not.
+static func block(player_id: String, on := true, done: Callable = Callable()) -> void:
+	if player_id.is_empty() or player_id == id:
+		return
+	if on and not blocked.has(player_id):
+		blocked.append(player_id)
+		friends.assign(friends.filter(func(friend: Dictionary) -> bool: return friend["id"] != player_id))
+		added.assign(added.filter(func(other: Dictionary) -> bool: return other["id"] != player_id))
+		invites.assign(invites.filter(func(other: Dictionary) -> bool: return other["id"] != player_id))
+		presence.erase(player_id)
+	elif not on:
+		blocked.erase(player_id)
+	MetaState.save()
+	var why := await _about("/block", {"player": player_id, "on": on})
+	if done.is_valid():
+		done.call(why)
+
+
+## Reports `player_id`'s card (a name or a card that breaks the rules); enough reports hide it from everyone until
+## a review. `done` gets "" once the relay took it, else why not.
+static func report(player_id: String, done: Callable = Callable()) -> void:
+	if player_id.is_empty() or player_id == id:
+		return
+	var why := await _about("/report", {"player": player_id})
+	if done.is_valid():
+		done.call(why)
+
+
+## A POST about another player (block, report) with your ID and key: "" when the relay took it, else its error, or
+## "out of reach".
+static func _about(route: String, fields: Dictionary) -> String:
+	if Net.http_server().is_empty():
+		return "out of reach"
+	var body := {"id": id, "secret": secret}
+	body.merge(fields)
+	var answer: Variant = await Net.fetch_json(Net.http_server() + route, body)
+	if not answer is Dictionary:
+		return "out of reach"
+	return "" if answer.get("ok", false) else str(answer.get("error", "out of reach"))

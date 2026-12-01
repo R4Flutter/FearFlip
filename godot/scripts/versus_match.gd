@@ -27,6 +27,9 @@ const BEAM_RANGE := 12.0
 const BEAM_ANGLE := 28.0
 const BEAM_ENERGY := 2.2
 const RESULT_NAMES: Array[String] = ["escaped", "caught", "time", "runner_left", "devil_left"]
+## A round the two games disagreed on (audit MP-02): it counts for nobody.
+const DISPUTED_TITLE := "ROUND DISPUTED"
+const DISPUTED_LINE := "Your games saw this round differently, so it counts for nobody: no win, no loss, no dread."
 
 var main: Node3D
 ## This machine runs the floor (the referee), or is the Devil.
@@ -63,6 +66,12 @@ var _next_button: Button
 ## The grab that opens a room's first match (VersusIntro), and whether GO came (the round, or the grab before it, is on).
 var _intro: VersusIntro
 var _going := false
+## Both sides' check (audit MP-02): the referee banks its round only once the Devil's game agreed (CONFIRM), or when
+## the round page comes first; `disputed` = the two games disagreed, so the round counts for nobody. `_runner_top` =
+## the runner's flat-out sprint (m/s), kept on the Devil's machine before its legs became the Devil's.
+var disputed := false
+var _awaiting_confirm := false
+var _runner_top := 0.0
 
 
 ## Called once main.gd has built the floor: hold it until both are ready (READY, then the referee's GO).
@@ -89,6 +98,7 @@ func _become_devil() -> void:
 	var body: CharacterBody3D = main.player
 	body.position = main.cell_to_world(main.layout.devil_spawn) + Vector3(0, main.PLAYER_HEIGHT, 0)  # its lair, far off
 	main.player_cell = main.layout.devil_spawn
+	_runner_top = main.feel.walk_speed * main.feel.sprint_multiplier
 	main.feel = Versus.devil_feel(main.feel)
 	main.camera_pivot.position.y = main.EYE_HEIGHT + DEVIL_RISE
 	main.camera.environment = main._devil_sight()
@@ -163,6 +173,9 @@ func _take(msg: Array) -> void:
 		Versus.END:
 			if not runner and not over and msg[1] == Versus.round_number:
 				_end(msg[2], msg[3])
+		Versus.CONFIRM:
+			if runner and _awaiting_confirm and msg[1] == Versus.round_number:
+				_settle(msg[2] == 0)
 		Versus.NEXT:
 			if over and msg[1] == Versus.round_number:
 				_peer_next = true
@@ -196,6 +209,7 @@ func _start() -> void:
 		return
 	_hush(false)
 	started = true
+	RoomCards.began(str(Versus.peer_card.get("id", "")))  # the host's card is spent for good, or back for a new friend
 	main.game_state = "playing"
 	main._show_message("")
 	if runner:
@@ -257,7 +271,10 @@ func round_over(result: int) -> void:
 	over = true
 	var seconds := snappedf(main.elapsed, 0.1)
 	_record(result, seconds)
-	if not peer_gone:
+	if peer_gone or result >= Versus.Result.RUNNER_LEFT:
+		_bank(false)  # nobody left to check it (the AI played the Devil), or a forfeit
+	else:
+		_awaiting_confirm = true  # banked on the Devil's CONFIRM (_settle), or as the round page comes
 		Net.send([Versus.END, Versus.round_number, result, seconds])
 		Net.log_line({"result": RESULT_NAMES[result], "seconds": seconds, "mode": "hard" if Versus.hard else "easy",
 				"round": Versus.round_number})
@@ -421,10 +438,16 @@ func _event(kind: int, a: float, b: float) -> void:
 			main._flash_message("THE FLIP THREW YOU BACK")
 
 
-## The referee's END: the round is over on this side too.
+## The referee's END (or this side's own forfeit): the round is over on this side too. A played round is checked
+## against what this game saw first (Versus.agrees, audit MP-02) and the referee hears the verdict (CONFIRM).
 func _end(result: int, seconds: float) -> void:
 	over = true
 	_record(result, seconds)
+	var agreed := Versus.agrees(result, seconds, main.elapsed, main.sigils_collected, main.layout.sigils.size(),
+			main.exit_open, main.time_left, Versus.min_escape_seconds(main.layout, _runner_top, main.CELL_SIZE))
+	if result < Versus.Result.RUNNER_LEFT and not peer_gone:
+		Net.send([Versus.CONFIRM, Versus.round_number, int(agreed)])
+	_bank(not agreed)
 	main.game_state = "won" if result == Versus.Result.CAUGHT else "lost"
 	main._stop_tension_audio()
 	_show_round()
@@ -432,14 +455,35 @@ func _end(result: int, seconds: float) -> void:
 
 # --- Both ----------------------------------------------------------------------------------------------------------
 
+## The round joins the match (Versus.results); _bank puts it in your career once both games' word on it is in.
 func _record(result: int, seconds: float) -> void:
-	Versus.results.append({"host_ran": runner == Versus.host, "result": result, "seconds": seconds})
-	Profile.note_round(runner, result)
+	Versus.results.append({"host_ran": runner == Versus.host, "result": result, "seconds": seconds, "disputed": false})
+
+
+## The referee hears the Devil's verdict (or none came before the round page: it counts as agreed).
+func _settle(dispute: bool) -> void:
+	if not _awaiting_confirm:
+		return
+	_awaiting_confirm = false
+	_bank(dispute)
+
+
+## The round into your career and season. A disputed one (audit MP-02) still counts as a round played (vs_rounds,
+## vs_runs / vs_hunts: Weekly reads those), but no win, loss, record against them or dread, and its match has no winner.
+func _bank(dispute: bool) -> void:
+	var played: Dictionary = Versus.results[-1]
+	var result: int = played["result"]
+	var seconds: float = played["seconds"]
+	disputed = dispute and result < Versus.Result.RUNNER_LEFT
+	played["disputed"] = disputed
+	Profile.note_round(runner, result, disputed)
 	if result < Versus.Result.RUNNER_LEFT:  # a forfeit counts for nobody's season (plans/14 §4.2)
-		Season.versus((result == Versus.Result.ESCAPED) == runner, str(Versus.peer_card.get("id", "")),
-				"%d/%d" % [Versus.match_seed, Versus.round_number])  # the round's key: it pays once, however it's reported
+		if not disputed:
+			Season.versus((result == Versus.Result.ESCAPED) == runner, str(Versus.peer_card.get("id", "")),
+					"%d/%d" % [Versus.match_seed, Versus.round_number])  # the round's key: it pays once, however it's reported
+		Season.light(Season.today(), "versus", seconds)  # a played round is real play (audit R-03)
 	RunState.log_event("versus", {"round": Versus.round_number, "runner": runner, "result": RESULT_NAMES[result],
-			"time": seconds, "hard": Versus.hard})
+			"time": seconds, "hard": Versus.hard, "disputed": disputed})
 
 
 ## The other player is gone (the relay said so, or they went silent: a closed or hidden tab). The referee plays on
@@ -494,6 +538,7 @@ func _show_round() -> void:
 		_intro.stop()
 		_hush(false)
 	_intro = null
+	_settle(false)  # no CONFIRM by now (a slow link, or an older game): the round counts as the referee saw it
 	if _page != null:
 		return
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -534,6 +579,8 @@ func _title() -> String:
 	if not started:
 		return "%s LEFT" % Versus.peer()
 	var last: Dictionary = Versus.results[-1] if not Versus.results.is_empty() else {"result": Versus.Result.RUNNER_LEFT, "seconds": 0.0}
+	if disputed:
+		return DISPUTED_TITLE
 	var time := _clock(last["seconds"])
 	var result: int = last["result"]
 	if runner:
@@ -560,13 +607,16 @@ func _lines() -> String:
 		return "Your game stood still (a hidden browser tab pauses it), so the other game called you gone. Make a new room from VERSUS on the dashboard."
 	if peer_gone or not started:
 		return "The match is over. Make a new room from VERSUS on the dashboard."
+	var note := DISPUTED_LINE + "\n" if disputed else ""
 	if Versus.round_number == 1:
-		return "Round 2 swaps you: %s, on a new maze. The better runner wins the match." % (
+		return note + "Round 2 swaps you: %s, on a new maze. The better runner wins the match." % (
 				"you are the Devil" if runner else "you run")
 	var winner := Versus.winner(Versus.results)
 	var mine := "host" if Versus.host else "guest"
 	var head := "A DRAW." if winner == "draw" else ("YOU WIN THE MATCH." if winner == mine else "%s WINS THE MATCH." % Versus.peer())
-	return "%s\nYou ran: %s.  %s ran: %s." % [head, _run_of(Versus.host), Versus.peer().capitalize(), _run_of(not Versus.host)]
+	if winner.is_empty():
+		head = "NO WINNER: A ROUND WAS DISPUTED."
+	return note + "%s\nYou ran: %s.  %s ran: %s." % [head, _run_of(Versus.host), Versus.peer().capitalize(), _run_of(not Versus.host)]
 
 
 ## How the host's (or the guest's) run went, for the match line.

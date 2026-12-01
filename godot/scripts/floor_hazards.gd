@@ -42,12 +42,14 @@ func _enter_cell(cell: Vector2i) -> void:
 		m._flash_message("THE CHEST IS LOCKED   find %d more key%s" % [missing, "" if missing == 1 else "s"])
 	if m.traps.creak(cell):
 		m.creak_player.play()
+		m.caption("THE FLOOR CREAKS NEARBY")
 	var holds := m.traps.holds
 	match m.traps.step(cell):
 		TrapField.State.CRACKED:
 			m._noise(cell, DevilBrain.NOISE_CRACK)
 			m._count("cracks")
 			m.crack_player.play()
+			m.caption("THE FLOOR CRACKS UNDER YOU")
 			m.trap_nodes[m.traps.index_at(cell)].crack()
 			m.create_tween().tween_method(_shake, 0.035, 0.0, 0.3)
 			m._flash_message("FEATHER STEP  ·  it held, once" if m.traps.holds < holds else "The floor cracked. It won't hold you twice.")
@@ -99,7 +101,7 @@ func _collapse(index: int) -> void:
 	t.tween_property(m.player, "global_position:y", start.y - 0.08, 0.07).set_ease(Tween.EASE_OUT)
 	t.tween_callback(_release_camera).set_delay(FloorScene.FALL_BEAT)
 	t.tween_property(m.camera, "global_position", rim, FloorScene.FALL_CAM_MOVE).set_delay(FloorScene.FALL_BEAT + 0.01).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	t.tween_property(m.camera, "fov", m.feel.base_fov + FloorScene.FALL_FOV_ZOOM, FloorScene.FALL_TIME).set_delay(FloorScene.FALL_BEAT).set_trans(Tween.TRANS_SINE)
+	t.tween_property(m.camera, "fov", m.base_fov() + FloorScene.FALL_FOV_ZOOM, FloorScene.FALL_TIME).set_delay(FloorScene.FALL_BEAT).set_trans(Tween.TRANS_SINE)
 	# The body: stumbles over the hole, twists back toward you, tips over backwards and drops.
 	t.tween_property(m.player, "global_position:x", lerpf(start.x, hole.x, 0.8), 0.35).set_delay(FloorScene.FALL_BEAT).set_trans(Tween.TRANS_SINE)
 	t.tween_property(m.player, "global_position:z", lerpf(start.z, hole.z, 0.8), 0.35).set_delay(FloorScene.FALL_BEAT).set_trans(Tween.TRANS_SINE)

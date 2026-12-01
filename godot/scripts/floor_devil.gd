@@ -31,6 +31,8 @@ func _init(host: FloorScene) -> void:
 func _devil_step_interval() -> float:
 	if m.versus != null and m.versus.remote_devil:
 		return FloorScene.CELL_SIZE / (m.feel.walk_speed * Versus.DEVIL_WALK)  # a player's Devil walks at its walk (the map's ETA)
+	if m.moves != null and m.moves.walk_speed() > 0.0:
+		return FloorScene.CELL_SIZE / m.moves.walk_speed()
 	var enraged := m.enrage_left > 0.0
 	var ratio := m.rule.devil_base_ratio * m.devil_speed * DevilBrain.WORLD_SPEED[FloorScene.NIGHTMARE if m.follow_flips else m.world] * (FloorScene.DEVIL_ENRAGE_MULTIPLIER if enraged else 1.0)
 	var speed := DevilBrain.speed(_devil_distance(), m.feel.walk_speed, m.feel.walk_speed * m.feel.sprint_multiplier, ratio, enraged)
@@ -51,8 +53,13 @@ func _devil_world_position() -> Vector3:
 
 ## Glide toward the Devil's grid cell (or lunge at you), face the way it runs, drive the run cycle.
 func _animate_devil(delta: float) -> void:
+	if m.moves != null and m.game_state == "playing" and m.moves.pose_devil(delta):
+		return
 	if m.devil_stun > 0.0:
 		return  # frozen by a Camera Flash, mid-stride
+	if m.agents != null and m.agents.holds():
+		m.devil_mesh.position.y = -FloorScene.DEVIL_Y + m.devil_rig.prowl(0.0, delta, Vector3.INF, 0.0)
+		return  # its agent has you: it stands and breathes where it is
 	var goal_position := _devil_world_position()
 	var move_speed := FloorScene.CELL_SIZE / _devil_step_interval()
 	var net: Array = m.versus.devil_sample() if m.versus != null and m.versus.remote_devil and m.devil_active else []
@@ -85,7 +92,7 @@ func _animate_devil(delta: float) -> void:
 
 
 func _tick_devil(delta: float) -> void:
-	if not m.devil_enabled:
+	if not m.devil_enabled or (m.moves != null and m.moves.drives_devil()) or (m.agents != null and m.agents.holds()):
 		return
 	var player_devil := m.versus != null and m.versus.remote_devil
 	if not m.devil_active:
@@ -113,7 +120,8 @@ func _tick_devil(delta: float) -> void:
 	# Next cell only once the body is on its current cell centre: it walks corridors, never cuts a wall corner.
 	if devil_timer >= _devil_step_interval() and m.devil.position.distance_to(_devil_world_position()) < 0.05:
 		devil_timer = 0.0
-		_step_devil()
+		if m.moves == null or not m.moves.holds_devil():
+			_step_devil()
 	_tick_wall(delta)
 	_check_catch(delta)
 
@@ -205,6 +213,8 @@ func _check_catch(delta: float) -> void:
 				m.last_breath -= 1
 				m._return_to_circle()
 				m._flash_message("LAST BREATH  ·  back to your last safe circle")
+			elif gap.length() < FloorScene.LUNGE_RANGE and m.moves != null:
+				m.moves.wounded()
 			elif gap.length() < FloorScene.LUNGE_RANGE:
 				m._lose_game("devil")
 			else:
@@ -213,7 +223,8 @@ func _check_catch(delta: float) -> void:
 				if m.versus != null:
 					m.versus.report(Versus.Event.STUN, FloorScene.LUNGE_MISS_STUN)
 		return
-	if m.catch_grace > 0.0 or m.lunge_cooldown > 0.0 or m.devil_retreating or m.circles.protects(m.player_cell):
+	if m.catch_grace > 0.0 or m.lunge_cooldown > 0.0 or m.devil_retreating or m.circles.protects(m.player_cell) \
+			or (m.moves != null and not m.moves.allows_lunge()):
 		return
 	var crossed := m.devil_cell == m.last_player_cell and m.prev_devil_cell == m.player_cell
 	if m.devil_cell == m.player_cell or crossed:
@@ -369,6 +380,7 @@ func _slam_wall(cell: Vector2i, side: Vector2i, breach := false) -> void:
 	m.slam_player.unit_size = FloorScene.SLAM_UNIT
 	m.slam_player.position = at + Vector3(0, FloorScene.WALL_HEIGHT * 0.5, 0)
 	m.slam_player.play()
+	m.caption("A WALL BREAKS" if breach else "POUNDING ON THE WALL", at)
 	var force := (2.0 if breach else 1.0) * clampf(1.0 - m.player.global_position.distance_to(at) / FloorScene.SLAM_FEEL, 0.0, 1.0)
 	if m.player_rig != null and force > 0.05:
 		m.player_rig.startle(force)
@@ -418,6 +430,8 @@ func _wake_devil() -> void:
 	m._count("devil_wakes")
 	m.devil.position = _devil_world_position()
 	m.devil.visible = true
+	if m.moves != null:
+		m.moves.arrive()
 	_burst_out()
 
 

@@ -56,6 +56,8 @@ var crack_reveal := 0
 var paper := false
 ## What the tutorial points at on the sheet with pulsing rings (Tutorial): "you", "boxes", "exit", or "" for nothing.
 var highlight := ""
+## The tile "mark" rings (the Hunt's drill 2: where its route ends).
+var mark := Vector2i.ZERO
 var _time := 0.0
 ## Corridor and wall widths in pixels for the current layout (set each draw).
 var _room := 0.0
@@ -248,6 +250,8 @@ func _draw_highlight(cell: float) -> void:
 			spots.append(_to_map(player_pos, cell))
 		"exit":
 			spots.append(_to_map(Vector2(layout.exit), cell))
+		"mark":
+			spots.append(_to_map(Vector2(mark), cell))
 		"boxes":
 			for i in layout.boxes.size():
 				if not (i < box_opened.size() and box_opened[i]):

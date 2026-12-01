@@ -19,8 +19,10 @@ func _init(host: FloorScene) -> void:
 func _box_in_reach() -> int:
 	if m.versus != null and not m.versus.runner:
 		return -1  # the Devil's machine: your body is the Devil's
+	if m.agents != null and m.agents.fighting():
+		return -1  # on your knees you couldn't dodge
 	var i := m.layout.boxes.find(m.player_cell)
-	if i < 0 or m.box_opened[i] or m.paper_map.is_up():
+	if i < 0 or m.box_opened[i] or m.paper_map.is_up() or (m.moves != null and (m.moves.hunt.drilling() or m.moves.owns_look())):
 		return -1
 	var forward := -m.camera.global_transform.basis.z
 	var to_box := m.box_nodes[i].global_position - m.camera.global_position

@@ -15,6 +15,11 @@ var devil_ai := FloorDevil.new(self)
 var world_flip := FloorFlip.new(self)
 var box_ctl := FloorBoxes.new(self)
 var hazards := FloorHazards.new(self)
+## The Hunt's skill moves (plans/15); null in every other mode.
+var moves: FloorMoves = null
+## The Devil's Agents; null outside the campaign.
+const FloorAgents := preload("res://scripts/floor_agents.gd")
+var agents: FloorAgents = null
 
 const CELL_SIZE := 2.4
 const WALL_HEIGHT := 2.8
@@ -575,6 +580,7 @@ func _ready() -> void:
 	# A fixed seed is a debug floor: it never touches the save.
 	if fixed_seed == 0:
 		RunState.load_save()
+		Retention.floor_played = not RunState.is_tutorial()  # the dashboard owes its goal card (audit R-01)
 		# A run that already ended (died, then quit) never resumes: its act starts over on a new maze.
 		if RunState.run_over and RunState.is_daily():
 			RunState.start_daily(true)
@@ -582,6 +588,8 @@ func _ready() -> void:
 			RunState.start_race()
 		elif RunState.run_over and RunState.is_tutorial():
 			RunState.start_tutorial()
+		elif RunState.run_over and RunState.is_hunt():
+			RunState.start_hunt(RunState.hunt_level, RunState.hunt_drill)
 		elif RunState.run_over and not RunState.start_run(RunState.act()):
 			RunState.start_run(MetaState.play_act())  # that act is cleared (no replays): on to the one PLAY starts
 		if not RunState.picks.is_empty():
@@ -623,7 +631,7 @@ func _ready() -> void:
 	landmarks = Landmarks.new(layout, seed_value, landmark_free)
 	tour_m = _tour_tiles() * CELL_SIZE
 	time_left = rule.time_budget(tour_m, feel.walk_speed, RunState.mod("clock", 1.0)) + RunState.mod("time_bonus", 0.0)
-	if RunState.is_race() or RunState.is_tutorial():
+	if RunState.is_one_floor():
 		time_left = INF  # its clock counts up instead: no time limit, the Devil is the threat
 	brain = DevilBrain.new()
 	director = Director.new(seed_value)
@@ -656,6 +664,12 @@ func _ready() -> void:
 	_apply_world(WAKE)
 	if RunState.is_versus():
 		_start_versus()
+	if Hunt.on():
+		moves = FloorMoves.new(self)
+		moves.begin()
+	if FloorAgents.on(self):
+		agents = FloorAgents.new(self)
+		agents.begin()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_show_floor_card(_floor_title())
 	shown_cards = RunState.floor_cards.duplicate()
@@ -711,6 +725,11 @@ func _floor_title() -> String:
 	if RunState.is_versus():
 		return "VERSUS  ·  ROUND %d / 2\n%s  ·  %s" % [Versus.round_number, "YOU RUN" if Versus.i_run() else "YOU ARE THE DEVIL",
 				"HARD: NO MAP" if Versus.hard else "EASY"]
+	if RunState.is_hunt():
+		if RunState.hunt_drill >= 0:
+			return "DRILL  ·  %s\n%d CLEAN IN A ROW" % [Hunt.DRILLS[RunState.hunt_drill]["name"], Hunt.STREAK]
+		return "THE HUNT  ·  LEVEL %d\n%s" % [RunState.hunt_level, "DODGE ITS CHARGE  ·  HOLD THE FLAME TO BURN IT" if TouchControls.active()
+				else "SPACE DODGES  ·  C LOOKS BACK  ·  RIGHT CLICK BURNS"]
 	if RunState.is_race():
 		var keys := layout.sigils.size()
 		var line := "%d KEYS  ·  ONE MAZE FOR EVERYONE  ·  BEAT THE DEVIL: %s" % [keys, Race.format(Race.medal_times(race_par)["devil"])]
@@ -764,6 +783,10 @@ func _process(delta: float) -> void:
 			_close_map("end")
 			camera.rotation = Vector3(0.0, 0.0, camera.rotation.z)
 		_abandon_box()
+		if moves != null:
+			moves.stop()  # the chest, a fall: not only a loss
+		if agents != null:
+			agents.halt()
 		return
 	_record_tape(delta)
 	# The head turns toward the back pocket while the hand reaches for the map; the map snaps shut near the Devil.
@@ -775,15 +798,26 @@ func _process(delta: float) -> void:
 	Profile.play_time += delta
 	if RunState.is_race():
 		_tick_race(delta)
-	time_left -= delta
+	var held := agents != null and agents.holds()  # a fight with an agent: only it moves
+	if not held:
+		time_left -= delta
+		enrage_left = maxf(enrage_left - delta, 0.0)
 	catch_grace = maxf(catch_grace - delta, 0.0)
-	enrage_left = maxf(enrage_left - delta, 0.0)
 	lunge_cooldown = maxf(lunge_cooldown - delta, 0.0)
-	flip.advance(delta, _spot_open(WAKE), _spot_open(NIGHTMARE))
+	if not held and (moves == null or not moves.holds_flip()):
+		flip.advance(delta, _spot_open(WAKE), _spot_open(NIGHTMARE))
 	_strobe_lights(flip.warning_active)
 	if circles.drain(player_cell, delta):
 		_flash_message("The circle is empty. Move.")
 	_refresh_circles()
+	if moves != null:
+		moves.tick(delta)
+		if game_state != "playing":
+			return  # the last wound, or a drill passed
+	if agents != null:
+		agents.tick(delta)
+		if game_state != "playing":
+			return  # its second hit
 	_tick_devil(delta)
 	if _devil_close():
 		chased_time += delta
@@ -812,14 +846,17 @@ func _physics_process(delta: float) -> void:
 		_stand_up()  # never stuck on your knees
 	var direction := player.transform.basis * Vector3(move_input.x, 0.0, move_input.y)
 	var reading := paper_map.is_up()  # the map in your hands: a slow walk, no sprint
-	var sprinting := Input.is_action_pressed("sprint") and move_input != Vector2.ZERO and not reading and rest_left <= 0.0
+	var sprinting := Input.is_action_pressed("sprint") and move_input != Vector2.ZERO and not reading and rest_left <= 0.0 \
+			and (moves == null or moves.can_sprint())
 	sprinted = sprinted or sprinting
-	_tick_breath(sprinting, delta)
+	_tick_breath(sprinting and not (moves != null and moves.fear.active), delta)  # a Fear Flip's sprint is free
 	var target_speed := feel.walk_speed * (feel.sprint_multiplier if sprinting else 1.0)
 	if reading:
 		target_speed *= feel.map_walk_ratio
 	if versus != null:
 		target_speed *= versus.pace()
+	if moves != null:
+		target_speed *= moves.pace()
 	var horizontal_velocity := Vector3(player.velocity.x, 0.0, player.velocity.z)
 	var rate := feel.acceleration if move_input != Vector2.ZERO else feel.friction
 	if not player.is_on_floor():
@@ -829,6 +866,10 @@ func _physics_process(delta: float) -> void:
 		horizontal_velocity = _kneel_glide()
 	if versus != null:
 		horizontal_velocity = versus.steer(horizontal_velocity)
+	if moves != null:
+		horizontal_velocity = moves.steer(horizontal_velocity, delta)
+	if agents != null:
+		horizontal_velocity = agents.steer(horizontal_velocity, delta)
 	player.velocity.x = horizontal_velocity.x
 	player.velocity.z = horizontal_velocity.z
 
@@ -868,7 +909,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("restart") and versus == null and not game_state in ["dying", "won", "choosing", "unlocking"]:
 		if game_state == "playing" and not restart_armed:
 			restart_armed = true
-			_flash_message("PRESS R AGAIN: RUN IT AGAIN FROM THE START" if RunState.is_race() or RunState.is_tutorial() else "PRESS R AGAIN: RESTART ACT %d ON A NEW MAZE" % rule.act)
+			_flash_message("PRESS R AGAIN: RUN IT AGAIN FROM THE START" if RunState.is_one_floor() else "PRESS R AGAIN: RESTART ACT %d %s" % [rule.act, "ON THE SAME MAZE" if RunState.run_season > 0 else "ON A NEW MAZE"])
 			get_tree().create_timer(RESTART_ARM_TIME).timeout.connect(_disarm_restart)
 			return
 		get_tree().paused = false
@@ -907,6 +948,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		flashlight.visible = flashlight_on
 	elif event.is_action_pressed("map"):
 		_toggle_map()
+	elif moves != null and event.is_action_pressed("dodge") and not event.is_echo():
+		moves.press_dodge()
+	elif agents != null and event.is_action_pressed("dodge") and not event.is_echo():
+		agents.press_dodge()
+	elif agents != null and OS.is_debug_build() and event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).keycode == KEY_F10:
+		agents.debug_next()  # the next of the three fights, now
 	elif OS.is_debug_build() and event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_F9:
 		_debug_thin_wall()
 
@@ -917,6 +965,8 @@ func _move_input() -> Vector2:
 
 ## Mouse and stick both land here, so the player's sensitivity and invert cover both.
 func _apply_look(yaw_delta: float, pitch_delta: float) -> void:
+	if moves != null and moves.owns_look():
+		return  # Look Back returns to the exact heading
 	if mirror and world == NIGHTMARE:
 		yaw_delta = -yaw_delta  # Mirror Night: on top of Flipping Time's inverted steps, the look turns the wrong way
 	var invert := -1.0 if Settings.invert_y else 1.0
@@ -936,6 +986,8 @@ func _toggle_pause() -> void:
 	get_tree().paused = paused
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if paused else Input.MOUSE_MODE_CAPTURED
 	pause_menu.visible = paused
+	if is_instance_valid(floor_card):  # the floor's title card showed through the pause card's PAUSED art
+		floor_card.visible = not paused
 	if paused:
 		(pause_menu.find_child("Resume", true, false) as Control).grab_focus()
 
@@ -951,6 +1003,11 @@ func _notification(what: int) -> void:
 		_toggle_pause()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		TouchControls.escape()
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST and rule != null:
+		# Where a session ended (audit H-01 quit_point): the floor, how far in, and what was going on.
+		RunState.log_event("quit_point", {"where": "floor", "floor": rule.floor_number, "mode": RunState.mode,
+				"state": game_state, "s_in": snappedf(elapsed, 1.0)})
+		Telemetry.quit_cleanly()
 
 ## The second R never came: back to normal.
 func _disarm_restart() -> void:
@@ -970,7 +1027,7 @@ func _update_head_bob(h_speed: float, sprinting: bool, delta: float) -> void:
 		paper_map.bob = -camera.position  # the map in your hands lags each step
 	var running := sprinting and h_speed > feel.walk_speed * 1.05
 	breath_time += delta * (feel.sprint_breath_rate if running else feel.breath_rate)
-	var target_fov := feel.base_fov + sin(breath_time * TAU) * feel.breath_fov_amplitude
+	var target_fov := base_fov() + sin(breath_time * TAU) * feel.breath_fov_amplitude
 	if running:
 		target_fov += feel.sprint_fov_boost
 	camera.fov = lerpf(camera.fov, target_fov, clampf(feel.fov_blend_speed * delta, 0.0, 1.0))
@@ -1136,9 +1193,11 @@ func _tour_tiles() -> int:
 
 
 const DEATH_TEXT := {
-	"devil": ["THE DEVIL GOT YOU", "It always finds you, but up close it is slower than your walk: keep moving. It is slower in WAKE, and a safe circle holds it off."],
-	"trap": ["THE FLOOR GAVE WAY", "Cracked floors break on the second step. Listen for the creak; look for the cracks."],
-	"time": ["CLOCK HIT ZERO", "Dead ends eat time. Grab the keys on the way, not one at a time."],
+	# One line each (user, 29 Nov 2026: the death screen's paragraph was "lots of small text").
+	"devil": ["THE DEVIL GOT YOU", "Up close it is slower than your walk. Keep moving, and make for a safe circle."],
+	"agent": ["THE DEVIL'S AGENT GOT YOU", "Its second hit is the end. Dodge as the ring closes, not before."],
+	"trap": ["THE FLOOR GAVE WAY", "Cracked floors break on the second step. Listen for the creak."],
+	"time": ["THE CLOCK RAN OUT", "Dead ends eat time. Take the keys on your way, not one by one."],
 }
 
 ## The death screen teaches the rule and shows how close you were (plans/05 §3.8).
@@ -1147,6 +1206,10 @@ func _lose_game(cause: String = "devil") -> void:
 		return
 	game_state = "lost"
 	Engine.time_scale = 1.0
+	if moves != null:
+		moves.stop()
+	if agents != null:
+		agents.halt()
 	lose_player.play()
 	_stop_tension_audio()
 	_show_message("")
@@ -1174,23 +1237,23 @@ func _lose_game(cause: String = "devil") -> void:
 	var abyss := rule.act == StageRule.ABYSS_ACT
 	# The Voice's floor lines (the first floor, the Gate) are an act's; the Abyss has neither.
 	var comeback := Lore.voice(cause, MetaState.stat("deaths"), floor_progress, 0 if abyss else rule.floor_in_act)
-	var detail := "%d m from the exit   ·   Act %d, floor %d / %d   ·   best floor %d / %d\n%s" % [
-		roundi(steps * CELL_SIZE), rule.act, rule.floor_in_act, StageRule.FLOORS_PER_ACT,
-		mini(RunState.best_floor, StageRule.LAST_FLOOR), StageRule.LAST_FLOOR, comeback]
+	# How close you were, as the death screen's tiles: [figure, caption] (user, 29 Nov 2026: numbers big, words small).
+	var to_exit := ["%d M" % roundi(steps * CELL_SIZE), "TO THE EXIT"]
+	var stats: Array = [to_exit, ["%d / %d" % [rule.floor_in_act, StageRule.FLOORS_PER_ACT], "ACT %d  FLOOR" % rule.act],
+			[str(mini(RunState.best_floor, StageRule.LAST_FLOOR)), "BEST FLOOR OF %d" % StageRule.LAST_FLOOR]]
 	if abyss:
-		detail = "%d m from the exit   ·   The Abyss, depth %d   ·   deepest %d\n%s" % [roundi(steps * CELL_SIZE),
-				rule.floor_in_act, MetaState.abyss_best, comeback]
+		stats = [to_exit, [str(rule.floor_in_act), "ABYSS DEPTH"], [str(MetaState.abyss_best), "DEEPEST"]]
 	if RunState.is_daily():
-		detail = "%d m from the exit   ·   Daily #%d, floor %d / %d\n%s" % [roundi(steps * CELL_SIZE),
-				Daily.number(RunState.daily_date), RunState.daily_floor, Daily.FLOORS, comeback]
+		stats = [to_exit, ["%d / %d" % [RunState.daily_floor, Daily.FLOORS], "DAILY #%d  FLOOR" % Daily.number(RunState.daily_date)]]
 	var can_revive := not snapshot.is_empty() and RunState.revives_left() > 0
 	var revive_text := "%d LEFT  ·  [V]" % RunState.revives_left() if not snapshot.is_empty() else "REACH A SAFE CIRCLE FIRST"
 	var progress := MetaState.unlock_progress()
-	var business := "+%d SHARDS THIS RUN   ·   %s   ·   %s" % [RunState.run_shards + floor_shards,
+	var business := "+%d SHARDS THIS RUN  ·  %s\n%s" % [RunState.run_shards + floor_shards,
 			"UNLOCK READY" if progress >= 1.0 else "NEXT UNLOCK %d%%" % floori(progress * 100.0), _shortcut_line()]
 	var retry := "NEW RUN  ·  THE ABYSS  ·  [R]" if abyss else "NEW RUN  ·  ACT %d  ·  [R]" % rule.act
 	if fixed_seed == 0 and RunState.has_sanctuary():
-		retry = "FROM THE SANCTUARY  ·  [R]"
+		var back := RunState.checkpoint_floor()
+		retry = "FROM THE SANCTUARY  ·  [R]" if StageRule.for_floor(back).is_sanctuary 				else "FROM FLOOR %d  ·  [R]" % StageRule.for_floor(back).floor_in_act
 	var share := ""
 	if RunState.is_daily():
 		retry = "PRACTICE  ·  [R]"
@@ -1199,21 +1262,29 @@ func _lose_game(cause: String = "devil") -> void:
 		if RunState.mode == "daily":
 			share = Daily.share_text(RunState.daily_date, Daily.result, Daily.result_time)
 	if RunState.is_race():
-		detail = "%d m from the exit   ·   The Long Night #%d, keys %d / %d\n%s" % [roundi(steps * CELL_SIZE),
-				RunState.race_week, sigils_collected, layout.sigils.size(), comeback]
+		stats = [to_exit, ["%d / %d" % [sigils_collected, layout.sigils.size()], "KEYS  LONG NIGHT #%d" % RunState.race_week]]
 		retry = "RUN IT AGAIN  ·  [R]"
 		revive_text = "NO REVIVES IN THE LONG NIGHT"
 		business = "THE LONG NIGHT  #%d  ·  %s" % [RunState.race_week, "BEST " + Race.format(Race.best) if Race.best > 0.0 else "NO TIME YET"]
 	if RunState.is_tutorial():
-		detail = "%d m from the exit   ·   The tutorial\n%s" % [roundi(steps * CELL_SIZE), comeback]
+		stats = [to_exit, ["%d / %d" % [sigils_collected, layout.sigils.size()], "KEYS  TUTORIAL"]]
 		retry = "TRY AGAIN  ·  [R]"
 		revive_text = "NO REVIVES IN THE TUTORIAL"
 		business = "THE TUTORIAL  ·  NOTHING IS LOST"
-	if fixed_seed == 0 and Season.current() > 0 and not RunState.is_tutorial():
+	if RunState.is_hunt():
+		stats = [to_exit, ["%d / %d" % [sigils_collected, layout.sigils.size()], "KEYS  LEVEL %d" % RunState.hunt_level],
+				[str(moves.hunt.dodges), "DODGES"]]
+		retry = "HUNT AGAIN  ·  [R]"
+		revive_text = "NO REVIVES IN THE HUNT"
+		business = "THE HUNT  ·  LEVEL %d OF %d" % [RunState.hunt_level, Moves.MAX_LEVEL]
+	if fixed_seed == 0 and Season.current() > 0 and not RunState.is_tutorial() and not RunState.is_hunt():
 		business += "\n" + _season_status()
 	if not news.is_empty():
 		business += "\n" + "   ·   ".join(news)
-	death_screen.show_death(DEATH_TEXT[cause][0], DEATH_TEXT[cause][1], detail, revive_text, can_revive, retry, business, share)
+	death_screen.show_death(DEATH_TEXT[cause][0], DEATH_TEXT[cause][1], comeback, revive_text, can_revive, retry, business,
+			share, stats)
+	if moves != null or agents != null:
+		death_screen.hold_focus(DeathScreen.DODGE_GUARD)  # Space is Dodge and accept: a late dodge mustn't restart
 	get_node("HUD").visible = false  # the death screen stands alone
 	get_tree().create_timer(DEATH_LADDER_AFTER).timeout.connect(_ladder_over_death)
 	if cause == "devil" and tape.size() >= 5:
@@ -1244,6 +1315,8 @@ func _revive() -> void:
 	# Its rewarded ad already played on the death screen (DeathScreen._leave, Ads).
 	death_screen.visible = false
 	_return_to_circle()
+	if agents != null:
+		agents.heal()
 	for breath: AudioStreamPlayer in [breath_calm, breath_heavy]:
 		if breath.stream != null:
 			breath.play()  # the death stopped your breathing
@@ -1269,7 +1342,7 @@ func _return_to_circle() -> void:
 	camera.transform = Transform3D()
 	camera.cull_mask &= ~PLAYER_LAYER
 	fall_time = -1.0
-	camera.fov = feel.base_fov
+	camera.fov = base_fov()
 	_shake(0.0)
 	flash_rect.color = Color(1, 1, 1, 0)
 	player_cell = cell
@@ -1292,6 +1365,8 @@ func _return_to_circle() -> void:
 	devil_stun = 0.0
 	thin_wall = DevilBrain.NOWHERE
 	devil.visible = false
+	if agents != null:
+		agents.calm()
 	game_state = "playing"
 
 ## TRY AGAIN: a new run from this act's first floor on a new maze, or, after a death past the act's Sanctuary, back to
@@ -1304,6 +1379,8 @@ func _restart_game() -> void:
 		RunState.start_race()  # the same maze again, from the start
 	elif fixed_seed == 0 and RunState.is_tutorial():
 		RunState.start_tutorial()
+	elif fixed_seed == 0 and RunState.is_hunt():
+		RunState.start_hunt(RunState.hunt_level, RunState.hunt_drill)  # a new maze (a drill keeps its own)
 	elif fixed_seed == 0:
 		var to_sanctuary := game_state == "lost" and RunState.restart_at_sanctuary()
 		if not to_sanctuary:
@@ -1364,7 +1441,10 @@ func _close_map(reason: String) -> void:
 ## Too dangerous to read: close enough to hear its heartbeat (path tiles), or at its pace right now it reaches you
 ## within feel.map_snap_time. Path length, not straight-line distance, and its real speed (rubber band, prowl, rage).
 func _map_unsafe() -> bool:
-	return _devil_close() or (devil_active and _devil_distance() * _devil_step_interval() <= feel.map_snap_time)
+	if agents != null and agents.fighting():
+		return true
+	var unsafe := _devil_close() or (devil_active and _devil_distance() * _devil_step_interval() <= feel.map_snap_time)
+	return unsafe if moves == null else moves.map_rule(unsafe)
 
 ## Close enough to hear its heartbeat.
 func _devil_close() -> bool:
@@ -1422,7 +1502,10 @@ func _show_floor_card(text: String) -> void:
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		floor_card.add_child(picture)
 	else:
-		var big := _card_line(name_words, 64 if name_words.length() <= 14 else 48, MESSAGE_COLOR, 4, 10)
+		# The place's name in the display face, title case (user, 29 Nov 2026: "typography professional"): an area
+		# title, read once as you arrive, not a label.
+		var big := _card_line(name_words.capitalize(), 78 if name_words.length() <= 14 else 58, MESSAGE_COLOR, 0, 10,
+				UiKit.face(UiKit.Face.DISPLAY))
 		big.add_theme_color_override("font_shadow_color", Color(tint, 0.55))  # a soft halo in the act's colour
 		big.add_theme_constant_override("shadow_outline_size", 22)
 		big.add_theme_constant_override("shadow_offset_x", 0)
@@ -1448,15 +1531,12 @@ func _flash_floor_cards() -> void:
 		card_choice.flash("", shown_cards)
 
 ## One centred line of the floor card, tracked out by `spacing` px a letter, with a dark outline.
-func _card_line(text: String, font_size: int, color: Color, spacing: int, outline: int) -> Label:
+func _card_line(text: String, font_size: int, color: Color, spacing: int, outline: int, face: Font = null) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var font := FontVariation.new()
-	font.base_font = DeathScreen.ui_font()
-	font.spacing_glyph = spacing
-	label.add_theme_font_override("font", font)
+	label.add_theme_font_override("font", face if face != null else UiKit.face(UiKit.Face.UI, spacing))
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
@@ -1588,6 +1668,16 @@ func _build_hud() -> void:
 	hud_ui._build_hud()
 
 
+## The camera's resting field of view: the player's Settings.fov (audit U-07), else PlayerFeel's.
+func base_fov() -> float:
+	return Settings.fov if Settings.fov > 0.0 else feel.base_fov
+
+
+## A caption for a sound you'd otherwise only hear, with its side when it has a place (Settings.captions).
+func caption(words: String, at := Vector3.INF) -> void:
+	hud_ui.caption(words, at)
+
+
 func _hud_label(hud: Node, node_name: String, font_size: int, preset: Control.LayoutPreset, align: HorizontalAlignment) -> Label:
 	return hud_ui._hud_label(hud, node_name, font_size, preset, align)
 
@@ -1681,8 +1771,8 @@ func _show_race_result(result: Dictionary, was: float) -> void:
 	endings._show_race_result(result, was)
 
 
-func _show_ending(title: String, text: String, share := "", again := Callable()) -> void:
-	endings._show_ending(title, text, share, again)
+func _show_ending(title: String, text: String, share := "", again := Callable(), again_words := "RUN IT AGAIN") -> void:
+	endings._show_ending(title, text, share, again, again_words)
 
 
 func _take_pick(id: String) -> void:
@@ -1793,6 +1883,18 @@ func _progress() -> float:
 
 func _try_spawn_devil() -> void:
 	devil_ai._try_spawn_devil()
+
+
+func _slam_wall(cell: Vector2i, side: Vector2i, breach := false) -> void:
+	devil_ai._slam_wall(cell, side, breach)
+
+
+func _rubble(at: Vector3, spread: float) -> void:
+	devil_ai._rubble(at, spread)
+
+
+func _seen_by_player(cell: Vector2i) -> bool:
+	return devil_ai._seen_by_player(cell)
 
 
 func _wake_devil() -> void:

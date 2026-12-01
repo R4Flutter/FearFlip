@@ -4,10 +4,16 @@ extends RefCounted
 ## or invite, the room tick and the start of a match.
 ## Shared state stays on `m`; see ARCHITECTURE.md.
 
+## Your room cards' place on the first tile.
+const CARD_COUNT := Vector2(100, 42)
+## The room closes on a player you blocked (Profile.block); it doesn't say who.
+const BLOCKED_ROOM := "THE ROOM CLOSED"
+
 var m: MainMenu
 
 var _versus_mode: Control
 var _versus_code: LineEdit
+var _card_count: HBoxContainer
 ## The third tile (JOIN A FRIEND; LEAVE THE ROOM while in one), and true once your friend's HELLO came: the Devil behind
 ## you is them, and the host's big button reads PLAY.
 var _versus_join: Control
@@ -24,15 +30,17 @@ func _init(host: MainMenu) -> void:
 
 
 ## A 1v1 room beside the Long Night: the room (its code to share and how it stands; click it to copy), EASY or HARD
-## (click to switch, before anyone joins), a friend's code to type (LEAVE THE ROOM while in one); the big button, as
+## (click to switch, before anyone joins), a friend's code to type (LEAVE THE ROOM while in one). Out of a room the first
+## tile counts your room cards: hosting takes one (RoomCards), spent at PLAY, and joining is free. The big button, as
 ## BGMI's lobby has it (user, 15 Nov 2026): CREATE, INVITE while you wait, PLAY once your friend is in (the host starts
 ## the match; the friend's reads READY); the two roles.
 func _build_versus_page() -> void:
 	var page := m._page_holder("Versus")
 	page.visible = false
-	var step := MainMenu.QUEST_SIZE.y + 10
+	var step := MainMenu.QUEST_SIZE.y
 	m._versus_room = m._race_tile(page, MainMenu.QUEST_TOP, MainMenu.Icon.DEMON, "VERSUS  ·  1v1", "", "")
 	_tile_button(m._versus_room, "CopyCode", _copy_code)
+	_build_card_count()
 	_versus_mode = m._race_tile(page, MainMenu.QUEST_TOP + step, MainMenu.Icon.TARGET, TouchControls.keyless("MODE  ·  CLICK"), "", "")
 	_tile_button(_versus_mode, "SwitchMode", _switch_mode)
 	var join := m._race_tile(page, MainMenu.QUEST_TOP + 2 * step, MainMenu.Icon.MAIL, "JOIN A FRIEND", "TYPE IT, THEN ENTER", "")
@@ -50,7 +58,9 @@ func _build_versus_page() -> void:
 	_versus_code.add_theme_stylebox_override("normal", m._panel_style(UiKit.PANEL_BORDER, 1))
 	_versus_code.add_theme_stylebox_override("focus", m._panel_style(UiKit.GOLD, 1))
 	join.add_child(_versus_code)
-	m._place(_versus_code, Vector2(MainMenu.QUEST_SIZE.x - 166, 20), Vector2(130, 40))
+	var clear := UiKit.safe_rect(MainMenu.QUEST_SIZE, UiKit.ROW_SAFE)
+	m._place(_versus_code, Vector2(clear.end.x - MainMenu.TILE_VALUE_W, clear.get_center().y - 20.0),
+			Vector2(MainMenu.TILE_VALUE_W, 40))
 	_versus_code.text_changed.connect(func(text: String) -> void:
 		var caret := _versus_code.caret_column
 		_versus_code.text = text.to_upper()
@@ -65,6 +75,22 @@ func _build_versus_page() -> void:
 	_role_card(page, Rect2(Vector2(extent.x + MainMenu.CARD_GAP, MainMenu.CARD_TOP), extent), MainMenu.Icon.DEMON, "DEVIL",
 			"YOU SEE DOWN ONE CORRIDOR\nYOU HEAR STEPS AND THE MAP\nTHROUGH THE WALLS")
 	_paint_versus()
+
+
+## Your room cards, at the first tile's right end while you're in no room (its code goes there).
+func _build_card_count() -> void:
+	_card_count = HBoxContainer.new()
+	_card_count.name = "RoomCards"
+	_card_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card_count.alignment = BoxContainer.ALIGNMENT_END
+	_card_count.add_theme_constant_override("separation", 8)
+	m._versus_room.add_child(_card_count)
+	var clear := UiKit.safe_rect(MainMenu.QUEST_SIZE, UiKit.ROW_SAFE)
+	m._place(_card_count, Vector2(clear.end.x - CARD_COUNT.x, clear.get_center().y - CARD_COUNT.y * 0.5), CARD_COUNT)
+	m._image(_card_count, PassScreen.card_art(m), TextureRect.STRETCH_KEEP_ASPECT_CENTERED).custom_minimum_size = Vector2(30, CARD_COUNT.y)
+	var count := m._label(_card_count, "", 24, UiKit.GOLD)
+	count.name = "Count"
+	count.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
 
 ## A see-through button over a whole tile.
@@ -85,13 +111,14 @@ func _role_card(parent: Control, rect: Rect2, icon: MainMenu.Icon, title: String
 	card.add_theme_stylebox_override("panel", m._panel_style(UiKit.PANEL_BORDER, 2))
 	parent.add_child(card)
 	m._place(card, rect.position, rect.size)
-	m._place(m._image(card, m._icon(icon), TextureRect.STRETCH_KEEP_ASPECT_CENTERED), Vector2((rect.size.x - 40) * 0.5, 10), Vector2(40, 40))
+	# Icon and name side by side, so three 14 px lines fit under them (the stacked layout ran off the tile, audit 5).
+	m._place(m._image(card, m._icon(icon), TextureRect.STRETCH_KEEP_ASPECT_CENTERED), Vector2(rect.size.x * 0.5 - 52, 8), Vector2(34, 34))
 	var head := m._label(card, title, 17, UiKit.GOLD)
-	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	m._place(head, Vector2(0, 52), Vector2(rect.size.x, 0))
-	var words := m._label(card, text, 12, UiKit.BONE, m._tracked(m._body, 1))
+	m._place(head, Vector2(rect.size.x * 0.5 - 12, 12), Vector2(rect.size.x * 0.5, 0))
+	var words := m._label(card, text, 14, UiKit.BONE, m._body)
 	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	m._place(words, Vector2(0, 82), Vector2(rect.size.x, 0))
+	words.add_theme_constant_override("line_spacing", -2)
+	m._place(words, Vector2(4, 48), Vector2(rect.size.x - 8, 0))
 
 
 ## The room's state on the page: its code, who is in (or why the link closed), the mode, what the big button does now
@@ -115,9 +142,13 @@ func _paint_versus() -> void:
 	elif in_room:
 		hint.text = "CONNECTING..."
 	else:
-		hint.text = "ONE OF YOU IS THE DEVIL  ·  ROLES SWAP"
+		hint.text = "ONE CARD HOSTS  ·  JOINING IS FREE" if RoomCards.on else "ONE OF YOU IS THE DEVIL  ·  ROLES SWAP"
 	if Net.problem.is_empty() and not _versus_note.is_empty() and Time.get_ticks_msec() - _versus_note_at < 2000:
 		hint.text = _versus_note
+	_card_count.visible = RoomCards.on and not in_room and Net.problem.is_empty()
+	var held := _card_count.get_node("Count") as Label
+	held.text = str(RoomCards.held)
+	held.add_theme_color_override("font_color", UiKit.GOLD if RoomCards.held > 0 else UiKit.BLOOD)
 	var mode := "HARD" if Versus.hard else "EASY"
 	var guest := in_room and not Versus.host  # the host's pick comes with the deal
 	(_versus_mode.get_node("Value") as Label).text = "" if guest else mode
@@ -132,7 +163,7 @@ func _paint_versus() -> void:
 	if guest:
 		says = ["READY", "THE HOST STARTS THE MATCH" if friend else "JOINING  ·  %s" % Net.code]
 	elif friend:
-		says = ["PLAY", "VS %s  ·  %s" % [Versus.peer().left(12), mode]]
+		says = ["PLAY", "VS %s  ·  %s" % [Versus.peer().left(12), "1 ROOM CARD" if RoomCards.on and Net.code != RoomCards.paid else mode]]
 	elif in_room:
 		says = ["INVITE", "SEND THE CODE  ·  %s" % Net.code]
 	(words[0] as Label).text = says[0]
@@ -153,12 +184,15 @@ func _versus_pressed() -> void:
 	if m._leaving or m._versus_starting:
 		return
 	if not _in_room():
-		_open_room(Net.new_code(), true)
+		_open_room(Net.new_code(), true)  # needs a room card (RoomCards), which only PLAY spends
 	elif not Versus.host:
 		_say_versus("ONLY THE HOST STARTS")
 	elif not m._friend_in:
 		_copy_code()
 	elif Net.peer_here and Net.connected():
+		if m.pass_page.blocks_host():  # the host left and the room is yours now, but you have no card
+			return
+		RoomCards.spend(Net.code)
 		Versus.match_seed = Versus.new_seed()
 		Versus.round_number = 1
 		Net.send(Versus.deal(GrabScene.LENGTH))
@@ -265,7 +299,10 @@ func _name_plate(slot: int, title: String, card: Dictionary, leads: bool) -> But
 
 ## Into room `code`: one you `made` (CREATE, INVITE: you host it), else a friend's (their code or invite). `again`: the
 ## relay said the last code you made was taken, so the friends you'd asked in are asked into this one instead.
+## A room you make needs a room card in hand; with none, a notice says how to get one and no room is made.
 func _open_room(code: String, made: bool, again := false) -> void:
+	if made and not again and m.pass_page.blocks_host():
+		return
 	Versus.reset()
 	m._friend_in = false
 	Versus.host = made
@@ -363,9 +400,10 @@ func _tick_versus_room() -> void:
 				Net.send([Versus.HELLO, Versus.PROTOCOL, Versus.my_name])
 			Versus.CARD:
 				Versus.peer_card = Profile.read_card(msg)
-				if Versus.peer_card["id"] == Profile.id:  # your own profile in another window (an older relay let it in)
+				var own: bool = Versus.peer_card["id"] == Profile.id  # your profile in another window (an older relay let it in)
+				if own or Profile.is_blocked(str(Versus.peer_card["id"])):  # or a player you blocked (audit H-05)
 					Net.leave()
-					Net.problem = Net.PROBLEMS[4006]
+					Net.problem = Net.PROBLEMS[4006] if own else BLOCKED_ROOM
 					Versus.reset()
 					m._friend_in = false
 					Portal.hide_invite()

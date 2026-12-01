@@ -8,6 +8,10 @@ extends RefCounted
 const KINDS: Array[String] = ["hero", "outfit", "omen", "slot", "torch", "light", "flash"]
 ## Gear: one of each kind is worn (MetaState.equip); the free one until you pick another.
 const EQUIP_KINDS: Array[String] = ["hero", "outfit", "torch", "light", "flash"]
+## The only kinds real money may ever buy (ARCHITECTURE.md rule 7, audit E-01): looks. Omens, slots and torches change
+## a run's odds (RunState.mod folds them), so they stay shards-only, and shards are never sold. A store item ("sku")
+## on any other kind fails test_unlocks.
+const SELLABLE_KINDS: Array[String] = ["hero", "outfit", "light", "flash"]
 ## Altar items. Omens and torches take their name, text and mods from Cards. "after" = owned first; cost 0 = yours
 ## from the start; "event" = sold only while that event runs (Cards.EVENTS, plans/06 P9), kept for good once bought.
 ## Prices climb gently: for a new profile the next unlock is never more than 2 runs away (P5 gate).
@@ -19,7 +23,8 @@ const EQUIP_KINDS: Array[String] = ["hero", "outfit", "torch", "light", "flash"]
 ## (WardrobeScreen). "model" = the hero in it, fitted by tools/fit_outfit.py on the same skeleton and clips; "hero" =
 ## the only hero it fits (none: any); "parts" = pictures floating round the body (OutfitAura); "glow" its colour;
 ## "rarity" a RARITY key. "gift" = a season's gift: never sold, yours once claimed (MetaState.claim_gift) from the day
-## that season opens.
+## that season opens. "pass" = a season's Fear Pass look (SeasonPass), won at level "pass_level" that season and bought
+## with shards (its "cost") from the next one.
 const RARITY := {"COMMON": Color(0.62, 0.66, 0.72), "MYTHIC": Color(1.0, 0.56, 0.16)}
 const ALTAR: Array[Dictionary] = [
 	{"id": "hero_survivor", "kind": "hero", "cost": 0, "name": "THE SURVIVOR", "text": "Woke up in the maze. Means to leave it.", "model": "res://assets/character/body_base.glb",
@@ -32,6 +37,12 @@ const ALTAR: Array[Dictionary] = [
 			"card": "res://assets/outfits/keywarden/card.png", "splash": "res://assets/outfits/keywarden/splash.png",
 			"parts": {"halo": "res://assets/outfits/keywarden/part_halo.png", "key": "res://assets/outfits/keywarden/part_key.png"},
 			"includes": ["THE KEYWARDEN SUIT", "GEAR-LOCK HALO", "ORBITING KEYS", "GOLDEN EMBERS"]},
+	{"id": "outfit_crimson_keywarden", "kind": "outfit", "cost": 1200, "pass": 1, "pass_level": 40, "hero": "hero_survivor", "name": "CRIMSON KEYWARDEN",
+			"text": "The Keywarden's coat, dyed crimson. The bell tolls once for whoever wears it.",
+			"rarity": "MYTHIC", "glow": Color(1.0, 0.42, 0.2), "model": "res://assets/outfits/crimson_keywarden/crimson_keywarden.tscn",
+			"card": "res://assets/outfits/crimson_keywarden/card.png",
+			"parts": {"halo": "res://assets/outfits/keywarden/part_halo.png", "key": "res://assets/outfits/keywarden/part_key.png"},
+			"includes": ["THE CRIMSON SUIT", "GEAR-LOCK HALO", "ORBITING KEYS", "RED EMBERS"]},
 	{"id": "twin_flip", "kind": "omen", "cost": 70},
 	{"id": "feather_step", "kind": "omen", "cost": 90},
 	{"id": "cartographer", "kind": "omen", "cost": 110},
@@ -56,6 +67,12 @@ const ALTAR: Array[Dictionary] = [
 	{"id": "world_flash", "kind": "flash", "cost": 0, "name": "WORLD FLASH", "text": "Each flip flashes the colour of the world you land in."},
 	{"id": "gold_flash", "kind": "flash", "cost": 100, "name": "GOLD FLASH", "text": "Each flip flashes gold.", "color": Color(1.0, 0.78, 0.3)},
 	{"id": "void_flash", "kind": "flash", "cost": 150, "name": "VOID FLASH", "text": "Each flip blinks violet-black, like falling asleep.", "color": Color(0.3, 0.0, 0.45)},
+	{"id": "tolling_light", "kind": "light", "cost": 160, "pass": 1, "pass_level": 5, "name": "TOLLING LIGHT", "text": "Old brass, the colour of a bell just struck.", "color": Color(1.0, 0.82, 0.42)},
+	{"id": "grave_light", "kind": "light", "cost": 180, "pass": 1, "pass_level": 15, "name": "GRAVE LIGHT", "text": "Cold teal, like water at the bottom of a well.", "color": Color(0.42, 0.95, 0.9)},
+	{"id": "dusk_light", "kind": "light", "cost": 200, "pass": 1, "pass_level": 25, "name": "DUSK LIGHT", "text": "Deep violet, the last of the sky before it shuts.", "color": Color(0.74, 0.56, 1.0)},
+	{"id": "bell_flash", "kind": "flash", "cost": 160, "pass": 1, "pass_level": 8, "name": "BELL FLASH", "text": "Each flip rings out in bright brass.", "color": Color(1.0, 0.85, 0.5)},
+	{"id": "grave_flash", "kind": "flash", "cost": 180, "pass": 1, "pass_level": 18, "name": "GRAVE FLASH", "text": "Each flip floods with cold teal.", "color": Color(0.2, 0.85, 0.8)},
+	{"id": "dusk_flash", "kind": "flash", "cost": 200, "pass": 1, "pass_level": 28, "name": "DUSK FLASH", "text": "Each flip blooms violet.", "color": Color(0.62, 0.35, 1.0)},
 	{"id": "moonblood_light", "kind": "light", "cost": 120, "event": "blood_moon", "name": "MOONBLOOD LIGHT", "text": "A deep rose beam under the red moon. Sold during the Blood Moon only.", "color": Color(1.0, 0.3, 0.45)},
 	{"id": "blood_moon_flash", "kind": "flash", "cost": 150, "event": "blood_moon", "name": "BLOOD MOON FLASH", "text": "Each flip flashes the red of the moon. Sold during the Blood Moon only.", "color": Color(0.85, 0.08, 0.05)},
 	{"id": "frost_light", "kind": "light", "cost": 120, "event": "frozen_nightmare", "name": "FROST LIGHT", "text": "An icy cyan beam. Sold during the Frozen Nightmare only.", "color": Color(0.7, 0.95, 1.0)},

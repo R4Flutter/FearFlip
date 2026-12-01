@@ -17,10 +17,12 @@ func setup() -> void:
 	MetaState._loaded = true
 	MetaState.acts_unlocked = 1
 	RunState.best_floor = 1
+	RunState.act_one_checkpoints = false  # the Sanctuary tests below walk Act I; its own checkpoints are tested last
 	RunState.start_run(1)
 
 
 func teardown() -> void:
+	RunState.act_one_checkpoints = true
 	MetaState.acts_unlocked = 1
 	MetaState.stats = {}
 	MetaState.ranks_open = 0
@@ -443,6 +445,45 @@ func test_each_act_needs_its_own_sanctuary_and_a_new_run_starts_clean() -> void:
 	assert_eq(RunState.current_floor, act_2_sanctuary)
 	RunState.start_run(1)
 	assert_false(RunState.has_sanctuary(), "a new run starts clean")
+
+
+# --- audit G-01: in Act I a death retries that floor, not the act ---------------------------------------------------
+
+func test_act_one_retries_the_floor_you_died_on() -> void:
+	RunState.act_one_checkpoints = true
+	RunState.start_run(1)
+	assert_false(RunState.has_sanctuary(), "floor 1 is the act's start already")
+	_walk_to(3)
+	var held := RunState.run_cards.duplicate()
+	RunState.use_revive()
+	RunState.end_run()
+	assert_eq(RunState.checkpoint_floor(), 3)
+	assert_true(RunState.restart_at_sanctuary())
+	assert_eq(RunState.current_floor, 3, "back on floor 3")
+	assert_false(RunState.run_over)
+	assert_eq(RunState.run_cards, held, "with what you held on arriving there")
+	assert_eq(RunState.revives_left(), RunState.REVIVES_PER_ACT, "and the revives you had there")
+
+
+func test_act_one_moves_its_checkpoint_floor_by_floor_and_a_reload_keeps_it() -> void:
+	RunState.act_one_checkpoints = true
+	RunState.start_run(1)
+	_walk_to(2)
+	assert_eq(RunState.checkpoint_floor(), 2)
+	_walk_to(StageRule.SANCTUARY_FLOOR + 1)
+	assert_eq(RunState.checkpoint_floor(), StageRule.SANCTUARY_FLOOR + 1, "past the Sanctuary too")
+	_relaunch()
+	assert_eq(RunState.checkpoint_floor(), StageRule.SANCTUARY_FLOOR + 1, "saved with the run")
+
+
+func test_from_act_two_the_sanctuary_rule_holds() -> void:
+	RunState.act_one_checkpoints = true
+	MetaState.acts_unlocked = 2
+	RunState.start_run(2)
+	_walk_to(StageRule.act_start(2) + 2)
+	assert_false(RunState.has_sanctuary(), "Act II retries from its first floor until its Sanctuary")
+	_walk_to(StageRule.act_start(2) + StageRule.SANCTUARY_FLOOR - 1)
+	assert_eq(RunState.checkpoint_floor(), StageRule.act_start(2) + StageRule.SANCTUARY_FLOOR - 1)
 
 
 ## Clears floors through normal doors (passing every omen) until the run stands on `floor_number`, picks settled.

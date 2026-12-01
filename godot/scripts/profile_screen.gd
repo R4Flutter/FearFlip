@@ -3,33 +3,37 @@ extends SafeArea  # its card and panels hug the edges: clear of a phone's notch
 ## The profile (user, 18 Oct 2026: "like BGMI has"): your card on the left (avatar in its frame, name, FearFlip ID,
 ## level, title and the gear you wear), your body in the middle (the lobby's own, left standing in view: drag it to
 ## turn it round), and your career on the right under OVERVIEW (VERSUS and campaign numbers, your best badges), BADGES
-## (every challenge), STYLE (avatar, frame, title) and RIVALS (VERSUS opponents compared side by side, and a room to
-## invite a friend into). MainMenu._open_profile builds it as its hub screen and lends it its fonts and helpers.
+## (every challenge) and STYLE (avatar, frame, title). Another player's PROFILE (the friends list, a room's name plate)
+## opens it on them compared with you; rivals, the player search and invites live in the friends list alone (user,
+## 30 Nov 2026). MainMenu._open_profile builds it as its hub screen and lends it its fonts and helpers.
 ## Every picture is a slot in images/profile/ (assets_for_profile.md) with a code stand-in until its file exists.
 
 const ART := "res://assets/images/profile/"
-const TABS: Array[String] = ["OVERVIEW", "BADGES", "STYLE", "RIVALS"]
+const TABS: Array[String] = ["OVERVIEW", "BADGES", "STYLE"]
 ## Your card (left) and your career (right); the body stands between them.
-const CARD := Rect2(24, 92, 300, 452)
-const SIDE := Rect2(776, 92, 480, 600)
-const PAD := 12.0
+## Both are the painted panel's rect; everything on them is laid out from UiKit.PANEL_PAD in (_plate), clear of its
+## iron frame and horns (user, 30 Nov 2026: "content is going out of box").
+const CARD := Rect2(12, 80, 336, 568)
+const SIDE := Rect2(764, 80, 504, 632)
+## What's left for content: the card's width, and the side's page under its tabs.
+const CARD_W := 280.0
 const TABS_H := 34.0
-const PAGE := Rect2(12, 54, 456, 534)
+const PAGE := Rect2(0, 46, 448, 506)
 const AVATAR := 112.0
-const TILE := Vector2(146, 64)
-const BADGE := Vector2(108, 116)  # a two-line name and its progress under the disc
-const CHOICE := Vector2(146, 146)
+const TILE := Vector2(144, 70)
+## A scrolling tab's grids leave SCROLL_W for the scroll bar.
+const SCROLL_W := 14.0
+const BADGE := Vector2(102, 116)  # a name and its progress under the disc
+const CHOICE := Vector2(139, 168)  # a face, its name and up to two lines of what it takes
+const TITLE_H := 56.0
 const GAP := 8.0
 ## An overview section: its heading and two rows of tiles.
-const SECTION_H := 178.0
-const ROW_H := 72.0
-## RIVALS' player search: the FIND button (its height is the bar's), and what shows while there are no finds to list.
-const SEARCH := Vector2(96, 40)
-const LOOKING := "LOOKING..."
-const NOBODY := "NOBODY GOES BY THAT NAME YET"
-const OUT_OF_REACH := "THE PLAYER SEARCH IS OUT OF REACH"
-const NO_SERVER := "PLAYER SEARCH HAS NO SERVER IN THIS BUILD YET"
+const SECTION_H := 180.0
 const ED_TIP := "Escapes per death: the floors you cleared for every death"
+## Under a compared card (audit H-02): every game builds its own card, so nothing on it is checked yet.
+const SELF_REPORTED := "SELF-REPORTED  ·  NO SERVER CHECKS THESE YET"
+## In your name's place once the player directory refused it (Profile.name_refused, audit H-05).
+const NAME_REFUSED_SHORT := "NAME NOT ALLOWED"
 ## Bronze, silver, gold.
 const TIER_TINTS: Array[Color] = [Color(0.85, 0.52, 0.3), Color(0.82, 0.86, 0.92), Color(1.0, 0.76, 0.28)]
 const LOCKED := Color(0.5, 0.5, 0.54, 0.5)
@@ -48,13 +52,10 @@ var _tab := 0
 var _tabs: Array[Button] = []
 var _card: Control
 var _page: Control
-## The rival RIVALS compares you with ({} shows the list).
+## The player compared with you, in place of a tab ({}: the open tab shows).
 var _rival := {}
-## The last player search: what was asked ("" lists your rivals), what it found, and what to say instead of a list
-## ("" once the finds are in).
-var _query := ""
-var _found: Array[Dictionary] = []
-var _status := ""
+## The players you reported this visit (a second press would count for nothing).
+var _reported: Array[String] = []
 
 
 func _ready() -> void:
@@ -72,7 +73,7 @@ func _ready() -> void:
 
 
 func focus_first() -> void:
-	_tabs[_tab].grab_focus()
+	(_tabs[_tab] if _rival.is_empty() else _page.get_node("ToFriends") as Button).grab_focus()
 
 
 ## Your card and the open tab, built again (after a rename or a change of style).
@@ -91,6 +92,9 @@ func _show_tab(tab: int) -> void:
 	_tab = tab
 	_paint_tabs()
 	_clear(_page)
+	if not _rival.is_empty():
+		_fill_compare()
+		return
 	match tab:
 		0:
 			_fill_overview()
@@ -98,79 +102,87 @@ func _show_tab(tab: int) -> void:
 			_fill_badges()
 		2:
 			_fill_style()
-		3:
-			if _rival.is_empty():
-				_fill_rivals()
-			else:
-				_fill_compare()
 
 
 # --- Your card ----------------------------------------------------------------------------------------------------
 
 func _fill_card() -> void:
-	framed_avatar(menu, _card, Vector2(16, 16), AVATAR, Profile.wearing("avatar")["id"], Profile.wearing("frame")["id"])
-	_level_badge(_card, Vector2(16 + AVATAR - 46, 16 + AVATAR - 40))
-	var x := 16.0 + AVATAR + 14.0
-	var width := CARD.size.x - x - 12.0
-	if Profile.can_rename():
-		_name_edit(Rect2(x - 2, 12, width + 2, 36))
-	else:
-		var shown := menu._label(_card, Profile.shown_name(), 20, UiKit.BONE)
-		shown.clip_text = true
-		menu._place(shown, Vector2(x, 16), Vector2(width, 0))
-	menu._label(_card, Profile.id, 14, UiKit.DIM).position = Vector2(x, 54)
+	framed_avatar(menu, _card, Vector2.ZERO, AVATAR, Profile.wearing("avatar")["id"], Profile.wearing("frame")["id"])
+	_level_badge(_card, Vector2(AVATAR - 46, AVATAR - 40))
+	var x := AVATAR + 14.0
+	var width := CARD_W - x
+	# The name is only read here: it's picked once, after the tutorial, and changed on its own card (_name_button).
+	var refused := Profile.name_refused and Profile.portal_name.is_empty()
+	var shown := menu._fit(menu._label(_card, NAME_REFUSED_SHORT if refused else Profile.shown_name(), 20,
+			UiKit.BLOOD if refused else UiKit.BONE), width)
+	shown.name = "Name"
+	shown.position = Vector2(x, 0)
+	menu._label(_card, Profile.id, 14, UiKit.DIM).position = Vector2(x, 34)
 	var copy := menu._text_button(_card, "COPY", 12)
 	copy.name = "CopyId"
-	copy.position = Vector2(x + 78, 50)
+	copy.position = Vector2(x + 78, 30)
 	copy.pressed.connect(_copy_id.bind(copy))
-	menu._label(_card, Profile.wearing("title")["name"], 15, UiKit.GOLD).position = Vector2(x, 80)
-	var played := "%s PLAYED" % menu._span(Profile.play_time)
+	menu._fit(menu._label(_card, Profile.wearing("title")["name"], 15, UiKit.GOLD), width).position = Vector2(x, 60)
+	var played := menu._span(Profile.play_time)
 	var role := Profile.main_role()
-	menu._label(_card, played if role.is_empty() else "%s\n%s" % [role, played], 11, UiKit.DIM).position = Vector2(x, 104)
+	menu._fit(menu._label(_card, played + " PLAYED" if role.is_empty() else "%s  ·  %s" % [role, played], 14, UiKit.DIM), width).position = Vector2(x, 84)
 
 	var at := Profile.progress(Profile.xp())
-	menu._label(_card, "LEVEL %d" % at.x, 14, UiKit.BONE).position = Vector2(16, 142)
+	menu._label(_card, "LEVEL %d" % at.x, 14, UiKit.BONE).position = Vector2(0, 124)
 	var need := menu._label(_card, "%d / %d XP" % [at.y, at.z], 12, UiKit.DIM)
 	need.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	menu._place(need, Vector2(16, 144), Vector2(CARD.size.x - 32, 0))
-	bar(menu, _card, Rect2(16, 166, CARD.size.x - 32, 8), at.y, at.z)
+	menu._place(need, Vector2(0, 124), Vector2(CARD_W, 0))
+	bar(menu, _card, Rect2(0, 148, CARD_W, 8), at.y, at.z)
 
 	# What you wear: the hero and outfit (the Wardrobe's), then three lights (torch, light and flash: the Altar's), a row
 	# each above their buttons.
-	menu._label(_card, "LOADOUT", 16, UiKit.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(16, 186)
+	menu._label(_card, "LOADOUT", 16, UiKit.BRASS.lightened(0.25), menu._tracked(menu._body, 3)).position = Vector2(0, 168)
 	for i in Unlocks.EQUIP_KINDS.size():
 		var kind := Unlocks.EQUIP_KINDS[i]
 		var item := Unlocks.item(MetaState.wearing(kind))
-		var y := 212.0 + i * 37.0
+		var y := 198.0 + i * 37.0
 		var art := Art.tex(item.get("card", "")) if item.has("card") else CardChoice.art(item["id"])
 		var picture := menu._image(_card, art if art != null else _glyph(GEAR_GLYPHS[kind]), TextureRect.STRETCH_KEEP_ASPECT_CENTERED)
-		menu._place(picture, Vector2(16, y), Vector2(34, 34))
-		menu._label(_card, kind.to_upper(), 10, UiKit.DIM).position = Vector2(62, y)
-		menu._label(_card, item["name"], 14, UiKit.BONE).position = Vector2(62, y + 14)
-	var half := (CARD.size.x - 32 - 8) * 0.5
+		menu._place(picture, Vector2(0, y), Vector2(34, 34))
+		menu._label(_card, kind.to_upper(), 14, UiKit.DIM, menu._tracked(menu._body, 2)).position = Vector2(46, y - 3)
+		menu._fit(menu._label(_card, item["name"], 15, UiKit.BONE), CARD_W - 46).position = Vector2(46, y + 15)
+	var half := (CARD_W - 8) * 0.5
 	for i in 2:
 		var button := menu._text_button(_card, ["WARDROBE", "ALTAR"][i], 14)
 		button.name = ["Wardrobe", "Altar"][i]
 		UiKit.chip(button)
-		menu._place(button, Vector2(16 + i * (half + 8), 400), Vector2(half, UiKit.CHIP_H))
+		menu._place(button, Vector2(i * (half + 8), 392), Vector2(half, UiKit.PAINTED_CHIP_H))
 		button.pressed.connect(func() -> void:
 			menu._close_screen()
 			if i == 0:
 				menu._open_wardrobe()
 			else:
 				menu._open_altar())
+	if Profile.portal_name.is_empty():  # a CrazyGames username isn't changed here
+		_name_button()
 
 
-## Your own name (no portal username): typed in place, kept when you leave the field.
-func _name_edit(rect: Rect2) -> void:
-	var edit := _line_edit(_card, Profile.chosen_name, Profile.NAMELESS, Profile.NAME_LENGTH, 20)
-	edit.name = "Name"
-	edit.tooltip_text = "Your name, as your rivals see it"
-	menu._place(edit, rect.position, rect.size)
-	edit.text_submitted.connect(func(_text: String) -> void: edit.release_focus())
-	edit.focus_exited.connect(func() -> void:
-		Profile.rename(edit.text)
-		edit.text = Profile.chosen_name)
+## CHANGE NAME, or how long until you can (Profile.RENAME_DAYS): a name is who your friends look for, so it isn't
+## typed over at will (user, 30 Nov 2026).
+func _name_button() -> void:
+	var wait := Profile.rename_wait()
+	var button := menu._text_button(_card, "CHANGE NAME" if wait == 0 else "NEW NAME IN %d DAY%s" % [wait, "" if wait == 1 else "S"], 14)
+	button.name = "Rename"
+	button.disabled = wait > 0
+	UiKit.chip(button)
+	menu._place(button, Vector2(0, 442), Vector2(CARD_W, UiKit.PAINTED_CHIP_H))
+	button.pressed.connect(func() -> void: menu.cards.open_name(_renamed))
+
+
+## Back from the name card, saved or not: the fence and focus are this screen's again.
+func _renamed() -> void:
+	menu._fence(self)
+	_refresh()
+	var button := _card.get_node_or_null("Rename") as Button
+	if button != null and not button.disabled:
+		button.grab_focus()
+	else:
+		focus_first()
 
 
 func _copy_id(button: Button) -> void:
@@ -209,11 +221,11 @@ func _build_tabs(side: Control) -> void:
 	strip.set_content_margin_all(2)
 	bar.add_theme_stylebox_override("panel", strip)
 	side.add_child(bar)
-	menu._place(bar, Vector2(PAD, PAD), Vector2(PAGE.size.x, TABS_H))
+	menu._place(bar, Vector2.ZERO, Vector2(PAGE.size.x, TABS_H))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 0)
 	bar.add_child(row)
-	for i in TABS.size() - (0 if _online() else 1):  # RIVALS (search, invite) needs the relay
+	for i in TABS.size():
 		var tab := Button.new()
 		tab.name = TABS[i].capitalize() + "Tab"
 		tab.text = TABS[i]
@@ -226,10 +238,10 @@ func _build_tabs(side: Control) -> void:
 		_tabs.append(tab)
 
 
-## The open tab gold and underlined, as the dashboard's are.
+## The open tab gold and underlined, as the dashboard's are (none while a player is compared with you).
 func _paint_tabs() -> void:
 	for i in _tabs.size():
-		var on := i == _tab
+		var on := i == _tab and _rival.is_empty()
 		var line := StyleBoxFlat.new()
 		line.bg_color = Color(UiKit.GOLD, 0.12) if on else Color.TRANSPARENT
 		line.border_color = UiKit.GOLD
@@ -252,7 +264,7 @@ func _fill_overview() -> void:
 	if _online():  # no VERSUS in a build without the relay: the campaign leads
 		var matches := MetaState.stat("vs_matches")
 		_heading(_page, y, "VERSUS", "%d ROUNDS PLAYED" % MetaState.stat("vs_rounds"))
-		_tiles(_page, y + 28, [["MATCHES", str(matches)], ["WINS", str(MetaState.stat("vs_wins"))],
+		_tiles(_page, y + 26, [["MATCHES", str(matches)], ["WINS", str(MetaState.stat("vs_wins"))],
 				["WIN RATE", Profile.rate(MetaState.stat("vs_wins"), matches)], ["ESCAPES", str(MetaState.stat("vs_escapes"))],
 				["DEVIL WINS", str(MetaState.stat("vs_devil_wins"))], ["RIVALS MET", str(Profile.rivals.size())]])
 		y += SECTION_H
@@ -260,28 +272,36 @@ func _fill_overview() -> void:
 	var floors := MetaState.stat("floors")
 	var deaths := MetaState.stat("deaths")
 	_heading(_page, y, "CAMPAIGN", "%d S GRADES" % MetaState.stat("grade_s"))
-	_tiles(_page, y + 28, [["E/D RATIO", Profile.ratio_text(Profile.escape_ratio({"floors": floors, "deaths": deaths})), ED_TIP],
+	_tiles(_page, y + 26, [["E/D RATIO", Profile.ratio_text(Profile.escape_ratio({"floors": floors, "deaths": deaths})), ED_TIP],
 			["FLOORS CLEARED", str(floors)], ["DEATHS", str(deaths)], ["BEST FLOOR", str(RunState.best_floor)],
 			["KEYS FOUND", str(MetaState.stat("sigils"))], ["CLOSE CALLS", str(MetaState.stat("close_calls"))]])
 	var best := Profile.showcase()
 	_heading(_page, y + SECTION_H, "SHOWCASE", "YOUR BEST BADGES" if not best.is_empty() else "EARN A BADGE AND IT SHOWS HERE")
 	for i in best.size():
-		_badge(_page, Vector2(TILE.x, BADGE.y), best[i]).position = Vector2(i * (TILE.x + GAP), y + SECTION_H + 30)
+		_badge(_page, Vector2(TILE.x, BADGE.y), best[i]).position = Vector2(i * (TILE.x + GAP), y + SECTION_H + 28)
 
 
-## VERSUS, rivals and the player search all live on the relay; a build without one leaves them out.
+## VERSUS lives on the relay; a build without one leaves it out.
 static func _online() -> bool:
 	return not Net.server().is_empty()
 
 
 func _fill_badges() -> void:
 	var done := Unlocks.CHALLENGES.filter(func(challenge: Dictionary) -> bool: return Profile.earned(challenge)).size()
-	_heading(_page, 0, "BADGES  ·  %d / %d" % [done, Unlocks.CHALLENGES.size()], "POINT AT ONE FOR WHAT IT ASKS")
+	# The three closest to done lead (audit 27 Nov 2026, retention §5): a next goal you can name, not 45 at once.
+	var next := Retention.next_challenges(3)
+	var top := 0.0
+	if not next.is_empty():
+		_heading(_page, 0, "NEXT UP", "THE CLOSEST TO DONE")
+		_tiles(_page, 28, next.map(func(c: Dictionary) -> Array:
+			return [c["name"], "%d / %d" % [mini(c["have"], c["goal"]), c["goal"]], c["text"]]))
+		top = 28 + TILE.y + 14
+	_heading(_page, top, "BADGES  ·  %d / %d" % [done, Unlocks.CHALLENGES.size()], "POINT AT ONE FOR WHAT IT ASKS")
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", int(GAP))
 	grid.add_theme_constant_override("v_separation", int(GAP))
-	_scroll(30).add_child(grid)
+	_scroll(top + 30).add_child(grid)
 	for challenge: Dictionary in Unlocks.CHALLENGES:
 		_badge(grid, BADGE, challenge)
 
@@ -294,7 +314,7 @@ func _fill_style() -> void:
 	for kind: String in ["avatar", "frame", "title"]:
 		menu._label(list, kind.to_upper(), 18, UiKit.BLOOD)
 		var grid := GridContainer.new()
-		grid.columns = 2 if kind == "title" else 3
+		grid.columns = 1 if kind == "title" else 3  # a title's row holds its name and what it takes side by side
 		grid.add_theme_constant_override("h_separation", int(GAP))
 		grid.add_theme_constant_override("v_separation", int(GAP))
 		list.add_child(grid)
@@ -307,27 +327,32 @@ func _choice(grid: Control, kind: String, entry: Dictionary) -> void:
 	var open := Profile.is_open(entry)
 	var worn: bool = Profile.wearing(kind)["id"] == entry["id"]
 	var button := _framed_button(grid, "%s_%s" % [kind, entry["id"]],
-			Vector2((PAGE.size.x - GAP) * 0.5, 56) if kind == "title" else CHOICE, UiKit.GOLD if worn else UiKit.PANEL_BORDER)
+			Vector2(PAGE.size.x - SCROLL_W, TITLE_H) if kind == "title" else CHOICE, UiKit.GOLD if worn else UiKit.PANEL_BORDER)
 	button.pressed.connect(_wear.bind(kind, entry["id"]))
 	var extent := button.custom_minimum_size
 	var sub: String = "WORN" if worn else ("" if open else entry["need"])
 	var tint := UiKit.GOLD if worn else (UiKit.BONE if open else UiKit.DIM)
 	if kind == "title":
-		menu._label(button, entry["name"], 15, tint).position = Vector2(12, 8)
-		menu._label(button, sub, 10, UiKit.GOLD if worn else UiKit.DIM).position = Vector2(12, 32)
+		var inset := UiKit.ENTRY_SLICE if button.get_theme_stylebox("normal") is StyleBoxTexture else 12.0  # clear of the bar's ends
+		var room := Rect2(inset, 0, extent.x - inset * 2.0, extent.y)
+		var need := menu._fit(menu._label(button, sub, 14, UiKit.GOLD if worn else UiKit.DIM), room.size.x * 0.56)
+		var need_w := need.get_minimum_size().x
+		UiKit.stack([menu._fit(menu._label(button, entry["name"], 15, tint), room.size.x - need_w - 12.0)], room)
+		UiKit.stack([need], Rect2(room.end.x - need_w, 0, need_w, extent.y))
 		return
 	var avatar_id: String = entry["id"] if kind == "avatar" else Profile.wearing("avatar")["id"]
 	var frame_id: String = entry["id"] if kind == "frame" else Profile.wearing("frame")["id"]
 	var face := framed_avatar(menu, button, Vector2((extent.x - 88) * 0.5, 8), 88, avatar_id, frame_id)
 	if not open:
 		face.modulate = LOCKED
-	var title := menu._label(button, entry["name"], 12, tint)
+	var title := menu._fit(menu._label(button, entry["name"], 14, tint), extent.x - 12)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu._place(title, Vector2(0, 100), Vector2(extent.x, 0))
-	var words := menu._label(button, sub, 10, UiKit.GOLD if worn else UiKit.DIM)
+	menu._place(title, Vector2(6, 98), Vector2(extent.x - 12, 0))
+	var words := menu._label(button, sub, 14, UiKit.GOLD if worn else UiKit.DIM)
 	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	menu._place(words, Vector2(6, 118), Vector2(extent.x - 12, 0))
+	words.add_theme_constant_override("line_spacing", -3)
+	menu._place(words, Vector2(6, 117), Vector2(extent.x - 12, 0))
 
 
 func _wear(kind: String, entry_id: String) -> void:
@@ -339,111 +364,13 @@ func _wear(kind: String, entry_id: String) -> void:
 		again.grab_focus()
 
 
-func _fill_rivals() -> void:
-	_search_bar()
-	if not _query.is_empty():
-		_fill_found()
-		return
-	var top := SEARCH.y + GAP
-	var invite := _framed_button(_page, "Invite", Vector2(PAGE.size.x, 60), UiKit.GOLD)
-	invite.position.y = top
-	invite.pressed.connect(_invite)
-	menu._label(invite, "INVITE A FRIEND", 22, UiKit.GOLD).position = Vector2(16, 6)
-	menu._label(invite, "A VERSUS ROOM FOR THE TWO OF YOU: SEND THEM ITS CODE", 11, UiKit.BONE).position = Vector2(17, 36)
-	_heading(_page, top + 76, "RIVALS  ·  %d" % Profile.rivals.size(), "THE LAST %d YOU FACED" % Profile.MAX_RIVALS)
-	if Profile.rivals.is_empty():
-		var hint := menu._label(_page, "Nobody yet. Play VERSUS with a friend: whoever you face shows up here, with your record against them.",
-				15, UiKit.BONE, menu._body)
-		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		menu._place(hint, Vector2(0, top + 110), Vector2(PAGE.size.x, 0))
-		return
-	var list := _list(top + 106)
-	for rival: Dictionary in Profile.rivals:
-		var record := "W %d  L %d" % [rival.get("won", 0), rival.get("lost", 0)]
-		if rival.get("drawn", 0) > 0:
-			record += "  D %d" % rival["drawn"]
-		var row := _player_row(list, "Rival_%s" % rival["id"], rival, record, rival.get("won", 0) > rival.get("lost", 0), "COMPARE")
-		row.pressed.connect(func() -> void:
-			_rival = rival
-			_show_tab(3))
-
-
-## FIND A PLAYER over your rivals (user, 20 Oct 2026: "people can search players by their username"): a name, how it
-## starts, or a FearFlip ID, looked up in the player directory on Enter or FIND.
-func _search_bar() -> void:
-	var edit := _line_edit(_page, _query, "FIND A PLAYER  ·  NAME OR FF-ID", Versus.MAX_NAME, 18)
-	edit.name = "Search"
-	menu._place(edit, Vector2.ZERO, Vector2(PAGE.size.x - SEARCH.x - GAP, SEARCH.y))
-	edit.text_submitted.connect(_search)
-	var go := _framed_button(_page, "Find", SEARCH, UiKit.GOLD)
-	go.position.x = PAGE.size.x - SEARCH.x
-	go.pressed.connect(func() -> void: _search(edit.text))
-	var word := menu._label(go, "FIND", 16, UiKit.GOLD)
-	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	word.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	menu._place(word, Vector2.ZERO, SEARCH)
-
-
-## A search from the bar; its finds come to _show_found. An empty one lists your rivals again.
-func _search(text: String) -> void:
-	_query = text.strip_edges().to_upper()
-	_found.clear()
-	_status = ""
-	_rival = {}
-	if not _query.is_empty():
-		_status = LOOKING if not Net.http_server().is_empty() else NO_SERVER
-	if _status == LOOKING:
-		Profile.search(_query, _show_found.bind(_query))
-	_show_tab(3)
-	_focus_found()
-
-
-## The finds for `asked`, listed while RIVALS still shows that search (an answer to an older one is dropped).
-func _show_found(found: Variant, asked: String) -> void:
-	if asked != _query:
-		return
-	_found.assign(found if found is Array else [])
-	_status = OUT_OF_REACH if found == null else (NOBODY if _found.is_empty() else "")
-	if _tab == 3 and _rival.is_empty():
-		_show_tab(3)
-		_focus_found()
-
-
-## The last search's finds, each with its E/D (pressed: compared with you), or why there are none.
-func _fill_found() -> void:
-	var top := SEARCH.y + GAP
-	_heading(_page, top, "FOUND  ·  %d" % _found.size() if _status.is_empty() else "FIND A PLAYER", "")
-	var rivals := menu._text_button(_page, "YOUR RIVALS", 13)
-	rivals.name = "YourRivals"
-	rivals.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	menu._place(rivals, Vector2(PAGE.size.x - 160, top - 4), Vector2(160, 30))
-	rivals.pressed.connect(_search.bind(""))
-	if not _status.is_empty():
-		var line := menu._label(_page, _status, 15, UiKit.BONE, menu._body)
-		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		menu._place(line, Vector2(0, top + 36), Vector2(PAGE.size.x, 0))
-		return
-	var list := _list(top + 32)
-	for card: Dictionary in _found:
-		var me: bool = card["id"] == Profile.id
-		var row := _player_row(list, "Found_%s" % card["id"], card, "E/D " + Profile.ratio_text(Profile.escape_ratio(card)),
-				false, "YOU" if me else "COMPARE")
-		row.pressed.connect(_select.bind(0) if me else _compare.bind(card))
-
-
-## A find compared with you; if you've met them in VERSUS, your record against them comes along.
+## `card`'s player compared with you; if you've met them in VERSUS, your record against them comes along.
 func _compare(card: Dictionary) -> void:
 	_rival = card
 	for rival in Profile.rivals:
 		if rival["id"] == card["id"]:
 			_rival = rival.merged(card, true)
-	_show_tab(3)
-
-
-## The first find in focus, else FIND (after the page was built again).
-func _focus_found() -> void:
-	var first := _page.find_child("Found_*", true, false) as Control
-	(first if first != null else _page.get_node("Find") as Control).grab_focus()
+	_show_tab(_tab)
 
 
 ## You and a rival side by side, the better of each pair in gold, your record against them above.
@@ -452,25 +379,29 @@ func _fill_compare() -> void:
 	var rival := _rival
 	var width := PAGE.size.x
 	framed_avatar(menu, _page, Vector2.ZERO, 64, me["avatar"], me["frame"])
-	menu._label(_page, Profile.shown_name(), 16, UiKit.BONE).position = Vector2(74, 8)
+	menu._fit(menu._label(_page, Profile.shown_name(), 16, UiKit.BONE), width * 0.5 - 74 - 24).position = Vector2(74, 8)
 	menu._label(_page, "LV %d" % me["level"], 12, UiKit.GOLD).position = Vector2(75, 34)
 	framed_avatar(menu, _page, Vector2(width - 64, 0), 64, rival["avatar"], rival["frame"])
 	for line: Array in [[_rival_name(rival), 16, UiKit.BONE, 8.0], ["LV %d" % rival["level"], 12, UiKit.GOLD, 34.0]]:
-		var label := menu._label(_page, line[0], line[1], line[2])
+		var label := menu._fit(menu._label(_page, line[0], line[1], line[2]), width * 0.5 - 74 - 24)
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		menu._place(label, Vector2(0, line[3]), Vector2(width - 74, 0))
+		menu._place(label, Vector2(width * 0.5 + 24, line[3]), Vector2(width * 0.5 - 74 - 24, 0))
 	var versus := menu._label(_page, "VS", 22, UiKit.BLOOD)
 	versus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu._place(versus, Vector2(0, 16), Vector2(width, 0))
 	var met := "YOUR RECORD AGAINST THEM  ·  W %d  L %d  D %d" % [rival.get("won", 0), rival.get("lost", 0), rival.get("drawn", 0)]
 	var record := menu._label(_page, met if rival.has("met") else "YOU HAVEN'T MET IN VERSUS YET", 12, UiKit.BONE)
 	record.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu._place(record, Vector2(0, 80), Vector2(width, 0))
+	menu._place(record, Vector2(0, 70), Vector2(width, 0))
+	var honest := menu._label(_page, SELF_REPORTED, 10, UiKit.DIM)  # audit H-02: no server checks these numbers yet
+	honest.name = "SelfReported"
+	honest.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu._place(honest, Vector2(0, 88), Vector2(width, 0))
 	var rows := [["LEVEL", "level"], ["MATCHES", "vs_matches"], ["WINS", "vs_wins"], ["WIN RATE", ""], ["ESCAPES", "vs_escapes"],
 			["DEVIL WINS", "vs_devil_wins"], ["BEST FLOOR", "best_floor"], ["FLOORS CLEARED", "floors"], ["E/D RATIO", ""],
 			["TIME PLAYED", "minutes"]]
 	for i in rows.size():
-		var y := 112.0 + i * 38.0
+		var y := 112.0 + i * 35.0
 		var caption: String = rows[i][0]
 		var mine := _value(caption, me, rows[i][1])
 		var theirs := _value(caption, rival, rows[i][1])
@@ -478,18 +409,18 @@ func _fill_compare() -> void:
 		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		strip.add_theme_stylebox_override("panel", menu._panel_style(Color(UiKit.PANEL_BORDER, 0.5), 1))
 		_page.add_child(strip)
-		menu._place(strip, Vector2(0, y), Vector2(width, 32))
+		menu._place(strip, Vector2(0, y), Vector2(width, 31))
 		var middle := menu._label(strip, caption, 11, UiKit.DIM)
 		middle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		menu._place(middle, Vector2(0, 8), Vector2(width, 0))
+		menu._place(middle, Vector2(0, 5), Vector2(width, 0))
 		menu._label(strip, _shown(caption, mine), 16, UiKit.GOLD if mine > theirs else UiKit.BONE).position = Vector2(12, 3)
 		var right := menu._label(strip, _shown(caption, theirs), 16, UiKit.GOLD if theirs > mine else UiKit.BONE)
 		right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		menu._place(right, Vector2(0, 3), Vector2(width - 12, 0))
-	var back := menu._text_button(_page, "ALL RIVALS" if _query.is_empty() else "BACK", 15)
-	back.name = "AllRivals"
-	back.position = Vector2(-4, PAGE.size.y - 30)
-	back.pressed.connect(_select.bind(3))
+	var back := menu._text_button(_page, "FRIENDS LIST", 15)
+	back.name = "ToFriends"
+	back.position = Vector2(0, PAGE.size.y - 32)
+	back.pressed.connect(_to_friends)
 	back.grab_focus()
 	var rival_id := str(rival.get("id", ""))
 	if not rival_id.is_empty() and rival_id != Profile.id and not Net.http_server().is_empty():
@@ -500,14 +431,39 @@ func _fill_compare() -> void:
 		befriend.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		if not friend:
 			befriend.add_theme_color_override("font_color", UiKit.GOLD)
-		menu._place(befriend, Vector2(width - 200, PAGE.size.y - 30), Vector2(204, 30))
+		menu._place(befriend, Vector2(width - 180, PAGE.size.y - 32), Vector2(180, 32))
 		befriend.pressed.connect(func() -> void:
 			if Profile.is_friend(rival_id):
 				Profile.remove_friend(rival_id)
 			else:
 				Profile.add_friend(rival)
-			_show_tab(3)
+			_show_tab(_tab)
 			(_page.get_node("Befriend") as Control).grab_focus())
+		_safety_buttons(rival_id, width)
+
+
+## REPORT and BLOCK between FRIENDS LIST and + ADD FRIEND (audit H-05). REPORT asks the relay once per player (it reads
+## REPORTED after); BLOCK drops them from your friends and invites, and reads UNBLOCK while it holds.
+func _safety_buttons(rival_id: String, width: float) -> void:
+	var report := menu._text_button(_page, "REPORTED" if _reported.has(rival_id) else "REPORT", 13)
+	report.name = "Report"
+	report.disabled = _reported.has(rival_id)
+	report.tooltip_text = "Report a name or card that breaks the rules"
+	menu._place(report, Vector2(width * 0.5 - 92.0, PAGE.size.y - 32), Vector2(80, 32))
+	report.pressed.connect(func() -> void:
+		_reported.append(rival_id)
+		report.text = "REPORTED"
+		report.disabled = true
+		Profile.report(rival_id))
+	var blocked := Profile.is_blocked(rival_id)
+	var block := menu._text_button(_page, "UNBLOCK" if blocked else "BLOCK", 13)
+	block.name = "Block"
+	block.tooltip_text = "Their invites and adds stop reaching you" if not blocked else "Let them reach you again"
+	menu._place(block, Vector2(width * 0.5 - 8.0, PAGE.size.y - 32), Vector2(80, 32))
+	block.pressed.connect(func() -> void:
+		Profile.block(rival_id, not Profile.is_blocked(rival_id))
+		_show_tab(_tab)
+		(_page.get_node("Block") as Control).grab_focus())
 
 
 func _rival_name(rival: Dictionary) -> String:
@@ -543,12 +499,11 @@ func _shown(caption: String, value: int) -> String:
 	return str(value)
 
 
-## INVITE A FRIEND: back on the dashboard's VERSUS page with a room made (its code to copy, CrazyGames' Invite button).
-func _invite() -> void:
+## FRIENDS LIST: back on the dashboard with the friends list out, where you left it.
+func _to_friends() -> void:
 	menu._close_screen()
-	menu._show_page(2)
-	if Net.code.is_empty():
-		menu._versus_pressed()
+	if menu._friends != null:
+		menu._friends.open()
 
 
 # --- Pieces -------------------------------------------------------------------------------------------------------
@@ -559,13 +514,17 @@ func _invite() -> void:
 func _plate(rect: Rect2) -> Control:
 	var plate := Panel.new()
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := UiKit.card_style()
-	style.bg_color.a = 0.86
-	plate.add_theme_stylebox_override("panel", style)
+	plate.add_theme_stylebox_override("panel", UiKit.panel_style(0.94))  # the painted horned panel (29 Nov 2026)
 	add_child(plate)
 	menu._place(plate, rect.position, rect.size)
-	UiKit.corners(self, plate)
-	return menu._holder(plate, "Contents")
+	if not UiKit.painted():
+		UiKit.corners(self, plate)
+	var contents := menu._holder(plate, "Contents")
+	contents.offset_left = UiKit.PANEL_PAD.x
+	contents.offset_top = UiKit.PANEL_PAD.y
+	contents.offset_right = -UiKit.PANEL_PAD.x
+	contents.offset_bottom = -UiKit.PANEL_PAD.y
+	return contents
 
 
 func _heading(parent: Control, y: float, title: String, hint: String) -> void:
@@ -589,14 +548,16 @@ func _tiles(parent: Control, y: float, numbers: Array) -> void:
 		parent.add_child(tile)
 		menu._place(tile, Vector2((i % 3) * (TILE.x + GAP), y + floori(i / 3.0) * (TILE.y + GAP)), TILE)
 		if art != null:
-			menu._image(tile, art, TextureRect.STRETCH_SCALE, true)
-		# Both inside stat_tile.png's dark panel (y 17-46 of the tile), clear of its ornate border.
+			menu._image(tile, art, TextureRect.STRETCH_SCALE, true).set_meta(UiKit.SAFE, UiKit.TILE_SAFE)
+		# Both inside stat_tile.png's dark panel, clear of its ornate border (UiKit.TILE_SAFE).
 		var value := menu._label(tile, numbers[i][1], 20, UiKit.BONE)
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		menu._place(value, Vector2(0, 11), Vector2(TILE.x, 0))
-		var caption := menu._fit(menu._label(tile, numbers[i][0], 10, UiKit.DIM), TILE.x - 36)
+		var caption := menu._fit(menu._label(tile, numbers[i][0], 14, UiKit.DIM), TILE.x - 30)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		menu._place(caption, Vector2(0, 33), Vector2(TILE.x, 0))
+		UiKit.stack([value, caption], UiKit.safe_rect(TILE, UiKit.TILE_SAFE), 5.0)
+		for line: Label in [value, caption]:
+			line.position.x = 0.0
+			line.size.x = TILE.x
 
 
 ## A badge `extent` in size: badge_<family>.png (else its glyph) on a disc ringed in its tier's colour, its name, and
@@ -622,10 +583,10 @@ func _badge(parent: Control, extent: Vector2, challenge: Dictionary) -> Control:
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	words.add_theme_constant_override("separation", 0)
 	tile.add_child(words)
-	menu._place(words, Vector2(2, 70), Vector2(extent.x - 4, 0))
-	var title := menu._label(words, challenge["name"], 11, UiKit.BONE if won else UiKit.DIM)
+	menu._place(words, Vector2((4 - GAP) * 0.5, 70), Vector2(extent.x + GAP - 4, 0))  # up to 4 px from its neighbour's
+	# One line each (a wrapped name ran into the next row at the 14 px floor): long names step down to fit.
+	var title := menu._fit(menu._label(words, challenge["name"], 14, UiKit.BONE if won else UiKit.DIM), extent.x + GAP - 4)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var count := mini(MetaState.stat(challenge["stat"]), challenge["goal"])
 	var how := menu._label(words, "DONE" if won else "%d / %d" % [count, challenge["goal"]], 10, UiKit.GOLD if won else UiKit.DIM)
 	how.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -651,64 +612,17 @@ func _framed_button(parent: Control, id: String, extent: Vector2, edge: Color) -
 	var button := Button.new()
 	button.name = id
 	button.custom_minimum_size = extent
-	var style := menu._panel_style(edge, 2 if edge == UiKit.GOLD else 1)
-	for state: String in ["normal", "hover", "pressed", "disabled"]:
+	# A wide row wears the painted list bar (gold-washed for `edge` gold), lit warm under the pointer; squares keep a frame.
+	var painted := UiKit.entry_style(Color(1.0, 0.86, 0.6) if edge == UiKit.GOLD else Color.WHITE) if extent.x >= extent.y * 3.0 else null
+	var style: StyleBox = painted if painted != null else menu._panel_style(edge, 2 if edge == UiKit.GOLD else 1)
+	for state: String in ["normal", "pressed", "disabled"]:
 		button.add_theme_stylebox_override(state, style)
+	var lit: StyleBox = UiKit.entry_style(Color(1.35, 1.15, 0.95)) if painted != null else style
+	button.add_theme_stylebox_override("hover", lit)
 	parent.add_child(button)
 	menu._hoverable(button)
-	button.add_theme_stylebox_override("focus", menu._panel_style(UiKit.BLOOD, 2, Color.TRANSPARENT))
+	button.add_theme_stylebox_override("focus", lit if painted != null else menu._panel_style(UiKit.BLOOD, 2, Color.TRANSPARENT))
 	return button
-
-
-## A player in a list (a rival, or a find): their face, name, level and title, and `score` on the right (gold when
-## `lead`) over `action`.
-func _player_row(list: Control, node_name: String, card: Dictionary, score: String, lead: bool, action: String) -> Button:
-	var row := _framed_button(list, node_name, Vector2(PAGE.size.x - 12, ROW_H), UiKit.PANEL_BORDER)
-	framed_avatar(menu, row, Vector2(8, 8), 56, card["avatar"], card["frame"])
-	menu._label(row, _rival_name(card), 16, UiKit.BONE).position = Vector2(76, 10)
-	menu._label(row, "LV %d  ·  %s" % [card["level"], Profile.find("title", card["title"])["name"]], 11,
-			UiKit.DIM).position = Vector2(77, 38)
-	for line: Array in [[score, 16, UiKit.GOLD if lead else UiKit.BONE, 10.0], [action, 11, UiKit.DIM, 40.0]]:
-		var label := menu._label(row, line[0], line[1], line[2])
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		menu._place(label, Vector2(0, line[3]), Vector2(row.custom_minimum_size.x - 14, 0))
-	return row
-
-
-## A line to type on, underlined faintly and gold while you type, in upper case as names are kept.
-func _line_edit(parent: Control, text: String, placeholder: String, longest: int, font_size: int) -> LineEdit:
-	var edit := LineEdit.new()
-	edit.text = text
-	edit.placeholder_text = placeholder
-	edit.max_length = longest
-	edit.add_theme_font_override("font", menu._display)
-	edit.add_theme_font_size_override("font_size", font_size)
-	edit.add_theme_color_override("font_color", UiKit.BONE)
-	edit.add_theme_color_override("font_placeholder_color", UiKit.DIM)
-	edit.add_theme_color_override("caret_color", UiKit.GOLD)
-	var line := StyleBoxFlat.new()
-	line.bg_color = Color.TRANSPARENT
-	line.border_color = Color(UiKit.BONE, 0.25)
-	line.border_width_bottom = 1
-	edit.add_theme_stylebox_override("normal", line)
-	var focus := line.duplicate() as StyleBoxFlat
-	focus.border_color = UiKit.GOLD
-	edit.add_theme_stylebox_override("focus", focus)
-	parent.add_child(edit)
-	edit.text_changed.connect(func(typed: String) -> void:
-		var caret := edit.caret_column
-		edit.text = typed.to_upper()
-		edit.caret_column = caret)
-	return edit
-
-
-## A scrolling column of rows, from `y` down.
-func _list(y: float) -> VBoxContainer:
-	var list := VBoxContainer.new()
-	list.add_theme_constant_override("separation", int(GAP))
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scroll(y).add_child(list)
-	return list
 
 
 func _scroll(y: float) -> ScrollContainer:

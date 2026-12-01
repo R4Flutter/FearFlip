@@ -35,6 +35,8 @@ func _reset() -> void:
 	Profile.added.clear()
 	Profile.ignored.clear()
 	Profile.chosen_name = ""
+	Profile.named_at = 0
+	Profile.name_refused = false
 	Profile.portal_name = ""
 	Profile.play_time = 0.0
 	Versus.reset()
@@ -111,6 +113,80 @@ func test_names_are_cleaned_and_a_portal_name_wins() -> void:
 	Profile.portal_name = "CgUser42"
 	assert_false(Profile.can_rename(), "CrazyGames names stay CrazyGames'")
 	assert_eq(Profile.shown_name(), "CGUSER42")
+
+
+## User, 30 Nov 2026: the name is picked after the tutorial, and "should not be changed a lot".
+func test_a_name_is_picked_once_then_changes_once_a_month() -> void:
+	var day := 86400.0
+	var now := 1_800_000_000.0
+	assert_true(Profile.name_due(), "no name yet: the dashboard asks")
+	assert_false(Profile.rename("ab", now), "too short")
+	assert_false(Profile.rename("  <!>  ", now), "nothing left once cleaned")
+	assert_true(Profile.rename("raj", now), "the first pick is free")
+	assert_false(Profile.name_due())
+	assert_eq(Profile.rename_wait(now), Profile.RENAME_DAYS)
+	assert_false(Profile.rename("other", now + day), "not the next day")
+	assert_false(Profile.rename("", now + day), "nor emptied, which would make the next pick free")
+	assert_eq(Profile.chosen_name, "RAJ")
+	assert_eq(Profile.rename_wait(now + 29.5 * day), 1)
+	assert_eq(Profile.rename_wait(now - 400 * day), Profile.RENAME_DAYS, "a clock turned back adds nothing to the wait")
+	var cfg := ConfigFile.new()
+	Profile.save_state(cfg)
+	Profile.named_at = 0
+	Profile.load_state(cfg)
+	assert_eq(Profile.named_at, int(now), "a restart keeps the wait")
+	assert_false(Profile.rename("raj", now + 31 * day), "the same name uses nothing up")
+	assert_eq(Profile.rename_wait(now + 31 * day), 0)
+	assert_true(Profile.rename("rusty", now + 31 * day))
+	assert_eq(Profile.rename_wait(now + 31 * day), Profile.RENAME_DAYS, "and the wait starts over")
+	Profile.name_refused = true
+	assert_true(Profile.rename("rusty two", now + 32 * day), "a name the directory refused can always be replaced")
+	Profile.chosen_name = ""
+	Profile.portal_name = "CgUser42"
+	assert_false(Profile.name_due(), "a CrazyGames player has theirs already")
+
+
+func test_the_name_card_asks_once_and_the_profile_only_shows_the_name() -> void:
+	Settings.settings_path = "user://test_settings.cfg"
+	RunState._loaded = true
+	MetaState._loaded = true
+	var menu: MainMenu = load("res://scenes/main_menu.tscn").instantiate()
+	(Engine.get_main_loop() as SceneTree).root.add_child(menu)
+	track(menu)
+	var after := [0]
+	menu.cards.open_name(func() -> void: after[0] += 1)
+	var edit := menu.cards.name_card.find_child("NameEdit", true, false) as LineEdit
+	var save := menu.cards.name_card.find_child("NameSave", true, false) as Button
+	assert_false(menu._can_slide(), "Back on a phone doesn't quit the game under the card")
+	assert_true(save.disabled, "nothing typed")
+	menu.cards.dismiss()
+	assert_true(menu.cards.name_up(), "the first name can't be waved off")
+	edit.text = "raj<9"
+	edit.text_changed.emit(edit.text)
+	assert_eq(edit.text, "RAJ9", "only what a name can hold goes in")
+	assert_false(save.disabled)
+	save.pressed.emit()
+	assert_eq(Profile.chosen_name, "RAJ9")
+	assert_false(menu.cards.name_up())
+	assert_eq(after[0], 1, "the cards behind it carry on")
+	menu._open_profile()
+	var profile := menu._screen as ProfileScreen
+	assert_eq(profile.find_children("*", "LineEdit", true, false).size(), 0, "no name field left open to type over")
+	var rename := profile._card.get_node("Rename") as Button
+	assert_true(rename.disabled, "just named: " + rename.text)
+	assert_eq(rename.text, "NEW NAME IN %d DAYS" % Profile.RENAME_DAYS)
+	Profile.named_at = 0
+	profile._refresh()
+	rename = profile._card.get_node("Rename") as Button
+	assert_eq(rename.text, "CHANGE NAME")
+	rename.pressed.emit()
+	assert_true(menu.cards.name_up(), "a change opens the same card")
+	menu.cards.dismiss()
+	assert_false(menu.cards.name_up(), "and can be cancelled")
+	assert_eq(menu._screen, profile, "back on the profile")
+	assert_eq(Profile.chosen_name, "RAJ9")
+	assert_true(profile._card.has_node("Rename"))
+	menu._close_screen()
 
 
 func test_the_level_is_read_off_the_stats() -> void:
@@ -225,11 +301,12 @@ func test_the_screen_opens_every_tab_and_gives_the_dashboard_back() -> void:
 	for tab in ProfileScreen.TABS.size():
 		profile._select(tab)
 		assert_gt(profile._page.get_child_count(), 0, ProfileScreen.TABS[tab])
-	assert_true(profile._page.find_child("Rival_FF-424242", true, false) != null, "the rival is listed")
-	profile._rival = Profile.rivals[0]
-	profile._show_tab(3)
-	assert_true(profile._page.has_node("AllRivals"), "a rival compared, with the way back")
+	assert_eq(profile._tabs.map(func(tab: Button) -> String: return tab.text), ["OVERVIEW", "BADGES", "STYLE"],
+			"no RIVALS: that's the friends list's (user, 30 Nov 2026)")
+	profile._compare(Profile.rivals[0])
+	assert_true(profile._page.has_node("ToFriends"), "a rival compared, with the way to the friends list")
 	profile._select(2)
+	assert_false(profile._page.has_node("ToFriends"), "a tab goes back to your own profile")
 	profile._wear("title", "survivor")
 	assert_eq(Profile.wearing("title")["id"], "survivor", "30 floors cleared opens SURVIVOR")
 	menu._close_screen()
@@ -237,49 +314,85 @@ func test_the_screen_opens_every_tab_and_gives_the_dashboard_back() -> void:
 	assert_true(menu._menu.visible and menu._right.visible, "the dashboard comes back")
 
 
-## RIVALS finds players by name (user, 20 Oct 2026: "people can search players by their username"): a search bar
-## over your rivals, the finds listed with their E/D, one compared side by side and back to the finds, a stale answer
-## ignored, and an empty search showing your rivals again. OVERVIEW leads the campaign with your E/D.
-func test_the_rivals_tab_finds_players_and_compares_them() -> void:
-	Settings.settings_path = "user://test_settings.cfg"
-	RunState._loaded = true
-	MetaState._loaded = true
-	MetaState.stats = {"floors": 37, "deaths": 20}
-	var menu: MainMenu = load("res://scenes/main_menu.tscn").instantiate()
-	(Engine.get_main_loop() as SceneTree).root.add_child(menu)
-	track(menu)
-	menu._open_profile()
+## Rivals live in the friends list alone (user, 30 Nov 2026: "remove this rivals from profile page keep this in only"
+## the friends list): its RIVALS tab has the invite by code and your record against each, friends or not.
+func test_the_friends_list_keeps_your_rivals() -> void:
+	var menu := _open_menu()
+	var drawer := menu._friends
+	drawer.open()
+	drawer._set_filter(drawer.Tab.RIVALS)
+	assert_true(drawer._list.has_node("InviteByCode"), "a room to invite a friend into")
+	assert_true(_shows(drawer._list, drawer.NO_RIVALS), "nobody faced yet")
+	Profile.meet(_card("FF-424242"), "Rusty")
+	Profile.rivals[0].merge({"won": 3, "lost": 1, "drawn": 1}, true)
+	Profile.add_friend(_card("FF-600001").merged({"name": "IVY"}, true))
+	drawer._paint_list()
+	assert_eq(drawer._filters[drawer.Tab.RIVALS].text, "RIVALS  ·  1")
+	var row := drawer._list.find_child("Rival_FF-424242", true, false) as Button
+	assert_true(row != null and _shows(row, "W3 L1 D1  ·  LV 1"), "still listed once you have friends, with your record")
+	assert_eq(drawer._list.find_child("Friend_FF-600001", true, false), null, "only rivals under RIVALS")
+	(row.find_child("Profile_FF-424242", true, false) as Button).pressed.emit()
 	var profile := menu._screen as ProfileScreen
-	assert_true(_shows(profile._page, "E/D RATIO") and _shows(profile._page, "1.85"), "E/D on OVERVIEW")
-	profile._select(3)
-	assert_true(profile._page.has_node("Search") and profile._page.has_node("Find"), "a search bar")
-	assert_true(profile._page.has_node("Invite"), "over the invite and your rivals")
-	var hint: Array = profile._page.find_children("*", "Label", true, false).filter(
-			func(label: Label) -> bool: return label.text.begins_with("Nobody yet"))
-	assert_true(hint.size() == 1 and hint[0].size.x <= ProfileScreen.PAGE.size.x, "no rivals yet: the hint wraps in the page")
-	profile._search("  ru ")
-	assert_eq(profile._query, "RU", "asked in upper case, as names are kept")
+	assert_eq(profile._rival.get("won"), 3, "compared, your record along")
+	(profile._page.get_node("ToFriends") as Button).pressed.emit()
+	assert_true(menu._screen == null and drawer.is_open, "back to the friends list")
+	assert_true(drawer._list.find_child("Rival_FF-424242", true, false) != null, "on RIVALS, where you left it")
+	(drawer._list.find_child("Add_FF-424242", true, false) as Button).pressed.emit()
+	assert_true(Profile.is_friend("FF-424242"), "a rival added as a friend")
+	drawer.close(true)
+
+
+## The friends list finds players by name (user, 20 Oct 2026: "people can search players by their username"): the finds
+## listed with their E/D, one compared side by side and back to the finds, a stale answer ignored, and an empty search
+## showing the list again. OVERVIEW leads the campaign with your E/D.
+func test_the_friends_list_finds_players_and_compares_them() -> void:
+	MetaState.stats = {"floors": 37, "deaths": 20}
+	var menu := _open_menu()
+	menu._open_profile()
+	assert_true(_shows((menu._screen as ProfileScreen)._page, "E/D RATIO") and _shows((menu._screen as ProfileScreen)._page, "1.85"),
+			"E/D on OVERVIEW")
+	menu._close_screen()
+	var drawer := menu._friends
+	drawer.open()
+	drawer._find("  ru ")
+	assert_eq(drawer._query, "RU", "asked in upper case, as names are kept")
 	var answer: Variant = JSON.parse_string(JSON.stringify({"players": [
 			{"id": "FF-424242", "name": "RUSTY", "level": 3, "title": "survivor", "floors": 30, "deaths": 12},
 			{"id": Profile.id, "name": "RUNNER ME"}]}))
-	profile._show_found(Profile.found(answer), "RU")
-	var row := profile._page.find_child("Found_FF-424242", true, false) as Button
-	assert_true(row != null and _shows(row, "E/D 2.50"), "a find, with its E/D")
-	assert_true(_shows(profile._page.find_child("Found_" + Profile.id, true, false), "YOU"), "you, if your name fits")
+	drawer._show_found(Profile.found(answer), "RU")
+	var row := drawer._list.find_child("Found_FF-424242", true, false) as Button
+	assert_true(row != null and _shows(row, "LV 3  ·  E/D 2.50"), "a find, with its E/D")
+	assert_eq((drawer._list.find_child("Add_" + Profile.id, true, false) as Button).text, "YOU", "you, if your name fits")
 	row.pressed.emit()
+	var profile := menu._screen as ProfileScreen
 	assert_eq(profile._rival.get("id"), "FF-424242", "compared side by side")
 	assert_true(_shows(profile._page, "E/D RATIO") and _shows(profile._page, "2.50"), "E/D compared too")
-	(profile._page.get_node("AllRivals") as Button).pressed.emit()
-	assert_true(profile._page.find_child("Found_FF-424242", true, false) != null, "back to the finds")
-	profile._show_found([], "RU")
-	assert_true(_shows(profile._page, ProfileScreen.NOBODY), "nobody by that name")
-	profile._show_found(null, "RU")
-	assert_true(_shows(profile._page, ProfileScreen.OUT_OF_REACH), "no answer")
-	profile._show_found(Profile.found(answer), "OLDER")
-	assert_true(_shows(profile._page, ProfileScreen.OUT_OF_REACH), "an answer to an older search is dropped")
-	profile._search("")
-	assert_true(profile._page.has_node("Invite") and profile._query.is_empty(), "your rivals again")
+	(profile._page.get_node("ToFriends") as Button).pressed.emit()
+	var me := drawer._list.find_child("Found_" + Profile.id, true, false) as Button
+	assert_true(drawer.is_open and me != null, "back to the finds")
+	me.pressed.emit()
+	assert_true((menu._screen as ProfileScreen)._rival.is_empty(), "yourself: your own profile, nothing to compare")
 	menu._close_screen()
+	drawer.open()
+	drawer._show_found([], "RU")
+	assert_true(_shows(drawer._list, drawer.NOBODY), "nobody by that name")
+	drawer._show_found(null, "RU")
+	assert_true(_shows(drawer._list, drawer.OUT_OF_REACH), "no answer")
+	drawer._show_found(Profile.found(answer), "OLDER")
+	assert_true(_shows(drawer._list, drawer.OUT_OF_REACH), "an answer to an older search is dropped")
+	drawer._find("")
+	assert_true(drawer._query.is_empty() and _shows(drawer._list, drawer.EMPTY), "the list again")
+	drawer.close(true)
+
+
+func _open_menu() -> MainMenu:
+	Settings.settings_path = "user://test_settings.cfg"
+	RunState._loaded = true
+	MetaState._loaded = true
+	var menu: MainMenu = load("res://scenes/main_menu.tscn").instantiate()
+	(Engine.get_main_loop() as SceneTree).root.add_child(menu)
+	track(menu)
+	return menu
 
 
 ## A label under `root` reading `text`.

@@ -5,11 +5,18 @@ extends RefCounted
 ## Shared state stays on `m`; see ARCHITECTURE.md.
 
 var m: FloorScene
+## The key strip along the bottom goes once this many floors are cleared (audit U-03): the controls are learnt.
+const HINTS_FLOORS := 3
+## How long a caption stays before it fades.
+const CAPTION_TIME := 2.6
 
 var omens_label: RichTextLabel
 ## Shown while a closed box is in reach (_box_in_reach).
 var open_prompt: TextureRect
 var stamina_bar: ProgressBar
+## Captions (Settings.captions, audit U-06): one line above the stamina bar, and the tween fading it out.
+var caption_label: Label
+var _caption_fade: Tween
 var devil_approach_playing := false
 
 
@@ -22,7 +29,7 @@ func _build_hud() -> void:
 	hud.name = "HUD"
 	m.add_child(hud)
 	m.has_map = RunState.mod("minimap", 1.0) > 0.0
-	m.paper_map = PaperMap.new(_new_map(), m.feel.base_fov)
+	m.paper_map = PaperMap.new(_new_map(), m.base_fov())
 	m.paper_map.name = "PaperMap"
 	hud.add_child(m.paper_map)
 	# The corners, the stick and the buttons stay clear of a phone's notch; full-screen overlays stay on the layer.
@@ -31,6 +38,7 @@ func _build_hud() -> void:
 	hud.add_child(safe)
 	_build_status(safe)
 	m._build_devil_corner(safe)
+	_build_caption(safe)
 	stamina_bar = ProgressBar.new()  # bottom centre, only while you're short of breath
 	stamina_bar.name = "Stamina"
 	stamina_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -110,6 +118,7 @@ func _build_hud() -> void:
 		m.touch_controls.name = "TouchControls"
 		m.touch_controls.open_icon = open_prompt.texture
 		m.touch_controls.runner = not RunState.is_versus() or Versus.i_run()
+		m.touch_controls.hunt = Hunt.on()
 		m.touch_controls.looked.connect(func(drag: Vector2) -> void:
 			m._apply_look(-drag.x * TouchControls.LOOK_SPEED, -drag.y * TouchControls.LOOK_SPEED))
 		safe.add_child(m.touch_controls)
@@ -198,28 +207,19 @@ func _build_pause_menu(overlays: CanvasLayer) -> void:
 	if paused_art != null:
 		column.add_child(_plate_icon(paused_art, Vector2(400, 136)))
 	else:
-		var title := Label.new()
-		title.text = "THE MATCH GOES ON" if RunState.is_versus() else "PAUSED"
+		var title := UiKit.text(column, "The Match Goes On" if RunState.is_versus() else "Paused", UiKit.Face.DISPLAY, 56,
+				UiKit.BONE)
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title.add_theme_font_override("font", DeathScreen.ui_font())
-		title.add_theme_font_size_override("font_size", 44)
-		title.add_theme_color_override("font_color", UiKit.BONE)
-		column.add_child(title)
 	var quit := "LEAVE THE MATCH   [Q]" if RunState.is_versus() else "QUIT TO MENU   [Q]"
 	if RunState.is_tutorial():
 		quit = "SKIP THE TUTORIAL   [Q]"
 	var entries := [["Resume", "RESUME   [ESC]", m._toggle_pause], ["Quit", quit, m._to_menu]]
 	if TouchControls.active() and not RunState.is_versus():  # R twice's job, with no R key to press
-		entries.insert(1, ["Restart", "RUN IT AGAIN" if RunState.is_race() or RunState.is_tutorial() else "RESTART ACT %d" % m.rule.act, m._restart_from_pause])
+		entries.insert(1, ["Restart", "RUN IT AGAIN" if RunState.is_one_floor() else "RESTART ACT %d" % m.rule.act, m._restart_from_pause])
 	# The choices on a framed card (the UI kit's), RESUME the one lit in blood: what nearly everyone pauses for.
 	var card := PanelContainer.new()
 	card.name = "Card"
-	var style := UiKit.card_style()
-	style.content_margin_left = 28
-	style.content_margin_right = 28
-	style.content_margin_top = 24
-	style.content_margin_bottom = 20
-	card.add_theme_stylebox_override("panel", style)
+	card.add_theme_stylebox_override("panel", UiKit.panel_style(1.0, 48.0))  # the painted horned panel (29 Nov 2026)
 	card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	column.add_child(card)
 	var choices := VBoxContainer.new()
@@ -228,26 +228,36 @@ func _build_pause_menu(overlays: CanvasLayer) -> void:
 	for entry: Array in entries:
 		var button := Button.new()
 		button.name = entry[0]
-		button.text = TouchControls.keyless(entry[1])
+		# The word alone on the chip; its key on a keycap at the chip's right end (never "[ESC]" typed into it).
+		button.text = TouchControls.strip_keys(entry[1]).strip_edges()
 		button.custom_minimum_size.x = 340
-		button.add_theme_font_override("font", DeathScreen.ui_font())
+		button.add_theme_font_override("font", UiKit.face(UiKit.Face.UI, 2))
 		button.add_theme_font_size_override("font_size", 21)
 		UiKit.chip(button, entry[0] == "Resume")
+		var key := RegEx.create_from_string("\\[([^\\]]+)\\]").search(entry[1])
+		if key != null and not TouchControls.active():
+			var cap := UiKit.keycap(button, key.get_string(1))
+			cap.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+			cap.offset_left = -cap.custom_minimum_size.x - 22.0
+			cap.offset_right = -22.0
+			cap.offset_top = -cap.custom_minimum_size.y * 0.5
+			cap.offset_bottom = cap.custom_minimum_size.y * 0.5
 		button.mouse_entered.connect(button.grab_focus)  # one highlight for the pointer and the keys
 		button.pressed.connect(entry[2])
 		choices.add_child(button)
 	_pause_settings(choices)
-	UiKit.corners(veil, card)
+	if not UiKit.painted():
+		UiKit.corners(veil, card)
 	column = choices  # the hint closes the card
 	var hint := Label.new()
-	hint.text = "R TWICE RUNS IT AGAIN FROM THE START" if RunState.is_race() or RunState.is_tutorial() else "R TWICE RESTARTS THE ACT ON A NEW MAZE"
+	hint.text = "R TWICE RUNS IT AGAIN FROM THE START" if RunState.is_one_floor() else "R TWICE RESTARTS THE ACT " + ("ON THE SAME MAZE" if RunState.run_season > 0 else "ON A NEW MAZE")  # a season's mazes hold (audit U-10)
 	if RunState.is_versus():
 		hint.text = "LEAVING ENDS THE MATCH FOR YOU BOTH"
 	hint.visible = RunState.is_versus() or not TouchControls.active()  # a phone has RESTART above instead
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_override("font", DeathScreen.ui_font())
+	hint.add_theme_font_override("font", UiKit.face(UiKit.Face.UI_LIGHT, 1))  # a caption (UiKit type system)
 	hint.add_theme_font_size_override("font_size", 14)
-	hint.add_theme_color_override("font_color", FloorScene.QUIET_COLOR)
+	hint.add_theme_color_override("font_color", UiKit.ASH)
 	column.add_child(hint)
 
 
@@ -306,14 +316,16 @@ func _pause_settings(column: VBoxContainer) -> void:
 func _pause_word(text: String) -> Label:
 	var word := Label.new()
 	word.text = text
-	word.add_theme_font_override("font", DeathScreen.ui_font())
+	word.add_theme_font_override("font", UiKit.face(UiKit.Face.UI_LIGHT, 2))  # a setting's name: a caption beside its slider
 	word.add_theme_font_size_override("font_size", 15)
-	word.add_theme_color_override("font_color", UiKit.BONE)
+	word.add_theme_color_override("font_color", Color(UiKit.BONE, 0.85))
 	return word
 
 
 ## The key bar. VERSUS (plans/12) never pauses or restarts; the runner reads a map only in Easy; the Devil has its legs.
 func _key_hints() -> Array:
+	if RunState.is_hunt():
+		return [["SPACE", "DODGE"], ["C", "LOOK BACK"], ["RMB", "BURN"]] + FloorScene.HINTS
 	if not RunState.is_versus():
 		return FloorScene.HINTS
 	if not Versus.i_run():
@@ -394,6 +406,8 @@ func _build_status(hud: Node) -> void:
 		m.floor_label.text = "%d/%d" % [RunState.daily_floor, Daily.FLOORS]
 	elif RunState.is_race():
 		m.floor_label.text = "#%d" % RunState.race_week
+	elif RunState.is_hunt():
+		m.floor_label.text = "%d/%d" % [RunState.hunt_level, Moves.MAX_LEVEL]
 	elif RunState.is_versus():
 		m.floor_label.text = "%d/2" % Versus.round_number  # the match's round
 	elif RunState.is_tutorial():
@@ -495,6 +509,8 @@ func _build_hints(hud: Node) -> void:
 	row.offset_bottom = -10
 	row.add_theme_constant_override("separation", 8)
 	hud.add_child(row)
+	# Taught by then (audit U-03): past HINTS_FLOORS cleared floors the strip stays down; the pause card still has it.
+	row.visible = RunState.is_versus() or RunState.is_tutorial() or (RunState.is_hunt() and Hunt.clears < HINTS_FLOORS) or MetaState.stat("floors") < HINTS_FLOORS
 	var cap := Art.tex(Art.HUD + "keycap.png")
 	var wide_cap := Art.tex(Art.HUD + "keycap_wide.png")
 	for hint: Array in _key_hints():
@@ -518,7 +534,7 @@ func _build_hints(hud: Node) -> void:
 			row.add_child(art)
 		else:
 			row.add_child(label)
-		var word: String = "RUN IT AGAIN" if key == "R R" and (RunState.is_race() or RunState.is_tutorial()) else hint[1]
+		var word: String = "RUN IT AGAIN" if key == "R R" and RunState.is_one_floor() else hint[1]
 		var icon := Art.cell(Art.HUD + "hint_icons.png", FloorScene.HINT_CELLS[word], 256) if FloorScene.HINT_CELLS.has(word) else null
 		if icon != null:  # the icon instead of the word (user: HUD = icons + numbers)
 			row.add_child(_plate_icon(icon, FloorScene.HINT_ICON))
@@ -539,7 +555,14 @@ func _format_time(seconds: float) -> String:
 
 
 func _update_hud() -> void:
-	m.clock_label.text = Race.format(m.elapsed) if RunState.is_race() or RunState.is_tutorial() else _format_time(maxf(m.time_left, 0.0))
+	# The paper map in your hands: the status plate steps back so the sheet's right edge reads (audit U-03).
+	var reading := m.paper_map != null and m.paper_map.is_up()
+	var step := m.get_process_delta_time() * 5.0
+	for part: Array in [["Plate", 0.85], ["Status", 1.0]]:
+		var node := m.get_node_or_null("HUD/Safe/" + String(part[0])) as CanvasItem
+		if node != null:
+			node.modulate.a = move_toward(node.modulate.a, 0.2 if reading else float(part[1]), step)
+	m.clock_label.text = Race.format(m.elapsed) if RunState.is_one_floor() else _format_time(maxf(m.time_left, 0.0))
 	m.clock_label.modulate = Color(1.0, 0.35, 0.3, 0.6 + 0.4 * absf(sin(m.elapsed * 6.0))) if m.panic else Color.WHITE
 	# The flip icon shows only while Flipping Time holds you, red, with the seconds until your controls come back.
 	m.flip_icon.visible = m.flip.forced_active
@@ -567,12 +590,14 @@ func _update_devil_audio() -> void:
 		m.heartbeat_player.volume_db = lerpf(-4.0, -22.0, float(d) / m.heartbeat_tiles)
 		if not m.heartbeat_player.playing:
 			m.heartbeat_player.play()
+			caption("HEARTBEAT, HE'S CLOSE", m.devil.global_position)
 	elif m.heartbeat_player.playing:
 		m.heartbeat_player.stop()
 	var should_play := d <= FloorScene.DEVIL_NEAR_DISTANCE
 	if should_play and not devil_approach_playing:
 		m.devil_approach_player.play()
 		devil_approach_playing = true
+		caption("HIS FOOTSTEPS", m.devil.global_position)
 	elif not should_play and devil_approach_playing:
 		m.devil_approach_player.stop()
 		devil_approach_playing = false
@@ -597,3 +622,49 @@ func _stop_tension_audio() -> void:
 	m.warning_label.visible = false
 	if m.warning_overlay != null:
 		m.warning_overlay.visible = false
+
+
+## The caption line: bottom centre over a dark band, hidden until a cue speaks.
+func _build_caption(hud: Node) -> void:
+	caption_label = Label.new()
+	caption_label.name = "Caption"
+	caption_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caption_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	caption_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	caption_label.offset_top = -128
+	caption_label.offset_bottom = -92
+	caption_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	caption_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	caption_label.add_theme_font_override("font", DeathScreen.ui_font())
+	caption_label.add_theme_font_size_override("font_size", 22)
+	caption_label.add_theme_color_override("font_color", UiKit.BONE)
+	caption_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	caption_label.add_theme_constant_override("outline_size", 5)
+	var band := StyleBoxFlat.new()
+	band.bg_color = Color(UiKit.INK, 0.72)
+	band.set_corner_radius_all(3)
+	band.content_margin_left = 18
+	band.content_margin_right = 18
+	caption_label.add_theme_stylebox_override("normal", band)
+	caption_label.visible = false
+	hud.add_child(caption_label)
+
+
+## Shows "[WORDS · SIDE]" for CAPTION_TIME, the side worked out from where you look to `at` (none for Vector3.INF).
+func caption(words: String, at := Vector3.INF) -> void:
+	if not Settings.captions or caption_label == null:
+		return
+	var text := words
+	if at != Vector3.INF and m.camera != null:
+		var local := m.camera.global_transform.basis.inverse() * (at - m.camera.global_position)
+		var angle := rad_to_deg(atan2(local.x, -local.z))
+		text += "  ·  " + ("AHEAD" if absf(angle) < 45.0 else ("BEHIND" if absf(angle) > 135.0 else ("RIGHT" if angle > 0.0 else "LEFT")))
+	caption_label.text = "[ %s ]" % text
+	caption_label.visible = true
+	caption_label.modulate.a = 1.0
+	if _caption_fade != null:
+		_caption_fade.kill()
+	_caption_fade = m.create_tween()
+	_caption_fade.tween_interval(CAPTION_TIME)
+	_caption_fade.tween_property(caption_label, "modulate:a", 0.0, 0.4)
+	_caption_fade.tween_callback(caption_label.hide)

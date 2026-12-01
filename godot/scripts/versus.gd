@@ -9,9 +9,10 @@ extends RefCounted
 ## corner; HARD: neither. This holds the rules, the messages and the match; VersusMatch plays a round.
 
 ## The wire: Net sends var_to_bytes([type, ...]) and drops whatever decode() doesn't recognise. 2: START deals the grab.
-const PROTOCOL := 2
+## 3: the Devil's game answers END with CONFIRM (audit MP-02), so a round counts only when both games agree on it.
+const PROTOCOL := 3
 ## CARD (Profile) needs no bump: an older game drops it, and the room plays on without the card.
-enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD }
+enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD, CONFIRM }
 ## Net's own notices, queued beside the peer's messages.
 const PEER_JOINED := -1
 const PEER_LEFT := -2
@@ -30,6 +31,7 @@ const SHAPES := {
 	PING: [],
 	CARD: [TYPE_STRING, TYPE_INT, TYPE_STRING, TYPE_STRING, TYPE_STRING, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT,
 			TYPE_INT, TYPE_INT, TYPE_INT],  # Profile.CARD_KEYS
+	CONFIRM: [TYPE_INT, TYPE_INT],  # round, 1 = the Devil's game agrees with END, 0 = it disputes it
 }
 ## The relay closes a socket that sends more (server/versus).
 const MAX_BYTES := 256
@@ -70,6 +72,12 @@ const SEND_HZ := 10.0
 const PING_EVERY := 1.0
 const SILENT_LIMIT := 10.0
 const LOAD_LIMIT := 45.0
+## The Devil's check on the referee's END (audit MP-02; agrees()): both clocks run in real time from GO (the match
+## never pauses), so the round's seconds may differ from the Devil's own by the GO and END trips, CLOCK_SLACK at most.
+## An escape can't beat the key route at a flat-out sprint by more than ESCAPE_FLOOR allows (the route is a lower
+## bound: farthest key there and on to the exit, through either world).
+const CLOCK_SLACK := 3.0
+const ESCAPE_FLOOR := 0.7
 
 ## The match, kept across a round's scene reload: whether you made the room, the mode, its seed (round 2 plays seed + 1),
 ## the round, the rounds played ({"host_ran", "result", "seconds"}) and the names.
@@ -217,7 +225,7 @@ static func winner(rounds: Array[Dictionary]) -> String:
 	if rounds.size() < 2:
 		return ""
 	for played in rounds:
-		if played["result"] in [Result.RUNNER_LEFT, Result.DEVIL_LEFT]:
+		if played["result"] in [Result.RUNNER_LEFT, Result.DEVIL_LEFT] or played.get("disputed", false):
 			return ""
 	var first_host: bool = rounds[0]["host_ran"]
 	var host_run := score(rounds[0] if first_host else rounds[1])
@@ -225,6 +233,39 @@ static func winner(rounds: Array[Dictionary]) -> String:
 	if is_equal_approx(host_run, guest_run):
 		return "draw"
 	return "host" if host_run > guest_run else "guest"
+
+
+## The fastest an honest runner could escape `layout` (s) at `top_speed` (m/s, a flat-out sprint that never tires),
+## ESCAPE_FLOOR under it: past every key to the exit can't be shorter than the farthest key's spawn-to-key-to-exit.
+static func min_escape_seconds(layout: FloorLayout, top_speed: float, cell_size: float) -> float:
+	if top_speed <= 0.0:
+		return 0.0
+	var from_spawn := layout.distances(FloorLayout.ANY, layout.spawn)
+	var from_exit := layout.distances(FloorLayout.ANY, layout.exit)
+	var tiles := 0
+	for key in layout.sigils:
+		var i := key.y * layout.size + key.x
+		tiles = maxi(tiles, maxi(from_spawn[i], 0) + maxi(from_exit[i], 0))
+	if layout.sigils.is_empty():
+		tiles = maxi(from_spawn[layout.exit.y * layout.size + layout.exit.x], 0)
+	return tiles * cell_size / top_speed * ESCAPE_FLOOR
+
+
+## The Devil's game on the referee's END (audit MP-02): true when it fits what this game saw. `clock` = this game's
+## seconds since GO, `keys` = the keys the referee reported taken of `needed`, `exit_seen` = the exit opened here,
+## `time_left` = this game's clock left, `fastest` = min_escape_seconds. A forfeit isn't checked (nobody banks one).
+static func agrees(result: int, seconds: float, clock: float, keys: int, needed: int, exit_seen: bool, time_left: float,
+		fastest: float) -> bool:
+	if result >= Result.RUNNER_LEFT:
+		return true
+	if absf(seconds - clock) > CLOCK_SLACK:
+		return false  # a round that ran longer (a later catch) or shorter (a faster escape) than it did here
+	match result:
+		Result.ESCAPED:
+			return exit_seen and keys >= needed and seconds >= fastest
+		Result.TIME:
+			return time_left <= CLOCK_SLACK
+	return true  # caught: the runner's own loss, at the time it says
 
 
 ## Where the other player was, DELAY behind (SEND_HZ samples, smoothed): each side draws the other from it.

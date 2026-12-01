@@ -25,6 +25,8 @@ const BUTTONS := {
 	"interact": [Vector2(-150, -150), 62.0],
 	"flashlight": [Vector2(-330, -92), 46.0],
 	"map": [Vector2(-92, -330), 46.0],
+	"dodge": [Vector2(-312, -228), 56.0],
+	"burn": [Vector2(-212, -336), 50.0],
 	"pause": [Vector2(52, 52), 34.0],
 }
 const BUTTON_REACH := 1.2
@@ -47,6 +49,21 @@ var can_open := false:
 			queue_redraw()
 ## VERSUS's Devil opens no boxes, reads no map and keeps its glare: only the stick, the look and pause.
 var runner := true
+## The Hunt (plans/15): DODGE and BURN (it looks back first if the Devil's behind) show with the Devil near. MAP hides
+## then, and neither ever sits where MAP was.
+var hunt := false
+## The campaign has the Devil's Agents: DODGE alone shows, while one is here.
+var agents := false
+var near := false:
+	set(value):
+		if near != value:
+			near = value
+			_drop_hidden()
+var map_hidden := false:
+	set(value):
+		if map_hidden != value:
+			map_hidden = value
+			_drop_hidden()
 var open_icon: Texture2D
 var _fingers := {}  # touch index -> "stick", "look" or a button's action
 var _knob := Vector2.ZERO
@@ -136,6 +153,15 @@ func _lift(index: int) -> void:
 		_send(what, false)
 
 
+## A button that went away lets go of the finger on it: no beam stays lit.
+func _drop_hidden() -> void:
+	for index: int in _fingers.keys():
+		var what: String = _fingers[index]
+		if BUTTONS.has(what) and not _shows(what):
+			_lift(index)
+	queue_redraw()
+
+
 func _let_go() -> void:
 	for index: int in _fingers.keys():
 		_lift(index)
@@ -189,8 +215,14 @@ func _shows(action: String) -> bool:
 	match action:
 		"interact":
 			return runner and can_open
-		"flashlight", "map":
+		"flashlight":
 			return runner
+		"map":
+			return runner and not map_hidden
+		"dodge":
+			return (hunt or agents) and near
+		"burn":
+			return hunt and near
 	return true
 
 
@@ -227,12 +259,20 @@ func _draw_button(action: String) -> void:
 	var c := _button_center(action)
 	var radius: float = BUTTONS[action][1]
 	draw_circle(c, radius, HELD if _fingers.values().has(action) else FILL)
-	draw_arc(c, radius, 0.0, TAU, 48, HOT if action == "interact" else LINE, 2.0, true)
+	draw_arc(c, radius, 0.0, TAU, 48, HOT if action in ["interact", "dodge", "burn"] else LINE, 2.0, true)
 	var s := radius * 0.42  # the glyph's half-size
 	match action:
 		"interact":
 			if open_icon != null:
 				draw_texture_rect(open_icon, Rect2(c - Vector2.ONE * s * 1.4, Vector2.ONE * s * 2.8), false)
+		"dodge":  # two arrows, left and right
+			for x: float in [-1.0, 1.0]:
+				var tip := c + Vector2(x * 1.15 * s, 0.0)
+				draw_polyline(PackedVector2Array([tip + Vector2(-x * 0.5, -0.6) * s, tip, tip + Vector2(-x * 0.5, 0.6) * s]), GLYPH, 4.0, true)
+				draw_line(c + Vector2(x * 0.25 * s, 0.0), tip, GLYPH, 4.0, true)
+		"burn":  # a flame
+			draw_colored_polygon(PackedVector2Array([c + Vector2(0.1, -1.25) * s, c + Vector2(0.75, -0.2) * s, c + Vector2(0.7, 0.6) * s,
+					c + Vector2(0.0, 1.1) * s, c + Vector2(-0.7, 0.6) * s, c + Vector2(-0.6, -0.1) * s, c + Vector2(-0.2, 0.15) * s]), GLYPH)
 		"pause":
 			for x: float in [-0.45, 0.45]:
 				draw_rect(Rect2(c + Vector2((x - 0.2) * s, -0.8 * s), Vector2(0.4 * s, 1.6 * s)), GLYPH)

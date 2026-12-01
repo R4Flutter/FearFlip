@@ -116,6 +116,16 @@ const VOICE := {
 		"He caught you. He'll let go when you wake up.",
 		"He missed you, you know. In both senses.",
 	],
+	"agent": [
+		"He sent someone else. You weren't worth the walk.",
+		"The first one was a warning. You took the second one too.",
+		"It dug all that way just to meet you.",
+		"You moved too soon. It waited for that.",
+		"He stood still and watched. He likes to watch.",
+		"The wall was never just a wall.",
+		"You heard it running. You hoped it was you.",
+		"Wait for the ring. It's waiting for you.",
+	],
 	"trap": [
 		"The floor creaked. You took that as a suggestion.",
 		"Cracked tiles hold once. You asked twice.",
