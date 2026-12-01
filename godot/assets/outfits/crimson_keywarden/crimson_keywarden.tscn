@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/outfits/keywarden/keywarden.glb" id="1"]
+[ext_resource type="Material" path="res://assets/outfits/crimson_keywarden/cloth.tres" id="2"]
+
+[node name="keywarden" instance=ExtResource("1")]
+
+[node name="outfit" parent="Armature/Skeleton3D" index="0"]
+surface_material_override/0 = ExtResource("2")

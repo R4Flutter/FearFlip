@@ -1,5 +1,7 @@
 # FearFlip 3D: the season crests (24 Oct 2026)
 
+> **Replaced 30 Nov 2026:** use `ASSET_PROMPTS_2026-11-30_league_crests.md` instead (same file names).
+
 A fresh list for one new thing only: the **tier crests** of the season ladder (plans/14 Phase 1b). Nothing else is
 needed for seasons yet. Until a crest lands, the game draws a stand-in, a dark disc ringed in the tier's colour with the
 sub-tier's numeral, so any order works.

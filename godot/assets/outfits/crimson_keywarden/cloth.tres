@@ -1,0 +1,21 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/outfits/crimson_keywarden/cloth.webp" id="1_yxssn"]
+[ext_resource type="Texture2D" path="res://assets/outfits/keywarden/keywarden_outfit_glow.webp" id="2_rex0l"]
+[ext_resource type="Texture2D" path="res://assets/outfits/keywarden/keywarden_outfit_orm.webp" id="3_ofowi"]
+
+[resource]
+resource_name = "crimson_cloth"
+cull_mode = 2
+albedo_texture = ExtResource("1_yxssn")
+metallic = 1.0
+metallic_specular = 0.2
+metallic_texture = ExtResource("3_ofowi")
+metallic_texture_channel = 2
+roughness_texture = ExtResource("3_ofowi")
+roughness_texture_channel = 1
+emission_enabled = true
+emission = Color(1, 1, 1, 1)
+emission_operator = 1
+emission_texture = ExtResource("2_rex0l")
+metadata/_gltf_primary_texture_coord = 0
