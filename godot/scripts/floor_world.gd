@@ -30,6 +30,7 @@ func _build_environment() -> void:
 	m.env.tonemap_exposure = Settings.brightness
 	m.env.glow_enabled = true
 	m.env.fog_enabled = true
+	PcLook.dress_floor(m.env)
 	environment.environment = m.env
 	m.add_child(environment)
 
@@ -241,7 +242,8 @@ func _build_maze() -> void:
 		var light := OmniLight3D.new()
 		light.light_energy = m.light_energy
 		light.omni_range = 4.5
-		light.shadow_enabled = m.world_light_shadows
+		light.shadow_enabled = PcLook.lamp_shadows(m.world_light_shadows)
+		PcLook.fade_lamp(light)
 		light.position = m.cell_to_world(cell) + Vector3(0, bulb_y, 0)
 		m.add_child(light)
 		m.world_lights.append(light)

@@ -339,6 +339,7 @@ func _build_set() -> void:
 	env.glow_enabled = true
 	env.glow_intensity = 0.4
 	env.glow_bloom = 0.05
+	PcLook.dress_intro(env)
 	var world := WorldEnvironment.new()
 	world.environment = env
 	_view.add_child(world)

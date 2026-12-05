@@ -521,6 +521,7 @@ func _build_light() -> void:
 	env.ambient_light_color = AMBIENT
 	env.ambient_light_energy = AMBIENT_ENERGY
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED  # the grey clear colour rimmed every edge cyan-white
+	PcLook.dress_lobby(env)
 	var world := WorldEnvironment.new()
 	world.environment = env
 	_view.add_child(world)

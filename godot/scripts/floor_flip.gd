@@ -82,7 +82,7 @@ func _apply_world(new_world: int) -> void:
 	m.wake_walls.visible = not nightmare
 	m.nightmare_walls.visible = nightmare
 	m.env.fog_light_color = m.fog_colors[m.world]
-	m.env.fog_density = FloorScene.FOG_DENSITIES[m.world] * m.fog_factor * (m.night_fog if nightmare else 1.0)
+	m.env.fog_density = FloorScene.FOG_DENSITIES[m.world] * m.fog_factor * (m.night_fog if nightmare else 1.0) * PcLook.fog_scale()
 	m.env.ambient_light_color = m.ambient_colors[m.world]
 	m.trim_material.emission = m.glow_colors[m.world] * 0.3
 	m.light_material.emission = m.glow_colors[m.world] if m.light_energy > 0.0 else Color.BLACK
