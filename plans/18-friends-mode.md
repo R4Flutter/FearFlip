@@ -1,6 +1,7 @@
 # Plan 18: Play with Friends — fix the room, give the Devil real attacks
 
-**Status: a plan, 1 Dec 2026. Nothing here is built.** User, 1 Dec 2026: friends mode "has many issues if i create room i
+**Status: built 1 Dec 2026 on the local relay; the new relay is not live.** What building it found, and where it differs
+from this plan, is in §8. The user approved it with "Yes, build it". User, 1 Dec 2026: friends mode "has many issues if i create room i
 cant cancel it", "fix all the bugs"; put the campaign's agents in it "as attack of devils", so player 2, the Devil, can
 "himself go to attack or send the agent"; "make friends mode interesting"; "before implementing give me final plan".
 
@@ -11,7 +12,7 @@ constants. Nothing here changes the campaign.
 
 ## 1. The bugs
 
-**Run** = I made it happen on 1 Dec 2026, in the real menu or on the local relay. **Seen** = it shows in the screenshot.
+Every row is fixed. **Run** = I made it happen on 1 Dec 2026, in the real menu or on the local relay. **Seen** = it shows in the screenshot.
 **Code** = found by reading, not run yet: each one gets a failing test before its fix.
 
 | # | What you see | Cause | How I know |
@@ -34,6 +35,7 @@ constants. Nothing here changes the campaign.
 | B16 | If your Devil quits, beating the AI still pays a win and ladder points. | plans/12 says that round isn't scored, but `round_over` banks it. | Code |
 | B17 | The DEVIL tag sits on INVITE A DEVIL, the + is off-centre, and your friend always reads DEVIL. | Plate layout, and one fixed role label although roles swap. | Seen |
 | B18 | CrazyGames' Invite button stays up after the link drops. | Only LEAVE hides it. | Code |
+| B19 | **Found while building:** a network that stalls for 3 s gets you kicked out of the match. | The relay closed anyone sending over 30 messages in one second, and a stalled network delivers all it held at once. | Run, through a stalling proxy |
 
 ## 2. The room after the fix
 
@@ -48,7 +50,7 @@ also reads JOIN.
 | CANCEL or LEAVE, Esc or Android Back | Alone: at once. With a friend in: one question, KEEP THE ROOM / LEAVE. Esc closes any open screen first |
 | The host cancels | The relay closes the room; the guest reads THE HOST CLOSED THE ROOM. All its invites are withdrawn. A card is spent only at PLAY, so none is lost |
 | The guest leaves | The host keeps the room and its code |
-| Anyone loses connection | Their seat is held for 20 s: RECONNECTING. Then a guest's seat opens, or a host's room closes. **A guest never becomes host** |
+| Anyone loses connection | Their seat is held for 20 s (2 min for a host who is alone): RECONNECTING. Then a guest's seat opens, or a host's room closes. **A guest never becomes host** |
 | You start any other mode | LEAVE THE ROOM AND PLAY? A yes closes the room first. Covers the campaign, acts, Daily, Long Night, tutorial and restarts of them |
 | You're still connecting after 10 s | SERVER OUT OF REACH, with TRY AGAIN. CANCEL works throughout |
 | Nothing happens | Alone for 15 min, or together for 10 min without PLAY: the room closes and says so |
@@ -64,7 +66,8 @@ The host can change EASY / HARD and the first Devil until PLAY. The guest sees e
 - Each connection sends one "left" at most, and a replaced connection sends none. Notices name the seat, so an old one
   can't remove a new player.
 - The game sends the text `ping` every 10 s and the Durable Object's automatic response answers it, so a waiting room
-  still sleeps for free. No ping for 30 s frees the seat when someone joins. Games that never ping are never removed.
+  still sleeps for free. A **guest** with no ping for 30 s gives up their seat when someone joins a full room; a host
+  never does (§8). Games that never ping are never removed.
 - Seats and deadlines are kept in storage, since memory is lost when the object sleeps. One alarm runs every deadline.
 - Only the host's connection can close the room. Codes: 4007 host closed it, 4008 host lost, 4009 timed out.
 - `POST /uninvite` {id, secret, room} deletes only the sender's own invites to that room.
@@ -243,3 +246,42 @@ Approving the plan approves these. Change any of them first if you like.
 3. **Agents are on in both EASY and HARD.** HARD shortens the time to dodge and still removes the map.
 4. **If the host leaves, the room closes.** The guest never becomes host.
 5. **One card pays for the room** until it closes, including rematches and going back to it.
+
+## 8. What building it found
+
+### Where it differs from the plan above
+1. **A silent host is never removed when a friend joins.** A hidden browser tab or a phone showing another app sends no
+   pings, and that's how a host sends the code, so the plan's rule would have closed the room as the friend arrived.
+   For the same reason, a host who is alone and drops has 2 minutes to come back, not 20 seconds.
+2. **The relay's message limit** is 30 a second plus a burst of 400 (B19).
+3. **A button for TALK** sits in the lobby bar while a friend is in: the plan didn't say where the four lines go.
+4. **Phases 4 and 5 were built before phase 3 had passed at 150 and 300 ms.** Those runs use the final code instead,
+   which is harder: reconnecting must not mistake a slow link for a lost one.
+5. **After a wait, a blow on its way starts over** with its whole warning, and nothing can grab for 2 s.
+6. The two games stop and start a little apart, so the Devil's game takes the runner's held time when it's within 4 s.
+   A changed runner game could use that to shift its time by up to 4 s a wait, twice a round.
+
+### Bugs my own tests and review caught
+| Found by | What |
+|---|---|
+| Reading `moves_fx.gd` | Hit-stop slows `Engine.time_scale`, which would pull the two games' clocks apart. VERSUS has none |
+| Relay tests | A closed connection has no tags, so the room couldn't tell who had left. Its id is in the attachment too |
+| Relay tests | A friend could be let in just after the host left, before the room heard. It now hears first |
+| Two real games | The first agent-eye view hid the clock behind its red edge; the old LEAVE button sat on the status plate (pictures) |
+| Two real games | POUNCE stayed lit through Flipping Time and was refused 51 times in a round |
+| Two real games | A run from behind lost the whole of a slow frame (0.13 s) from its warning. Fixed in VERSUS; **the campaign still loses that one frame**, since this plan doesn't change it |
+| Review, then tests | On a link slower than 1 s there and back, a wait never ended: each answer was to an older copy of the round |
+| Review, then tests | The Devil's game said it was waiting after it had the round, which looked like a second drop and ended the match |
+
+Two warnings from the test bots weren't bugs: they compared a position sent in one frame with the next frame's. The
+check now runs in the same frame, after every node, on the state the message was sent from.
+
+### Results
+Not written down: the session that ran the 150 and 300 ms runs ended before recording them. The full game suite
+passed on 6 Dec 2026 before this was committed (see the commit); the two-game runs need repeating.
+
+### Not proven
+- **Fun and balance.** Bots can't tell. In the 0 ms run the runner was caught in 19 of 20 rounds, which says nothing: the
+  Devil bot is told where the runner is. §6's 20 rounds between friends decide the numbers.
+- Real phone networks and real hands: the bad networks here are a proxy on one PC.
+- There is no server copy of a round, and a changed runner game can still cheat (§3).

@@ -423,6 +423,10 @@ func test_the_phones_moves_come_and_go_and_let_go() -> void:
 		for j in range(i + 1, names.size()):
 			if "pause" in [names[i], names[j]]:
 				continue
+			if (names[i] as String).begins_with("devil_") or (names[j] as String).begins_with("devil_"):
+				continue  # the VERSUS Devil's own pads, never shown with a runner's: test_versus_attacks checks them
+			if names[i] in ["interact", "strike"] and names[j] in ["interact", "strike"]:
+				continue  # STRIKE takes the box button's place, never both at once: test_agents checks that
 			var a: Array = TouchControls.BUTTONS[names[i]]
 			var b: Array = TouchControls.BUTTONS[names[j]]
 			assert_gt((a[0] as Vector2).distance_to(b[0]), (a[1] + b[1]) * TouchControls.BUTTON_REACH, "%s / %s" % [names[i], names[j]])

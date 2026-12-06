@@ -162,6 +162,36 @@ func fight(msg: Array) -> void:
 		versus.runner_flags = Versus.LIGHT
 
 
+## The whole book after a lost connection (Attacks.dump, checked by versus_sync.gd), and the call's seconds left.
+func restore(book: Array, its_call_left: float) -> void:
+	var was := id if active() else -1
+	charges = clampi(book[1], 0, Attacks.MAX_CHARGES)
+	sent = clampi(book[2], 0, Attacks.MAX_SENT)
+	wounds = maxi(book[3], 0)
+	reload = maxf(book[4], 0.0)
+	order = clampi(book[5], -1, Attacks.Kind.BEHIND)
+	kind = clampi(book[7], -1, Attacks.Kind.BEHIND)
+	id = book[8]
+	state = clampi(book[9], Attacks.State.READY, Attacks.State.REFUSED) as Attacks.State
+	faked = book[10] != 0
+	hits = book[11]
+	dodges = book[12]
+	perfects = book[13]
+	pounces = book[14]
+	_next_id = maxi(_next_id, book[15])
+	_begun = maxi(_begun, id)
+	if state in [Attacks.State.HIT, Attacks.State.DODGED, Attacks.State.PERFECT, Attacks.State.GOT_AWAY, Attacks.State.ENDED]:
+		_decided = id
+	_asked_at = -INF
+	_said = false
+	_call_left = clampf(its_call_left, 0.0, Attacks.CALL_TIME)
+	if active() and id != was:
+		_out_for = EYE_RISE
+	track.clear()
+	if not active():
+		_look_back()
+
+
 ## An attack is on: this player's own body waits.
 func active() -> bool:
 	return kind >= 0
@@ -216,9 +246,10 @@ func can(what: int) -> bool:
 	return can_pounce() if what == Attacks.Kind.POUNCE else order < 0 and charges > 0 and sent < Attacks.MAX_SENT
 
 
-## A pounce fits from here at the runner this player sees now: nothing it doesn't already show.
+## A pounce fits from here at the runner this player sees now: nothing it doesn't already show. Never in Flipping Time
+## or its warning (the only time VERSUS's world is the NIGHTMARE), as the referee would refuse it.
 func can_pounce() -> bool:
-	if active() or reload > 0.0 or versus.runner_track.age(versus._now()) > VersusMatch.PUPPET_HIDE \
+	if active() or reload > 0.0 or m.world == FloorScene.NIGHTMARE or versus.runner_track.age(versus._now()) > VersusMatch.PUPPET_HIDE \
 			or versus.stun_left > 0.0 or versus.lunge_left > 0.0 or m.warning_label.visible:
 		return false
 	return Attacks.pounce_step(m.layout, m.world, m.world_to_cell(m.player.global_position),

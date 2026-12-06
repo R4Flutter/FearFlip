@@ -14,7 +14,7 @@ extends RefCounted
 const PROTOCOL := 4
 ## CARD (Profile) needs no bump: an older game drops it, and the room plays on without the card.
 enum { HELLO = 1, START, READY, GO, POS, SEEN, HEARD, EVENT, END, NEXT, PING, CARD, CONFIRM, ROOM, ORDER, CALL, ATTACK, FIGHT,
-		LINE }
+		LINE, HOLD, SYNC, SYNC_OK }
 ## Net's own notices, queued beside the peer's messages.
 const PEER_JOINED := -1
 const PEER_LEFT := -2
@@ -41,6 +41,12 @@ const SHAPES := {
 	CONFIRM: [TYPE_INT, TYPE_INT],  # round, 1 = the Devil's game agrees with END, 0 = it disputes it
 	ROOM: [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT],  # the host's picks before PLAY (hard, the host runs first) and the score
 	LINE: [TYPE_INT],  # which of LINES, only between rounds
+	# A round waiting for a lost connection (versus_sync.gd): HOLD (round) says this game waits; the referee sends the
+	# whole round in parts (round, which sync, part, parts, bytes); SYNC_OK (round, which sync) says it's all in, and GO
+	# starts both games again.
+	HOLD: [TYPE_INT],
+	SYNC: [TYPE_INT, TYPE_INT, TYPE_INT, TYPE_INT, TYPE_PACKED_BYTE_ARRAY],
+	SYNC_OK: [TYPE_INT, TYPE_INT],
 	# The Devil's attacks (versus_attacks.gd): the Devil's game asks (ORDER: round, its next id, which) and calls its
 	# agent's strike or fake (CALL: round, attack, which); the referee's answers with the whole book each time.
 	ORDER: [TYPE_INT, TYPE_INT, TYPE_INT],
@@ -95,6 +101,8 @@ const LINES: Array[String] = ["READY?", "GOOD GAME", "AGAIN!", "TOO SCARED?"]
 const LINE_EVERY := 3.0
 ## A line on its way may be held up, and so land this much closer behind the last one (s).
 const LINE_SLACK := 0.5
+## A round waits once the other player has been quiet this long (s): their connection, or yours, is in trouble.
+const HOLD_AFTER := 3.0
 ## In the lobby: a friend quiet this long (their screen is off, or their phone died) can't be dealt a match.
 const LOBBY_PING := 3.0
 const LOBBY_SILENT := 8.0

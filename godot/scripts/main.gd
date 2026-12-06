@@ -935,6 +935,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_apply_look(-motion.relative.x * feel.mouse_sensitivity, -motion.relative.y * feel.mouse_sensitivity)
 	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif agents != null and agents.fighting() and event.is_action_pressed("strike") and not event.is_echo():
+		agents.press_strike()  # an agent ahead: the click is your stick, never a box
 	elif event.is_action_pressed("interact"):
 		var box := _box_in_reach()
 		if box >= 0:

@@ -26,6 +26,7 @@ const BUTTONS := {
 	"flashlight": [Vector2(-330, -92), 46.0],
 	"map": [Vector2(-92, -330), 46.0],
 	"dodge": [Vector2(-312, -228), 56.0],
+	"strike": [Vector2(-150, -150), 66.0],
 	"burn": [Vector2(-212, -336), 50.0],
 	"pause": [Vector2(52, 52), 34.0],
 	"devil_pounce": [Vector2(-212, -212), 50.0],
@@ -47,6 +48,8 @@ const GLYPH := Color(1, 1, 1, 0.75)
 ## A box in reach, and the sprint.
 const HOT := Color(1.0, 0.76, 0.28)
 
+## attack_glyph's delivered pictures (null: none), by action.
+static var _attack_art := {}
 static var _keys := RegEx.create_from_string("\\s*(·\\s*)?\\[[A-Z ]+\\]")
 
 ## The open-box button shows only while main says a box is in reach.
@@ -86,6 +89,13 @@ var map_hidden := false:
 	set(value):
 		if map_hidden != value:
 			map_hidden = value
+			_drop_hidden()
+## An agent ahead (user, 6 Dec 2026): your stick is up, so STRIKE shows where the box button sits (no boxes in a
+## fight), and DODGE becomes JUMP: Space jumps whatever comes at you from the front.
+var stick_up := false:
+	set(value):
+		if stick_up != value:
+			stick_up = value
 			_drop_hidden()
 var open_icon: Texture2D
 var _fingers := {}  # touch index -> "stick", "look" or a button's action
@@ -237,7 +247,9 @@ func _button_at(at: Vector2) -> String:
 func _shows(action: String) -> bool:
 	match action:
 		"interact":
-			return runner and can_open
+			return runner and can_open and not stick_up
+		"strike":
+			return agents and near and stick_up
 		"flashlight":
 			return runner
 		"map":
@@ -255,8 +267,15 @@ func _shows(action: String) -> bool:
 	return true
 
 
-## The Devil's attacks, drawn on `on` (a phone's buttons here, the tiles on a desktop): `s` = half its size.
+## The Devil's attacks, drawn on `on` (a phone's buttons here, the tiles on a desktop): `s` = half its size. The art slot
+## images/hud/<action>.png takes its place once it's there (ASSET_PROMPTS_2026-12-01_devil_attacks.md).
 static func attack_glyph(on: CanvasItem, action: String, c: Vector2, s: float, color: Color) -> void:
+	if not _attack_art.has(action):
+		_attack_art[action] = Art.tex(Art.HUD + action + ".png")  # looked for once: this draws every frame
+	var art: Texture2D = _attack_art[action]
+	if art != null:
+		on.draw_texture_rect(art, Rect2(c - Vector2.ONE * s * 1.35, Vector2.ONE * s * 2.7), false, color)
+		return
 	var claws := func(foot: Vector2, way: Vector2, across: Vector2) -> void:  # three claws reaching `way`
 		for k in 3:
 			var from := foot + across * (k - 1.0) * 0.5 * s
@@ -329,7 +348,7 @@ func _draw_button(action: String) -> void:
 	var c := _button_center(action)
 	var radius: float = BUTTONS[action][1]
 	draw_circle(c, radius, HELD if _fingers.values().has(action) else FILL)
-	var hot: bool = action in ["interact", "dodge", "burn", "devil_strike", "devil_fake"] or devil_lit.get(action, false)
+	var hot: bool = action in ["interact", "dodge", "strike", "burn", "devil_strike", "devil_fake"] or devil_lit.get(action, false)
 	draw_arc(c, radius, 0.0, TAU, 48, HOT if hot else LINE, 2.0, true)
 	var s := radius * 0.42  # the glyph's half-size
 	if action == devil_order:
@@ -343,6 +362,14 @@ func _draw_button(action: String) -> void:
 		"interact":
 			if open_icon != null:
 				draw_texture_rect(open_icon, Rect2(c - Vector2.ONE * s * 1.4, Vector2.ONE * s * 2.8), false)
+		"dodge" when stick_up:  # facing one: Space jumps, two chevrons up
+			for i in 2:
+				var y := (0.35 - i * 0.7) * s
+				draw_polyline(PackedVector2Array([c + Vector2(-0.8 * s, y + 0.45 * s), c + Vector2(0.0, y - 0.25 * s),
+						c + Vector2(0.8 * s, y + 0.45 * s)]), GLYPH, 4.0, true)
+		"strike":  # the stick, cutting down across
+			draw_line(c + Vector2(0.85, -1.05) * s, c + Vector2(-0.7, 0.95) * s, GLYPH, 7.0, true)
+			draw_arc(c + Vector2(0.2, 0.25) * s, 1.05 * s, -PI * 0.95, -PI * 0.35, 18, Color(GLYPH, 0.5), 3.0, true)
 		"dodge":  # two arrows, left and right
 			for x: float in [-1.0, 1.0]:
 				var tip := c + Vector2(x * 1.15 * s, 0.0)

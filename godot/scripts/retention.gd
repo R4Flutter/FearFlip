@@ -2,9 +2,9 @@ class_name Retention
 extends RefCounted
 ## The session hooks (audit 27 Nov 2026, retention R-01/R-04 and UI U-01/U-02), as rules the dashboard reads:
 ## - what the dashboard reveals, by milestone (shows): a new player meets PLAY, the Daily, Settings and their card
-##   first; the Altar once something there is affordable, the Mirror after 3 floors, the Long Night
-##   and VERSUS tabs after Act I's Gate, the season plate and card after the first floor. Nothing is taken away: it
-##   only waits, and once shown it stays (every reveal reads a counter that never falls).
+##   first; the season plate and card after the first floor. The column's rows and the mode tabs always show (user,
+##   29 Nov and 1 Dec 2026). "modes" (after Act I's Gate, or a Long Night or VERSUS played) only picks the weekly
+##   missions. Once open, each stays open (every rule reads a counter that never falls).
 ## - the goal card shown on coming back from a floor (goal_lines): the next Gate, the Daily, the week. Never a timer
 ##   that punishes absence.
 ## - the welcome-back card after WELCOME_AFTER days away (welcome_lines): at most 3 lines.
@@ -24,8 +24,8 @@ static var last_seen := ""
 static var floor_played := false
 
 
-## True once `feature` shows on the dashboard: "season", "altar", "hub" (Mirror) or "modes" (the
-## Long Night and VERSUS tabs).
+## True once `feature` is open: "season", "altar", "hub" (Mirror) or "modes" (weekly missions in the Long Night and
+## VERSUS; the tabs themselves always show).
 static func shows(feature: String) -> bool:
 	if not gating:
 		return true

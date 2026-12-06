@@ -9,6 +9,9 @@ const WAKE := FloorLayout.World.WAKE
 const STEP := 1.0 / 60.0
 const SEED := 4242
 const WAYS: Array[int] = [Rules.From.FLOOR, Rules.From.WALL, Rules.From.BEHIND]
+## Every way in with every style it can come in (user, 6 Dec 2026): ahead it rises or crawls, behind you dodge.
+const FIGHTS := [[Rules.From.FLOOR, Rules.Style.RISE], [Rules.From.FLOOR, Rules.Style.CRAWL],
+		[Rules.From.WALL, Rules.Style.RISE], [Rules.From.WALL, Rules.Style.CRAWL], [Rules.From.BEHIND, Rules.Style.DODGE]]
 
 
 func suite_name() -> String:
@@ -18,6 +21,7 @@ func suite_name() -> String:
 func suite_setup(_ctx: Dictionary) -> void:
 	MetaState.profile_path = "user://test_profile.cfg"
 	RunState.save_path = "user://test_run_state.cfg"
+	Race.ghost_path = "user://test_race_ghost.bin"
 
 
 func teardown() -> void:
@@ -50,6 +54,14 @@ func _run(main: Node3D, done: Callable, seconds := 12.0) -> bool:
 			return true
 		main._process(STEP)
 	return done.call()
+
+
+## The right answer for the one here: the stick, the jump or the dodge.
+func _answer(agents: FloorAgents) -> void:
+	if agents.counter() == Rules.Counter.STRIKE:
+		agents.press_strike()
+	else:
+		agents.press_dodge()
 
 
 ## Awake, on your trail and `tiles` or more away.
@@ -163,9 +175,10 @@ func test_a_lane_is_plain_and_never_holds_a_trap() -> void:
 
 # --- On the floor -------------------------------------------------------------
 
-func test_only_the_campaign_has_them() -> void:
+func test_only_the_campaign_and_the_long_night_have_them() -> void:
 	assert_true(_floor().agents != null)
-	for mode: String in ["daily", "practice", "race", "tutorial", "hunt"]:
+	assert_true(_floor(6, "race").agents != null, "the Long Night too (user, 6 Dec 2026)")
+	for mode: String in ["daily", "practice", "tutorial", "hunt"]:
 		var other := _floor(6, mode)
 		assert_true(other.agents == null, "none in " + mode)
 		assert_true(mode == "hunt" or other.get_node_or_null("HUD/Safe/MovesHud") == null, "nor a dodge meter")
@@ -189,20 +202,21 @@ func test_every_way_in_hits_once_then_the_second_hit_is_the_end() -> void:
 		assert_eq(Engine.time_scale, 1.0)
 
 
-func test_a_dodge_at_the_ring_saves_you_and_an_early_one_does_not() -> void:
-	for way: int in WAYS:
+func test_the_right_answer_at_the_ring_saves_you_and_an_early_one_does_not() -> void:
+	for fight: Array in FIGHTS:
 		for late: bool in [true, false]:
 			var main := _floor()
 			var agents: FloorAgents = main.agents
-			assert_true(agents.stage(way))
+			assert_true(agents.stage(fight[0], fight[1]))
 			if late:
 				assert_true(_run(main, func() -> bool: return agents.rules.locked()), "the ring comes")
 			else:
 				assert_true(_run(main, func() -> bool: return agents.rules.attacking()), "its warning comes")
-			agents.press_dodge()
+			_answer(agents)
 			assert_true(_run(main, func() -> bool: return not agents.fighting()), "the fight ends")
-			assert_eq(agents.hits, 0 if late else 1, "way %d, %s" % [way, "in time" if late else "too soon"])
-			assert_eq(main.floor_stats.get("agent_dodges", 0), 1 if late else 0)
+			var said := "%s, %s" % [fight, "in time" if late else "too soon"]
+			assert_eq(agents.hits, 0 if late else 1, said)
+			assert_eq(main.floor_stats.get(FloorAgents.ANSWER_STAT[agents.counter()], 0), 1 if late else 0, said)
 
 
 func test_the_devil_the_flip_and_the_clock_hold_still_until_it_is_over() -> void:
@@ -316,7 +330,7 @@ func test_a_key_brings_the_next_one_sooner_but_never_at_once() -> void:
 func test_a_dodge_never_leaves_the_lane_and_always_counts() -> void:
 	var main := _floor()
 	var agents: FloorAgents = main.agents
-	assert_true(agents.stage(Rules.From.FLOOR))
+	assert_true(agents.stage(Rules.From.FLOOR, Rules.Style.DODGE))  # VERSUS's: it dodges from ahead too
 	assert_true(_run(main, func() -> bool: return agents.rules.locked()))
 	agents.press_dodge()
 	var start: Vector3 = main.player.global_position
@@ -383,7 +397,7 @@ func test_its_first_drawing_is_out_of_sight_and_over_before_any_fight() -> void:
 	assert_false(agents.holds(), "and nothing waits for it")
 	for i in FloorAgents.WARM_FRAMES:
 		main._process(STEP)
-	assert_false(agents.body.visible or agents._hole.visible)
+	assert_false(agents.body.visible or agents.breach.warming())
 	main = _floor()
 	agents = main.agents
 	assert_true(agents.stage(Rules.From.FLOOR))
@@ -405,7 +419,7 @@ func test_a_phone_gets_its_dodge_button_only_in_a_fight() -> void:
 func test_the_jump_crouches_where_it_stands_then_lands_on_time() -> void:
 	var main := _floor()
 	var agents: FloorAgents = main.agents
-	assert_true(agents.stage(Rules.From.WALL))
+	assert_true(agents.stage(Rules.From.WALL, Rules.Style.DODGE))  # VERSUS's wall agent leaps
 	assert_true(_run(main, func() -> bool: return agents._struck), "it crouches")
 	var from := agents.body.position
 	assert_true(agents.rules.contact_in() > Body.JUMP_AIR)
@@ -416,3 +430,189 @@ func test_the_jump_crouches_where_it_stands_then_lands_on_time() -> void:
 	var gap: Vector3 = agents.body.position - main.player.global_position
 	gap.y = 0.0
 	assert_true(gap.length() < Body.REACH[&"jump"] + 0.5, "it lands on you")
+
+func test_the_long_night_brings_one_of_each_way_the_same_for_everyone() -> void:
+	for seed_value in [1, 77, 4242, 0x7FFFFFF0]:
+		var night := Rules.night_plan(seed_value)
+		assert_eq(night.size(), Rules.NIGHT_FIGHTS)
+		for way in WAYS:
+			assert_true(way in night, "every way in once: %s" % [night])
+		assert_eq(night, Rules.night_plan(seed_value), "the week's maze, the week's order")
+	assert_eq(Race.FIGHTS, Rules.NIGHT_FIGHTS, "the medal times carry every fight")
+	var main := _floor(6, "race")
+	assert_eq(main.agents.plan, Rules.night_plan(main.seed_value))
+	var times := Race.medal_times(100.0)
+	assert_eq(times["devil"], 100.0 * Race.DEVIL_PACE + Race.FIGHTS * Race.FIGHT_SECONDS, "time for the fights")
+
+
+# --- Strike, jump, dodge (user, 6 Dec 2026) ---------------------------------------
+
+func test_each_style_is_taught_alone_then_tossed_and_behind_is_always_a_dodge() -> void:
+	assert_eq(Rules.style(1, 0, Rules.From.FLOOR, 1, 2), Rules.Style.RISE, "floor 2 teaches the stick")
+	assert_eq(Rules.style(1, 0, Rules.From.WALL, 1, 4), Rules.Style.CRAWL, "floor 4 teaches the jump")
+	var seen := {}
+	for seed_value in 60:
+		for way: int in [Rules.From.FLOOR, Rules.From.WALL]:
+			var style := Rules.style(seed_value, 1, way, 2, 6)
+			assert_eq(style, Rules.style(seed_value, 1, way, 2, 6), "the same for everyone")
+			seen[style] = true
+		assert_eq(Rules.style(seed_value, 0, Rules.From.BEHIND, 3, 3), Rules.Style.DODGE)
+	assert_true(seen.has(Rules.Style.RISE) and seen.has(Rules.Style.CRAWL), "later, both")
+	assert_eq(Rules.COUNTER[Rules.Style.RISE], Rules.Counter.STRIKE)
+	assert_eq(Rules.COUNTER[Rules.Style.CRAWL], Rules.Counter.JUMP)
+
+
+func test_the_wrong_answer_in_the_ring_still_takes_the_blow() -> void:
+	for fight: Array in [[Rules.From.FLOOR, Rules.Style.CRAWL, "strike"], [Rules.From.WALL, Rules.Style.RISE, "jump"]]:
+		var main := _floor()
+		var agents: FloorAgents = main.agents
+		assert_true(agents.stage(fight[0], fight[1]))
+		assert_true(_run(main, func() -> bool: return agents.rules.contact_in() <= Moves.PERFECT_TIME))
+		if fight[2] == "strike":
+			agents.press_strike()
+			assert_true(agents.stick.busy(), "the stick still swings, over its back")
+		else:
+			agents.press_dodge()
+		assert_true(_run(main, func() -> bool: return agents.hits == 1, 3.0), "%s against %s: hit" % [fight[2], fight[1]])
+		assert_eq(main.floor_stats.get("agent_strikes", 0) + main.floor_stats.get("agent_jumps", 0), 0)
+
+
+func test_a_strike_in_the_ring_throws_it_down_and_it_burns_away_for_good() -> void:
+	var main := _floor()
+	var agents: FloorAgents = main.agents
+	assert_true(agents.stage(Rules.From.FLOOR, Rules.Style.RISE))
+	assert_true(agents.stick.drawn, "the stick comes up for one ahead")
+	assert_true(_run(main, func() -> bool: return agents.rules.contact_in() <= Moves.PERFECT_TIME))
+	agents.press_strike()
+	assert_eq(agents.beat, FloorAgents.Beat.STRUCK)
+	assert_false(agents.rules.attacking(), "its blow never lands")
+	var at: Vector3 = main.player.global_position
+	assert_true(_run(main, func() -> bool: return agents._landed, 1.0), "the blow lands")
+	var meet: Vector3 = agents.body.position - at
+	meet.y = 0.0
+	assert_true(absf(meet.length() - FloorAgents.STICK_REACH) < 0.3, "where your stick reaches")
+	assert_true(_run(main, func() -> bool: return agents.body.burnt > 0.5), "it burns away")
+	assert_true(_run(main, func() -> bool: return not agents.fighting()))
+	assert_eq(agents.hits, 0)
+	assert_eq(agents.met, 1, "it never comes back")
+	assert_eq(main.floor_stats.get("agent_strikes", 0), 1)
+	assert_eq(agents.body.burnt, 0.0, "whole again for the next one")
+	Engine.time_scale = 1.0  # hit-stop waits on real-time timers, which never fire inside a suite
+	assert_true(_run(main, func() -> bool: return not agents.stick.visible, 1.0), "and the stick goes down")
+
+
+func test_the_stick_is_only_up_for_one_ahead_and_a_click_then_opens_no_box() -> void:
+	var main := _floor()
+	var agents: FloorAgents = main.agents
+	assert_false(agents.stick.drawn)
+	agents.press_strike()
+	assert_false(agents.stick.busy(), "no swing while you explore")
+	assert_true(agents.stage(Rules.From.BEHIND))
+	assert_false(agents.stick.drawn, "from behind you dodge")
+	var touch := TouchControls.new()
+	track(touch)
+	touch.agents = true
+	touch.near = true
+	assert_false(touch._shows("strike"))
+	touch.stick_up = true
+	assert_true(touch._shows("strike"))
+	touch.can_open = true
+	assert_false(touch._shows("interact"), "STRIKE takes the box button's place")
+
+
+func test_something_behind_you_throws_its_real_shadow_ahead_of_you() -> void:
+	var main := _floor()
+	var agents: FloorAgents = main.agents
+	assert_true(agents.stage(Rules.From.BEHIND))
+	assert_true(_run(main, func() -> bool: return agents._back_light.light_energy > FloorAgents.BACK_LIGHT_ENERGY * 0.9, 2.0),
+			"a light rises behind it")
+	var light := agents._back_light
+	assert_true(light.shadow_enabled)
+	assert_true(light.global_position.y < FloorScene.CEILING_HEIGHT, "under the ceiling")
+	var behind: float = (light.global_position - agents.body.global_position).dot(agents._axis)
+	assert_true(behind < 0.0, "behind it")
+	assert_true((-light.global_transform.basis.z).dot(agents._axis) > 0.5, "shining down the lane toward you")
+	assert_true(agents.fx.shadow_cast, "the painted shadow makes way for the real one")
+	assert_true(_run(main, func() -> bool: return not agents.fighting()))
+	assert_true(_run(main, func() -> bool: return not light.visible, 1.0), "and it goes")
+
+
+# --- The Devil's leap at your back ----------------------------------------------
+
+## You on a straight lane facing down it, the Devil `tiles` behind you, awake.
+func _devil_behind(main: Node3D, tiles := 3) -> Vector2i:
+	var agents: FloorAgents = main.agents
+	for i in main.layout.size * main.layout.size:
+		@warning_ignore("integer_division")
+		var cell := Vector2i(i % main.layout.size, i / main.layout.size)
+		for facing in FloorLayout.DIRS:
+			if Rules.leap_step(main.layout, main.world, cell - facing * tiles, cell, facing, agents._taken) == facing \
+					and main.layout.is_open(main.world, cell - facing * tiles):
+				var at: Vector3 = main.cell_to_world(cell)
+				main.player.global_position = Vector3(at.x, main.player.global_position.y, at.z)
+				main.yaw = atan2(-float(facing.x), -float(facing.y))
+				main.player.rotation.y = main.yaw
+				main.player_cell = cell
+				main.last_player_cell = cell
+				main.player_dist = main.layout.distances(main.world, cell)
+				main.devil_cell = cell - facing * tiles
+				main.prev_devil_cell = main.devil_cell
+				main.devil_active = true
+				main.devil.visible = true
+				main.devil.position = main._devil_world_position()
+				return facing
+	return Vector2i.ZERO
+
+
+func test_the_devil_leaps_only_straight_behind_you_and_not_on_the_first_floors() -> void:
+	assert_eq(Rules.leaps(1, 2, false), 0, "not before the run from behind is taught")
+	assert_eq(Rules.leaps(1, 3, false), 1)
+	assert_eq(Rules.leaps(3, 3, false), 2)
+	assert_eq(Rules.leaps(2, 5, true), 0, "never in the Sanctuary")
+	var main := _floor()
+	var agents: FloorAgents = main.agents
+	var facing := _devil_behind(main)
+	assert_ne(facing, Vector2i.ZERO, "a straight lane on this maze")
+	var none := func(_cell: Vector2i) -> bool: return false
+	assert_eq(Rules.leap_step(main.layout, main.world, main.devil_cell, main.player_cell, -facing, none), Vector2i.ZERO,
+			"not while you face it")
+	assert_eq(Rules.leap_step(main.layout, main.world, main.player_cell - facing, main.player_cell, facing, none), Vector2i.ZERO,
+			"not from one tile: that's its grab")
+	assert_eq(Rules.leap_step(main.layout, main.world, main.player_cell - facing * 6, main.player_cell, facing, none), Vector2i.ZERO,
+			"nor from far off")
+
+
+func test_the_devils_leap_holds_everything_and_a_dodge_sends_it_reeling_past() -> void:
+	var main := _floor()
+	var agents: FloorAgents = main.agents
+	var facing := _devil_behind(main)
+	main._process(STEP)
+	var clock: float = main.time_left  # the frame it set off in still ran the clock
+	assert_true(agents.leaping, "it leaps")
+	assert_true(agents.holds())
+	assert_eq(agents.leaps_left, 0, "this floor's one")
+	assert_true(_run(main, func() -> bool: return agents.rules.locked(), 3.0))
+	assert_true(agents._back_light.visible, "its shadow on the floor ahead")
+	agents.press_dodge()
+	assert_true(_run(main, func() -> bool: return not agents.leaping, 4.0))
+	assert_eq(main.game_state, "playing", "you live")
+	assert_eq(main.floor_stats.get("agent_dodges", 0), 1)
+	var past: float = (main.devil.position - main.player.global_position).dot(Vector3(facing.x, 0.0, facing.y))
+	assert_true(past > 0.0, "it landed past you")
+	assert_true(main.devil_stun > 0.0, "reeling")
+	assert_eq(main.time_left, clock, "no time lost to it")
+
+
+func test_a_missed_leap_is_the_devils_catch_unless_a_last_breath_saves_you() -> void:
+	for breath: int in [0, 1]:
+		var main := _floor()
+		var agents: FloorAgents = main.agents
+		main.last_breath = breath
+		_devil_behind(main)
+		main._process(STEP)
+		assert_true(agents.leaping)
+		assert_true(_run(main, func() -> bool: return not agents.leaping, 4.0))
+		assert_eq(main.game_state, "playing" if breath > 0 else "lost")
+		if breath == 0:
+			assert_eq(main.floor_stats.get("deaths_devil", 0), 1, "one hit, as ever")
+		assert_eq(agents.hits, 0, "never an agent's hit")

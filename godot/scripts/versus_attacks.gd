@@ -230,6 +230,12 @@ func quit() -> void:
 	charges = 0
 
 
+## Every number of the book, in order, for a game that comes back (versus_sync.gd). Only the referee writes one.
+func dump() -> Array:
+	return [int(awake), charges, sent, wounds, reload, order, order_id, kind, id, state, int(faked), hits, dodges, perfects,
+			pounces, _last_id]
+
+
 ## The round's attacks for its report (title, report).
 func stats() -> Dictionary:
 	return {"sent": sent, "hits": hits, "dodges": dodges, "perfects": perfects, "pounces": pounces}

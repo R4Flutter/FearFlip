@@ -9,6 +9,7 @@ extends Node
 
 const FloorVersusAttacks := preload("res://scripts/floor_versus_attacks.gd")
 const AttackHud := preload("res://scripts/versus_attack_hud.gd")
+const Sync := preload("res://scripts/versus_sync.gd")
 
 ## A heard sound's ripple: how long it lasts, its radius from and to (m), its colour. Louder sounds read louder
 ## (user, 24 Nov 2026: "sprinting makes more sound"): per Versus.Sound (STEP, SPRINT, MAP, WOUND), the ripple spreads this many
@@ -36,6 +37,15 @@ const DISPUTED_TITLE := "ROUND DISPUTED"
 const UNSCORED_LINE := "Your Devil left, so this round counts for nobody."
 ## The LEAVE button while a match loads or opens: over the grab (VersusIntro.LAYER).
 const WAITING_LAYER := 30
+## A round waits this long at most for a lost connection (s; Net.BACK_MATCH is the other game's own try), once for each
+## player. With the relay still holding their seat, or both back but not yet started again, it waits HOLD_GRACE more.
+const HOLD_LIMIT := Net.BACK_MATCH
+const HOLD_GRACE := 3.0
+## While a round waits, the games talk this often (s); once it's on again, the Devil can't grab for RESUME_GRACE.
+const SYNC_EVERY := 1.0
+const RESUME_GRACE := 2.0
+## The two games stop and start a little apart. The Devil's takes the referee's held time when it's this close (s).
+const SYNC_SLACK := 4.0
 const DISPUTED_LINE := "Your games saw this round differently, so it counts for nobody: no win, no loss, no dread."
 
 var main: Node3D
@@ -80,6 +90,23 @@ var _heard_line := ""
 var _next_button: Button
 ## LEAVE, up until the round starts (plans/18 B7: nothing got you out of a match that was loading).
 var _waiting: CanvasLayer
+## The round waits for a lost connection: whose, how long so far, and the holds each player has used.
+var on_hold := false
+var _hold_mine := false
+var _hold_t := 0.0
+var _holds := {true: 0, false: 0}
+## This game's connection never came back.
+var lost_link := false
+var _hold_page: ColorRect
+var _hold_words: Label
+var _sync_clock := 0.0
+## The last sync sent, and this hold's first.
+var _sync_id := 0
+var _sync_first := 0
+var _sync := Sync.Parts.new()
+## Said again to a game that may have missed it: the referee's END, and the Devil's CONFIRM.
+var _end_msg: Array = []
+var _confirm_msg: Array = []
 ## The grab that opens a room's first match (VersusIntro), and whether GO came (the round, or the grab before it, is on).
 var _intro: VersusIntro
 var _going := false
@@ -95,6 +122,8 @@ var _runner_top := 0.0
 func begin(game: Node3D) -> void:
 	main = game
 	runner = Versus.i_run()
+	process_mode = Node.PROCESS_MODE_ALWAYS  # it runs while a hold pauses the floor
+	Net.back_limit = Net.BACK_MATCH
 	_frame_at = Versus.dealt_at  # a floor loading past the limit stood still too (a tab hidden as it loads)
 	main.game_state = "waiting"
 	if runner:
@@ -134,7 +163,7 @@ func _build_waiting() -> void:
 
 ## Esc (a pad's B, Android's Back) leaves before the round starts, and the round's page; in the round it opens its menu.
 func leaves_on(event: InputEvent) -> bool:
-	return (not started or _page != null) and (event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"))
+	return (not started or on_hold or _page != null) and (event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"))
 
 
 ## The Devil's machine: your body becomes the Devil (its legs on the runner's, its eyes, its red glare), and the runner's
@@ -179,9 +208,12 @@ func _process(delta: float) -> void:
 		Net.keep_alive()
 	if not started and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE  # for LEAVE, until the round starts
-	if not peer_gone and (not Net.connected() or Net.silent_for() > _silence_limit()):
-		_peer_left()
-	if not started or over:
+	if not peer_gone:
+		if started and not over:
+			_tick_link(delta)
+		elif not Net.reconnecting() and (not Net.connected() or (not Net.peer_away and Net.silent_for() > _silence_limit())):
+			_peer_left()
+	if not started or over or on_hold:
 		return
 	_send_clock += delta
 	var due := _send_clock >= 1.0 / Versus.SEND_HZ
@@ -198,13 +230,33 @@ func _take(msg: Array) -> void:
 	match msg[0]:
 		Versus.PEER_LEFT:
 			_peer_left(Versus.host and Net.seated() and Net.connected())
+		Versus.PEER_BACK, Versus.LINK_BACK:
+			_say_again()
 		Versus.READY:
-			if runner and not _going and msg[1] == Versus.round_number:
-				Net.send([Versus.GO, Versus.round_number])
-				_go()
+			if runner and msg[1] == Versus.round_number and not over:
+				if not started:
+					Net.send([Versus.GO, Versus.round_number])  # again, if it missed the first
+				if not _going:
+					_go()
 		Versus.GO:
-			if not runner and not _going and msg[1] == Versus.round_number:
-				_go()
+			if not runner and msg[1] == Versus.round_number:
+				if not _going:
+					_go()
+				elif on_hold and _sync.done:
+					_resume()
+		Versus.HOLD:
+			if msg[1] == Versus.round_number and over and runner:
+				_say_again()
+			elif msg[1] == Versus.round_number and started and not over and not on_hold:
+				_hold(false)
+		Versus.SYNC:
+			if not runner and not over and msg[1] == Versus.round_number:
+				_take_sync(msg)
+		Versus.SYNC_OK:
+			# Any of this hold's: nothing moves meanwhile, and on a slow link each answer is to an older one.
+			if runner and on_hold and msg[1] == Versus.round_number and msg[2] >= _sync_first and msg[2] <= _sync_id:
+				Net.send([Versus.GO, Versus.round_number])
+				_resume()
 		Versus.POS:
 			if runner and msg[1] >= epoch:
 				devil_track.push(_now(), Vector3(msg[2], main.DEVIL_Y, msg[3]), msg[4], msg[5])
@@ -231,8 +283,11 @@ func _take(msg: Array) -> void:
 			if not runner and started and not over:
 				attack_hud.fight(msg)
 		Versus.END:
-			if not runner and not over and msg[1] == Versus.round_number:
-				_end(msg[2], msg[3], msg[4])
+			if not runner and msg[1] == Versus.round_number and started:
+				if not over:
+					_end(msg[2], msg[3], msg[4])
+				elif not _confirm_msg.is_empty():
+					Net.send(_confirm_msg)  # it missed the first
 		Versus.CONFIRM:
 			if runner and _awaiting_confirm and msg[1] == Versus.round_number:
 				_settle(msg[2] == 0)
@@ -289,6 +344,173 @@ func _start() -> void:
 	main._show_message("")
 	if runner:
 		main._flash_message("RUN  ·  IT WAKES IN %d S" % roundi(Versus.HEAD_START))
+
+
+# --- A lost connection (plans/18 §5) ------------------------------------------------------------------------------
+
+## A round under way: it waits when either connection is in trouble, for HOLD_LIMIT at most and once for each player,
+## then starts again once the Devil's game has the whole round back (versus_sync.gd).
+func _tick_link(delta: float) -> void:
+	if not Net.connected() and not Net.reconnecting():
+		if Net.seated() or on_hold or Net.problem == Net.DROPPED:
+			_drop_out()
+		else:
+			_peer_left()  # an older relay: a dropped connection ends the match, as it used to
+		return
+	if not on_hold:
+		if Net.reconnecting() or Net.peer_away:
+			_hold(Net.reconnecting())
+		elif Net.silent_for() > Versus.HOLD_AFTER:
+			_hold(false)
+		return
+	main.elapsed += delta
+	held += delta
+	_hold_t += delta
+	if Net.reconnecting() and not _hold_mine:
+		_blame_me()
+		if not on_hold or over:
+			return
+	_hold_words.text = "%s\n%d" % ["RECONNECTING" if _hold_mine else "WAITING FOR %s" % Versus.peer(), ceili(maxf(HOLD_LIMIT - _hold_t, 0.0))]
+	if Net.reconnecting():
+		return  # Net gives up by itself
+	var quiet := Net.silent_for() > Versus.HOLD_AFTER
+	if quiet and not Net.peer_away:
+		Net.probe()
+	if _hold_t > HOLD_LIMIT + (HOLD_GRACE if Net.peer_away or not quiet else 0.0):
+		_peer_left()
+		return
+	_sync_clock -= delta
+	if _sync_clock <= 0.0 and not Net.peer_away:
+		_sync_clock = SYNC_EVERY
+		if runner:
+			_send_sync()
+		elif not _sync.done:  # said after SYNC_OK, it would look like a second hold to a runner who has gone on
+			Net.send([Versus.HOLD, Versus.round_number])
+
+
+## The round stops here: the floor is paused under a page that says why. A player who already used their hold is out.
+func _hold(mine: bool) -> void:
+	_holds[mine] += 1
+	if _holds[mine] > 1:
+		if mine:
+			_drop_out()
+		else:
+			_peer_left()
+		return
+	on_hold = true
+	_hold_mine = mine
+	_hold_t = 0.0
+	_sync_clock = 0.0
+	_sync_first = _sync_id + 1
+	_sync.clear()
+	get_tree().paused = true
+	_hold_page = ColorRect.new()
+	_hold_page.name = "Hold"
+	_hold_page.color = Color(0.0, 0.0, 0.0, 0.72)
+	_hold_page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hold_page.process_mode = Node.PROCESS_MODE_ALWAYS
+	main.get_node("Overlays").add_child(_hold_page)
+	var column := VBoxContainer.new()
+	column.set_anchors_preset(Control.PRESET_CENTER)
+	column.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	column.grow_vertical = Control.GROW_DIRECTION_BOTH
+	column.add_theme_constant_override("separation", 22)
+	_hold_page.add_child(column)
+	_hold_words = _add_label(column, "", 32, main.GOLD)
+	_add_button(column, "LEAVE THE MATCH   [ESC]", _leave)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	RunState.log_event("versus_hold", {"mine": mine, "runner": runner, "attack": main.agents != null and main.agents.fighting()})
+
+
+## It was this game's connection after all, not theirs.
+func _blame_me() -> void:
+	_holds[false] -= 1
+	_holds[true] += 1
+	_hold_mine = true
+	if _holds[true] > 1:
+		_drop_out()
+
+
+## The floor goes on. A blow on its way starts over, and nothing grabs for a moment.
+func _resume() -> void:
+	_end_hold()
+	if runner:
+		main.lunge_left = 0.0
+		main.catch_grace = maxf(main.catch_grace, RESUME_GRACE)
+		attacks.restart_attack()
+	else:
+		lunge_left = 0.0
+	main._flash_message("BACK ON")
+
+
+func _end_hold() -> void:
+	if not on_hold:
+		return
+	on_hold = false
+	get_tree().paused = false
+	if is_instance_valid(_hold_page):
+		_hold_page.queue_free()
+	_frame_at = _now()
+	if not over and not main.pause_menu.visible:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## This game's connection never came back, or dropped a second time: this player left the match.
+func _drop_out() -> void:
+	lost_link = true
+	away = true
+	peer_gone = true
+	Net.leave()
+	_end_hold()
+	_end(Versus.Result.RUNNER_LEFT if runner else Versus.Result.DEVIL_LEFT, snappedf(main.elapsed - held, 0.1))
+
+
+## What a game that was gone for a moment may have missed.
+func _say_again() -> void:
+	if over:
+		if not _end_msg.is_empty():
+			Net.send(_end_msg)
+		if _me_next:
+			Net.send([Versus.NEXT, Versus.round_number])
+	elif not started:
+		if Versus.host and not _going:
+			Net.send(Versus.deal(Versus.intro_time))  # still in the room, if it missed PLAY or NEXT
+		Net.send([Versus.READY, Versus.round_number])
+
+
+## The referee: the whole round, in parts.
+func _send_sync() -> void:
+	_sync_id += 1
+	if _sync_id == _sync_first:
+		# What this game's floor knows of the other's Devil is now the truth: positions sent before this are dropped.
+		epoch += 1
+		devil_track.clear()
+	var parts := Sync.split(Sync.snapshot(self))
+	for i in parts.size():
+		Net.send([Versus.SYNC, Versus.round_number, _sync_id, i, parts.size(), parts[i]])
+
+
+## The Devil: nothing changes until the whole round is in and checked.
+func _take_sync(msg: Array) -> void:
+	if not _sync.take(msg[2], msg[3], msg[4], msg[5]):
+		return
+	var state := Sync.join(_sync.bytes())
+	if state.is_empty():
+		_sync.clear()
+		return
+	if not started:  # it missed GO: the round is on
+		if is_instance_valid(_intro):
+			_intro.stop()
+		_intro = null
+		_going = true
+		_start()
+	if not on_hold:
+		_hold(false)
+		if over or not on_hold:
+			return
+		_sync.done = true
+	Sync.apply(self, state)
+	Net.send([Versus.SYNC_OK, Versus.round_number, msg[2]])
 
 
 # --- The referee ------------------------------------------------------------------------------------------------
@@ -358,7 +580,8 @@ func round_over(result: int) -> void:
 		_bank(false)  # a forfeit
 	else:
 		_awaiting_confirm = true  # banked on the Devil's CONFIRM (_settle), or as the round page comes
-		Net.send([Versus.END, Versus.round_number, result, seconds, held])
+		_end_msg = [Versus.END, Versus.round_number, result, seconds, held]
+		Net.send(_end_msg)
 		Net.log_line({"result": RESULT_NAMES[result], "seconds": seconds, "mode": "hard" if Versus.hard else "easy",
 				"round": Versus.round_number})
 	get_tree().create_timer(main.FLOOR_CLEAR_TIME).timeout.connect(_show_round)
@@ -538,6 +761,7 @@ func _event(kind: int, a: float, b: float) -> void:
 ## The referee's END (or this side's own forfeit): the round is over on this side too. A played round is checked
 ## against what this game saw first (Versus.agrees, audit MP-02) and the referee hears the verdict (CONFIRM).
 func _end(result: int, seconds: float, its_held := 0.0) -> void:
+	_end_hold()
 	over = true
 	if attack_hud != null:
 		attack_hud.stop()
@@ -545,7 +769,8 @@ func _end(result: int, seconds: float, its_held := 0.0) -> void:
 	var agreed := Versus.agrees(result, seconds, main.elapsed, main.sigils_collected, main.layout.sigils.size(),
 			main.exit_open, main.time_left, Versus.min_escape_seconds(main.layout, _runner_top, main.CELL_SIZE), its_held, held)
 	if result < Versus.Result.RUNNER_LEFT and not peer_gone:
-		Net.send([Versus.CONFIRM, Versus.round_number, int(agreed)])
+		_confirm_msg = [Versus.CONFIRM, Versus.round_number, int(agreed)]
+		Net.send(_confirm_msg)
 	_bank(not agreed)
 	main.game_state = "won" if result == Versus.Result.CAUGHT else "lost"
 	main._stop_tension_audio()
@@ -599,6 +824,7 @@ func _peer_left(keep := false) -> void:
 	if peer_gone:
 		return
 	peer_gone = true
+	_end_hold()
 	if not keep:
 		Net.leave()  # the relay tells the other game, so a tab hidden past the limit comes back to a match that's over
 	if over or not started:
@@ -758,6 +984,8 @@ func _last() -> Dictionary:
 
 
 func _title() -> String:
+	if lost_link:
+		return "YOU LOST CONNECTION"
 	if away:
 		return "YOU WERE AWAY TOO LONG"
 	if not started:
@@ -787,6 +1015,8 @@ func _title() -> String:
 
 
 func _lines() -> String:
+	if lost_link:
+		return "It didn't come back in time, so the match is over. Make a new room from VERSUS on the dashboard."
 	if away:
 		return "Your game stood still (a hidden browser tab pauses it), so the other game called you gone. Make a new room from VERSUS on the dashboard."
 	if peer_gone or not started:
@@ -879,6 +1109,7 @@ func _leave() -> void:
 	if _leaving:
 		return
 	_leaving = true
+	_end_hold()
 	Net.leave()
 	main._to_menu()
 

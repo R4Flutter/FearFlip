@@ -45,6 +45,8 @@ const BACK_TRY := 4.0
 const PING_TEXT := 10.0
 const PONG_LIMIT := 25.0
 const POLL_GAP := 2.0
+## Asked out of turn (probe), the relay answers this soon or the connection is dead.
+const PROBE_LIMIT := 3.0
 
 static var code := ""
 static var peer_here := false
@@ -63,6 +65,8 @@ static var _opened := false
 static var _inbox: Array[Array] = []
 ## Tests read what's sent here, connected or not (null: off).
 static var tap: Variant = null
+## Tests: the link is up with no socket behind it.
+static var stand_in := false
 static var _heard_at := 0.0
 static var _sent_at := 0.0
 static var _joined_at := 0.0
@@ -77,6 +81,7 @@ static var _pinged_at := -INF
 ## The last "pong" (INF: none yet, so an older relay is never called dead), and the last poll().
 static var _ponged_at := INF
 static var _polled_at := 0.0
+static var _probe_until := INF
 
 
 static func server() -> String:
@@ -196,11 +201,20 @@ static func _forget() -> void:
 	_back_until = INF
 	_pinged_at = -INF
 	_ponged_at = INF
+	_probe_until = INF
+
+
+## The other player is quiet: ask the relay whether it's this link that's dead (a relay that has answered before).
+static func probe() -> void:
+	if connected() and _ponged_at != INF and _probe_until == INF:
+		_probe_until = _now() + PROBE_LIMIT
+		if _socket != null:
+			_socket.send_text("ping")
 
 
 ## The link is up and the seat is yours.
 static func connected() -> bool:
-	return _socket != null and not reconnecting() and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN
+	return not reconnecting() and (stand_in or (_socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN))
 
 
 ## The link dropped and is coming back (problem stays "" meanwhile).
@@ -220,14 +234,14 @@ static func seated() -> bool:
 
 ## The host tells the relay a match is on (dropped seats wait less, nobody new comes in) or over.
 static func tell_match(on: bool) -> void:
-	if connected() and seated():
+	if _socket != null and connected() and seated():
 		_socket.send_text(JSON.stringify({"match": on}))
 
 
 static func send(msg: Array) -> void:
 	if tap != null and Versus.valid(msg):
 		(tap as Array).append(msg)
-	if connected() and Versus.valid(msg):
+	if _socket != null and connected() and Versus.valid(msg):
 		_socket.put_packet(Versus.encode(msg))
 		_sent_at = _now()
 
@@ -245,7 +259,7 @@ static func _connect_late(state: WebSocketPeer.State) -> bool:
 
 ## One line for the relay's logs (one a round: the dashboard's numbers).
 static func log_line(data: Dictionary) -> void:
-	if connected():
+	if _socket != null and connected():
 		_socket.send_text(JSON.stringify({"log": data}))
 
 
@@ -267,6 +281,7 @@ static func poll() -> void:
 	if now - _polled_at > POLL_GAP:  # this game stood still: hear the relay again before calling the link dead
 		_ponged_at = now if _ponged_at != INF else INF
 		_pinged_at = -INF
+		_probe_until = INF
 	_polled_at = now
 	if reconnecting():
 		_come_back(now)
@@ -282,7 +297,7 @@ static func poll() -> void:
 		if now - _pinged_at >= PING_TEXT and not reconnecting():
 			_pinged_at = now
 			_socket.send_text("ping")
-		if now - _ponged_at > PONG_LIMIT:
+		if now - _ponged_at > PONG_LIMIT or now > _probe_until:
 			_dropped(now)
 			return
 		while _socket != null and _socket.get_available_packet_count() > 0:
@@ -338,6 +353,7 @@ static func _dropped(now: float) -> void:
 	if _socket != null:
 		_socket.close()
 	_socket = null
+	_probe_until = INF
 	_back_until = now + back_limit
 	_retry_at = now
 	_inbox.append([Versus.LINK_LOST])
@@ -359,6 +375,7 @@ static func _come_back(now: float) -> void:
 static func _notice(text: String) -> void:
 	if text == "pong":
 		_ponged_at = _now()
+		_probe_until = INF
 		return
 	var notice: Variant = JSON.parse_string(text)
 	if not notice is Dictionary:
