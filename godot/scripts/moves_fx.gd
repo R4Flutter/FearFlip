@@ -15,6 +15,13 @@ const SOUNDS := {
 	"perfect": ["sfx_hunt_perfect.mp3", "sfx_sigil.mp3", 0.75],
 	"fear": ["sfx_hunt_fear.mp3", "sfx_flip.mp3", 0.6],
 	"caught": ["sfx_hunt_caught.mp3", "sfx_devil_wakes.mp3", 1.45],
+	# The answers to the Devil's Agents (user, 6 Dec 2026; ASSET_PROMPTS_2026-12-06_fight_moves.md).
+	"swing": ["sfx_stick_swing.mp3", "sfx_map_close.mp3", 1.9],
+	"smash": ["sfx_stick_hit.mp3", "sfx_floor_crack.mp3", 1.25],
+	"ash": ["sfx_agent_burn.mp3", "sfx_claw_scrape.mp3", 0.55],
+	"jump": ["sfx_jump.mp3", "sfx_gasp.mp3", 1.15],
+	"land": ["sfx_land.mp3", "sfx_footstep_2.mp3", 0.6],
+	"leap": ["sfx_devil_leap.mp3", "sfx_devil_wakes.mp3", 1.2],
 }
 const AUDIO := "res://assets/audio/"
 const DODGE_SOUND := "sfx_hunt_dodge.mp3"
@@ -37,15 +44,44 @@ const PRINT_FADE := 9.0
 
 ## Hit-stop (real seconds) by how much it matters, and the slow beat of a perfect dodge.
 const STOP_SCALE := 0.05
-const STOPS := {"wounded": 0.09, "perfect": 0.06, "burned": 0.04, "caught": 0.14}
+const STOPS := {"wounded": 0.09, "perfect": 0.06, "burned": 0.04, "caught": 0.14, "struck": 0.1, "smash": 0.13}
 const SLOW_SCALE := 0.4
 const SLOW_TIME := 0.28
 ## Camera shake: each event adds trauma, which always decays; the shake is its square (m).
-const TRAUMA := {"charge": 0.2, "dodged": 0.35, "perfect": 0.45, "burned": 0.3, "wounded": 0.9, "caught": 0.7}
+const TRAUMA := {"charge": 0.2, "dodged": 0.35, "perfect": 0.45, "burned": 0.3, "wounded": 0.9, "caught": 0.7, "swing": 0.08,
+		"struck": 0.6, "smash": 0.8, "land": 0.25, "leap": 0.3}
 const TRAUMA_DECAY := 1.6
 const SHAKE := 0.09
 
 const EDGE_EASE := 10.0
+## The blow's punch on the whole picture: colours split from the middle, streaks out, the edges darken; it dies in
+## IMPACT_TIME real seconds. A perfect one also pulls the view in by IMPACT_ZOOM degrees.
+const IMPACT_TIME := 0.42
+const IMPACT_ZOOM := 7.0
+const IMPACT_SHADER := """
+shader_type canvas_item;
+uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap;
+uniform float strength = 0.0;
+uniform vec3 tint = vec3(1.0, 0.85, 0.6);
+void fragment() {
+	vec2 from = SCREEN_UV - 0.5;
+	float r = length(from);
+	vec2 push = from * strength * 0.035;
+	vec3 color;
+	color.r = texture(screen, SCREEN_UV - push * 1.6).r;
+	color.g = texture(screen, SCREEN_UV - push * 0.6).g;
+	color.b = texture(screen, SCREEN_UV + push * 0.6).b;
+	vec3 streak = vec3(0.0);
+	for (int i = 1; i <= 6; i++) {
+		streak += texture(screen, SCREEN_UV - from * float(i) * 0.012 * strength).rgb;
+	}
+	color = mix(color, streak / 6.0, 0.55 * strength * smoothstep(0.05, 0.5, r));
+	float grey = dot(color, vec3(0.3, 0.59, 0.11));
+	color = mix(color, vec3(grey) * tint * 1.2, 0.2 * strength);
+	color *= 1.0 - strength * 0.55 * smoothstep(0.25, 0.75, r);
+	COLOR = vec4(color, 1.0);
+}
+"""
 const EDGE_REAL := Color(1.0, 0.1, 0.06)
 const EDGE_FAKE := Color(0.5, 0.55, 0.62)
 const EDGE_FEAR := Color(1.0, 0.72, 0.25)
@@ -115,6 +151,11 @@ var hud: Control
 ## VERSUS: time never slows, since both games share the round's clock.
 var real_time := false
 var trauma := 0.0
+## No painted shadow (FloorAgents): a real light behind the attacker throws its own, or its real body stands ahead.
+var shadow_cast := false
+var _impact: ColorRect
+var _impact_mat: ShaderMaterial
+var _impact_left := 0.0
 var _shadow: MeshInstance3D
 var _shadow_mat: ShaderMaterial
 var _edge: ColorRect
@@ -122,6 +163,7 @@ var _edge_mat: ShaderMaterial
 var _growl: AudioStreamPlayer3D
 var _cue: AudioStreamPlayer
 var _whoosh: AudioStreamPlayer
+var _swish: AudioStreamPlayer
 var _sizzle: AudioStreamPlayer
 var _streams := {}
 var _prints: Array[MeshInstance3D] = []
@@ -155,6 +197,17 @@ func build(host: FloorScene, its_rules: Moves, attacker: Node3D, its_line: Calla
 	var layer := m.get_node("HUD")
 	layer.add_child(_edge)
 	layer.move_child(_edge, 0)  # under the map and every word and number
+	_impact = ColorRect.new()
+	_impact.name = "Impact"
+	_impact.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_impact.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_impact_mat = ShaderMaterial.new()
+	_impact_mat.shader = Shader.new()
+	_impact_mat.shader.code = IMPACT_SHADER
+	_impact.material = _impact_mat
+	_impact.visible = false
+	layer.add_child(_impact)
+	layer.move_child(_impact, 0)
 	hud = MovesHud.new()
 	hud.name = "MovesHud"
 	hud.m = m
@@ -167,6 +220,7 @@ func build(host: FloorScene, its_rules: Moves, attacker: Node3D, its_line: Calla
 	body.add_child(_growl)
 	_cue = _player(2)
 	_whoosh = _player(1)
+	_swish = _player(2)
 	_whoosh.stream = load(AUDIO + DODGE_SOUND) if ResourceLoader.exists(AUDIO + DODGE_SOUND) else _noise(WHOOSH_TIME, false)
 	_sizzle = _player(1)
 	_sizzle.stream = load(AUDIO + BURN_SOUND) if ResourceLoader.exists(AUDIO + BURN_SOUND) else _noise(SIZZLE_TIME, true)
@@ -330,7 +384,54 @@ func dodged(perfect: bool) -> void:
 		_play("perfect", _cue)
 		_flash(Color(1.0, 0.86, 0.5, 0.3))
 		hit_stop("perfect", true)
+		impact(0.7, false)
 	hud.pulse("perfect" if perfect else "clean")
+
+
+## Your stick comes round: a whoosh, the faintest kick.
+func swing() -> void:
+	_play("swing", _swish)
+	_swish.pitch_scale *= randf_range(0.95, 1.05)
+	add_trauma("swing")
+
+
+## It lands at `at` (world): wood on bone, a freeze, a white-hot flash, the picture punched. Perfect: longer, then slow.
+func smash(perfect: bool, at: Vector3) -> void:
+	_showing = false
+	_play("smash", _cue)
+	_play("ash", _growl)
+	add_trauma("smash" if perfect else "struck")
+	_flash(Color(1.0, 0.92, 0.75, 0.3 if perfect else 0.18))
+	hit_stop("smash" if perfect else "struck", perfect)
+	impact(1.0 if perfect else 0.6, perfect)
+	hud.pulse("perfect" if perfect else "clean")
+	m.caption("PERFECT STRIKE" if perfect else "STRUCK DOWN", at)
+
+
+func jump() -> void:
+	_play("jump", _swish)
+
+
+func land() -> void:
+	_play("land", _cue)
+	add_trauma("land")
+
+
+## The Devil itself gathers to leap at your back.
+func leap() -> void:
+	_play("leap", _growl)
+	add_trauma("leap")
+	m.caption("THE DEVIL LEAPS", body.global_position)
+
+
+## The picture punched (0..1 strong): reduce motion keeps the flash and drops the distortion and the zoom.
+func impact(strength: float, zoom: bool) -> void:
+	if Settings.reduce_motion:
+		return
+	_impact_left = IMPACT_TIME * strength
+	_impact.visible = true
+	if zoom:
+		m.camera.fov -= IMPACT_ZOOM
 
 
 func wounded() -> void:
@@ -422,6 +523,8 @@ func stop() -> void:
 	_showing = false
 	_shadow.visible = false
 	_edge.visible = false
+	_impact.visible = false
+	_impact_left = 0.0
 	hud.visible = false
 	m._shake(0.0)
 	hush()
@@ -438,6 +541,7 @@ func _exit_tree() -> void:
 
 func tick(delta: float) -> void:
 	_time += delta
+	_tick_impact(delta)
 	_tick_shadow(delta)
 	_tick_edge(delta)
 	_tick_prints(delta)
@@ -457,6 +561,14 @@ func tick(delta: float) -> void:
 		m.touch_controls.map_hidden = moves.near() and not moves.fear.active
 
 
+func _tick_impact(delta: float) -> void:
+	if _impact_left <= 0.0:
+		_impact.visible = false
+		return
+	_impact_left = maxf(_impact_left - delta / maxf(Engine.time_scale, 0.0001), 0.0)  # real time: a freeze never holds it
+	_impact_mat.set_shader_parameter("strength", pow(_impact_left / IMPACT_TIME, 1.5))
+
+
 func _tick_sizzle(delta: float) -> void:
 	var volume := BURN_DB if moves.burning else SILENT_DB
 	_sizzle.volume_db = move_toward(_sizzle.volume_db, volume, 240.0 * delta)
@@ -474,7 +586,7 @@ func _fearing() -> bool:
 func _tick_shadow(delta: float) -> void:
 	var ease_by := 1.0 - exp(-SHADOW_EASE * delta)
 	var alpha: float = _shadow_mat.get_shader_parameter("alpha") if _shadow_mat.get_shader_parameter("alpha") != null else 0.0
-	alpha = lerpf(alpha, (0.0 if _real < 0.0 else 1.0) if _showing else 0.0, ease_by)
+	alpha = lerpf(alpha, (0.0 if _real < 0.0 else 1.0) if _showing and not shadow_cast else 0.0, ease_by)
 	_shadow_mat.set_shader_parameter("alpha", alpha)
 	_shadow.visible = alpha > 0.01
 	if not _shadow.visible:
@@ -544,6 +656,8 @@ class MovesHud extends Control:
 	var hits := 0
 	var deadly := 0
 	var fighting := false
+	## The answer the one here takes (AgentRules.Counter: dodge, strike, jump): the ring shows it.
+	var counter := 0
 	## A line under the open map (drill 2), clear of the sheet.
 	var note := ""
 	var _pulse := 0.0
@@ -598,9 +712,11 @@ class MovesHud extends Control:
 	## The last beat before a hit: a ring closing on a fixed one, gold once a dodge would be perfect.
 	func _draw_ring() -> void:
 		var p := rules.ring()
-		if p < 0.0:
-			return
 		var at := size * 0.5
+		if p < 0.0:
+			if moves == null and rules.attacking():
+				_draw_word(at, Color(UiKit.BONE, 0.7))  # what it will take, from the moment it comes
+			return
 		var color := UiKit.GOLD if rules.contact_in() <= Moves.PERFECT_TIME else UiKit.BONE
 		if not is_nan(rules.dodged_at):
 			color = Color(color, 0.35)  # you've dodged: nothing left to do
@@ -609,9 +725,30 @@ class MovesHud extends Control:
 		var r := lerpf(RING.x, RING.y, p)
 		draw_arc(at, r, 0.0, TAU, 64, Color(0, 0, 0, 0.5), 9.0, true)
 		draw_arc(at, r, 0.0, TAU, 64, color, 5.0, true)
-		for x: float in [-1.0, 1.0]:  # sideways: that's where a dodge goes
-			var tip := at + Vector2(x * (RING.y + 34.0), 0.0)
-			draw_polyline(PackedVector2Array([tip + Vector2(-x * 10.0, -13.0), tip, tip + Vector2(-x * 10.0, 13.0)]), color, 4.0, true)
+		match counter:
+			1:  # the stick: a cut down across the ring
+				draw_line(at + Vector2(RING.y + 20.0, -RING.y - 20.0), at + Vector2(-RING.y - 20.0, RING.y + 20.0), Color(0, 0, 0, 0.5), 9.0, true)
+				draw_line(at + Vector2(RING.y + 20.0, -RING.y - 20.0), at + Vector2(-RING.y - 20.0, RING.y + 20.0), color, 5.0, true)
+			2:  # up: jump it
+				for i in 2:
+					var tip := at + Vector2(0.0, -RING.y - 18.0 - i * 13.0)
+					draw_polyline(PackedVector2Array([tip + Vector2(-13.0, 10.0), tip, tip + Vector2(13.0, 10.0)]), color, 4.0, true)
+			_:
+				for x: float in [-1.0, 1.0]:  # sideways: that's where a dodge goes
+					var tip := at + Vector2(x * (RING.y + 34.0), 0.0)
+					draw_polyline(PackedVector2Array([tip + Vector2(-x * 10.0, -13.0), tip, tip + Vector2(-x * 10.0, 13.0)]), color, 4.0, true)
+		if moves == null and is_nan(rules.dodged_at):  # the word under it, so the ring is never a riddle
+			_draw_word(at, color)
+
+	## The answer in a word (and its key off a phone), under the ring.
+	func _draw_word(at: Vector2, color: Color) -> void:
+		var word: String = ["DODGE", "STRIKE", "JUMP"][clampi(counter, 0, 2)]
+		var key: String = ["SPACE", "LMB", "SPACE"][clampi(counter, 0, 2)]
+		var text := word if TouchControls.active() else "%s  [%s]" % [word, key]
+		var font := UiKit.face(UiKit.Face.UI)
+		var extent := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22)
+		draw_string(font, at + Vector2(-extent.x * 0.5 + 2.0, RING.x + 30.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0, 0, 0, 0.7))
+		draw_string(font, at + Vector2(-extent.x * 0.5, RING.x + 28.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, color)
 
 	## Claw marks for the wounds you have left, or a drill's streak in dots.
 	func _draw_lives(at: Vector2) -> void:

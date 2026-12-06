@@ -81,3 +81,58 @@ Logged as `agent` {floor, act, from, result, hits}. Tests: `test_agents.gd`, `te
 - The tutorial doesn't teach the dodge yet. A hint shows until you've dodged 3 agents.
 - Fun, and timing with real hands, phones and gamepads. Agents have no sounds of their own: they use the Hunt's slots
   (`ASSET_PROMPTS_2026-11-30_the_hunt.md`) and their stand-ins.
+
+## 7. Strike, jump, dodge (user, 6 Dec 2026)
+
+"when agent tries to attack from running towards ... player will use sword or wooden stick that he need to perfectly
+hit on agent ... in the front ... he gets up and runs towards player and player hits and another he just comes to the
+player in the crawl position only so player need to jump at perfect time and agent or devil both can come from back and
+their shadows should perfectly time ... player need to dodge". One answer per attack, all on the same ring clock
+(`Moves`): a press inside the ring counts, the last 0.2 s is perfect.
+
+| Comes | Reads as | Answer | Keys | In time | Wrong or early |
+|---|---|---|---|---|---|
+| Ahead, RISE | Climbs out, gets up and grows to 2.3 m, runs at you, claws up | STRIKE | LMB / RT / phone STRIKE | It closes into your swing, is thrown onto its back and burns away in embers. Gone for good | Its blow lands (a jump just takes it in the air) |
+| Ahead, CRAWL | Stays on all fours, scuttles at your legs | JUMP | Space / pad B / phone (chevrons) | 0.58 s in the air (5.2 m/s, 0.75 m; legs tucked, so the eye rises 0.3 m): it skids under you into the wall behind | A swing cuts the air over its back; its bite lands |
+| Behind (agent) | A red light rises behind it: its real shadow and yours run down the floor ahead | DODGE | Space / pad B | As before: it reels past you | Hit |
+| Behind (the Devil) | Same light, the Devil's horns and claws on the floor and walls | DODGE | Space / pad B | It crashes past and reels 2.2 s, then hunts from there | Its catch (Last Breath still saves once) |
+
+- **Which style:** `AgentRules.style` (seeded, the same for everyone): Act I floor 2's floor agent rises (teaches the
+  stick), floor 4's wall agent crawls (teaches the jump); afterwards a coin toss per agent, so it's read off the body,
+  never off the hole. VERSUS's agents keep the old dodge for everything (no protocol change).
+- **The Devil's leap** (`AgentRules.leaps/leap_step`, `FloorAgents.leap`): from Act I floor 3 on, at most 1 a floor in
+  Acts I-II and 2 after, 25 s apart, only when it stands 2 to 4 tiles straight behind you in plain sight, you facing
+  away, with 2 plain tiles ahead to land in, and only at a calm moment (the same rules as an agent, but the Devil's
+  distance). Everything else holds while it leaps, as in a fight. Never in VERSUS (its player pounces there).
+- **Your stick** (`agent_stick.gd`): a first-person club in your right fist, up only while an agent is ahead (a click then
+  is never a box). Art slot `assets/models/weapon_stick.glb`, else a code-built club (grain made at load, faint
+  self-glow so it reads out of the torch's cone, rim light on the view model's layer).
+- **The duel view:** your eye is 2 m up and the agents hunch, so while one is ahead the view leans down onto its chest
+  (max 0.45 rad risen, 0.75 crawling), easing in and out; your own look is untouched underneath.
+- **Feel:** swing whoosh, wood-on-bone crack, a 0.10 s freeze (0.13 s then slow motion when perfect), a warm flash, a
+  screen punch (colour split, streaks, vignette; reduce motion drops it), a 7 degree push-in when perfect, a spark burst
+  and rising embers as it burns (a dissolve shader on its own skin). Land thud after a jump. The ring shows the answer
+  (slash, chevrons, arrows) and its word from the first warning. The painted floor shadow is gone from the new fights.
+- **Counts:** `agent_strikes`, `agent_jumps`, `agent_dodges` (each answer's hint shows until it's been given 3 times),
+  `devil_leaps`. Logged `agent` events carry `style` and results `struck`, `perfect_strike`, `jumped`, `perfect_jump`;
+  a leap logs `from: devil`.
+- **Not proven:** fun and timing with real hands (only bots and staged frames so far), the jump on a phone, how often a
+  leap actually fits on real floors, the Long Night server's view of leap holds (same caveat as §3a). Sounds are
+  stand-ins until `ASSET_PROMPTS_2026-12-06_fight_moves.md` is delivered.
+
+## 8. The breach (user, 6 Dec 2026: "agent comes from hole looks ugly ... realistic breaking walls and coming out")
+- The glowing shader hole is gone. `scripts/agent_breach.gd` (preloaded, `FloorAgents.breach`) rebuilds the wall block
+  (or the floor tiles) in code with a jagged opening and a rough throat that darkens into the deep, in the stone's own
+  world-triplanar material, so it matches the wall around it. Cracks and stone powder spread round it (a shader quad
+  just off the face, never over the opening). 8-16 `RigidBody3D` chunks fly out on `DEBRIS_LAYER`: they hit the floor
+  and the walls, never you or anything that looks for you, and freeze into rubble after 5 s (at most 120 a floor).
+  Gravel rolls to a stop inside the corridor (simulated, no physics). Dust billows, or rolls low out of the floor. A
+  faint ember glow fades in 4 s.
+- A wall's opening stays for the floor (the Devil breaking that wall later frees it). A floor's opening heaves its
+  slabs up and caves in with rubble 1.2 s later, so you never walk over a pit. Digging away (`_leave`) opens one too,
+  with the slabs tipping in. Collision and the grid never change.
+- Forward+ only: the glow sits inside the opening with shadows, dust gets soft edges, and a `FogVolume` of dust is
+  added where the world has volumetric fog (the PC branch's `PcLook`). Phones and web throw fewer chunks, pebbles and puffs.
+- The agent's own glow is now low and amber (`GLOW` 1.0), not the red that flooded the corridor.
+- Sound slot `sfx_breach_rubble.mp3` (`ASSET_PROMPTS_2026-12-06_agent_breach.md`); the wall-break stand-in plays until then.
+- Not done: the Devil's own wake out of a wall (`FloorDevil._burst_out`) still uses the old cube rubble.

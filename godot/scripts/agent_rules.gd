@@ -5,6 +5,25 @@ extends RefCounted
 
 ## Up through the floor ahead of you, out of the wall ahead of you, or running up behind you.
 enum From { FLOOR, WALL, BEHIND }
+## How it comes at you, and so what saves you (user, 6 Dec 2026): one ahead that RISEs and runs at you takes your stick
+## as it arrives; one that keeps to a CRAWL goes under you if you jump in time; anything from BEHIND, its shadow
+## running over the floor ahead of you, you DODGE. VERSUS's agents keep the dodge for everything (DODGE).
+enum Style { DODGE, RISE, CRAWL }
+## The answer each style takes.
+enum Counter { DODGE, STRIKE, JUMP }
+const COUNTER := {Style.DODGE: Counter.DODGE, Style.RISE: Counter.STRIKE, Style.CRAWL: Counter.JUMP}
+## Act I teaches each one alone: the floor's on floor 2 rises (the stick), the wall's on floor 4 crawls (the jump).
+const TAUGHT_STYLE := {From.FLOOR: Style.RISE, From.WALL: Style.CRAWL}
+
+## The Devil itself leaps at your back (user, 6 Dec 2026: "agent or devil both can come from back"): from the floor
+## that teaches the run from behind, at most this many a floor by act, and only from this many path tiles straight
+## behind you, you facing away. A dodge in time sends it crashing past; a miss is its catch, as ever.
+const LEAP_FROM := 3
+const LEAPS: Array[int] = [1, 1, 2, 2, 2, 2]
+const LEAP_TILES := Vector2i(2, 4)
+## Plain tiles it needs ahead of you to land in, and the seconds between two leaps on a floor.
+const LEAP_ROOM := 2
+const LEAP_GAP := 25.0
 
 ## The second hit on a floor is the end (user, 1 Dec 2026). The Devil still needs only one.
 const HITS := 2
@@ -77,6 +96,41 @@ static func due(seed_value: int, i: int, count: int, tour: int) -> int:
 	var rng := MazeRng.new((seed_value ^ _STREAM) + 101 * (i + 1))
 	var late := DUE_JITTER * rng.randf()
 	return roundi(tour * (FIRST_DUE + DUE_SPREAD * i / maxi(count, 1) + late))
+
+
+## How agent `i`, coming `from`, comes at you: the floor that teaches its way in keeps to the taught style, and
+## afterwards the seed tosses for it, so standing up or crawling is read off the body, never off the hole.
+static func style(seed_value: int, i: int, from: From, act: int, floor_in_act: int) -> Style:
+	if from == From.BEHIND:
+		return Style.DODGE
+	if act == 1 and TAUGHT.get(floor_in_act, -1) == from:
+		return TAUGHT_STYLE[from]
+	var rng := MazeRng.new((seed_value ^ _STREAM) + 613 * (i + 1))
+	for warm in 3:
+		rng.randf()  # Park-Miller's first draws of neighbouring seeds sit side by side: stir it first
+	return Style.RISE if rng.randf() < 0.5 else Style.CRAWL
+
+
+## How many times the Devil may leap at your back on this floor.
+static func leaps(act: int, floor_in_act: int, sanctuary: bool) -> int:
+	if sanctuary or (act == 1 and floor_in_act < LEAP_FROM):
+		return 0
+	return LEAPS[clampi(act, 1, LEAPS.size()) - 1]
+
+
+## The way from the Devil at `devil` to you at `you`, if it stands `LEAP_TILES` straight behind you in plain sight with
+## room ahead of you to land, you facing away from it (`facing`); else ZERO.
+static func leap_step(layout: FloorLayout, world: int, devil: Vector2i, you: Vector2i, facing: Vector2i, blocked: Callable) -> Vector2i:
+	var gap := you - devil
+	if facing == Vector2i.ZERO or (gap.x != 0 and gap.y != 0) or gap == Vector2i.ZERO:
+		return Vector2i.ZERO
+	var tiles := absi(gap.x + gap.y)
+	var step := gap / tiles
+	if step != facing or tiles < LEAP_TILES.x or tiles > LEAP_TILES.y:
+		return Vector2i.ZERO
+	if not DevilBrain.line_of_sight(layout, world, devil, you, tiles) or not _plain(layout, world, you, blocked):
+		return Vector2i.ZERO
+	return step if _lane(layout, world, you, step, LEAP_ROOM, blocked) else Vector2i.ZERO
 
 
 ## Whether agent `i` fakes its first attack (FAKES_FROM_ACT on; FloorAgents never fakes twice running).

@@ -346,6 +346,9 @@ func _break_wall(cell: Vector2i) -> void:
 			var mark := child as Node3D
 			if mark != null and absf(mark.position.x - at.x) <= FloorScene.CELL_SIZE * 0.55 and absf(mark.position.z - at.z) <= FloorScene.CELL_SIZE * 0.55:
 				mark.queue_free()  # a glyph painted on it
+	for opening in m.get_tree().get_nodes_in_group("agent_breach"):
+		if opening.get_meta("cell", Vector2i(-1, -1)) == cell:
+			opening.queue_free()  # an agent's opening in it (AgentBreach): the block it stood in is gone
 	_rubble(at, 1.0)
 	m.player_dist = m.layout.distances(m.world, m.player_cell)
 	m.from_spawn = m.layout.distances(FloorLayout.ANY, m.layout.spawn)
