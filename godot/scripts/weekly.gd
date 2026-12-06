@@ -6,7 +6,7 @@ extends RefCounted
 ## before the Abyss is open). A mission's counter starts from when it's dealt (like Daily quests); the Long Night's reads
 ## the week's medals. Each pays shards once. Never a mission whose fastest way done is failing, and nothing is lost for
 ## a week missed: next week deals three new ones.
-## Until the Long Night and VERSUS tabs show (Retention.shows("modes")), their slots point at the campaign instead.
+## For a new player (until Retention.shows("modes")) the Long Night and VERSUS slots point at the campaign instead.
 
 const COUNT := 3
 const MISSIONS: Array[Dictionary] = [
@@ -36,7 +36,7 @@ static func mission(id: String) -> Dictionary:
 	return {}
 
 
-## The three for a week, by what this profile can play now: `modes` (the Long Night and VERSUS tabs show), `versus`
+## The three for a week, by what this profile can play now: `modes` (Retention.shows("modes")), `versus`
 ## (a relay is set), `abyss` (the Abyss is open). Odd weeks ask for GOLD on the Long Night, even ones any medal.
 static func deal(n: int, modes: bool, versus: bool, abyss: bool) -> Array[String]:
 	var night := "w_night_gold" if n % 2 == 1 else "w_night_medal"

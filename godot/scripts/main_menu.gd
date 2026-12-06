@@ -1639,13 +1639,14 @@ func _build_tabs() -> void:
 		tab.text = "LONG NIGHT" if _pages[i].name == &"LongNight" else String(_pages[i].name).to_upper()
 		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tab.clip_text = true
+## Always there (user, 1 Dec 2026: "i cant see play with friends"): VERSUS is how you reach your friends, so it never
+## waits for a milestone (audit U-01 hid the row until Act I's Gate).
 		tab.add_theme_font_override("font", _tracked(_body, 1))
 		tab.add_theme_font_size_override("font_size", 14)
 		tab.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		tab.pressed.connect(_show_page.bind(i))
 		row.add_child(tab)
 		_tabs.append(tab)
-	_tab_bar.visible = Retention.shows("modes")  # the Long Night and VERSUS wait for Act I's Gate (audit U-01)
 	_paint_tabs()
 
 
@@ -1673,8 +1674,6 @@ func _paint_tabs() -> void:
 ## on the page going away hands focus to the big button of the one coming in.
 func _show_page(page: int, animate := true) -> void:
 	page = clampi(page, 0, _pages.size() - 1)
-	if page != 0:
-		_tab_bar.visible = true  # back from a race or a match, or an invite: that page's tabs are yours now
 	var from := _pages[_page]
 	var to := _pages[page]
 	if page == _page and is_zero_approx(to.position.x) and to.modulate.a >= 1.0:
@@ -1715,7 +1714,7 @@ func _show_page(page: int, animate := true) -> void:
 func _input(event: InputEvent) -> void:
 	var mouse := event as InputEventMouseButton
 	if mouse != null and mouse.pressed and mouse.button_index in [MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
-		if _can_slide() and _tab_bar.visible:
+		if _can_slide():
 			_show_page(_page + (1 if mouse.button_index == MOUSE_BUTTON_WHEEL_RIGHT else -1))
 		return
 	if mouse != null and mouse.button_index == MOUSE_BUTTON_LEFT:
@@ -1723,7 +1722,7 @@ func _input(event: InputEvent) -> void:
 			var free := not _on_button(mouse.position)
 			var turns := free and (_can_slide() or _screen is ProfileScreen or _screen is WardrobeScreen) and _lobby.grabs(mouse.position)
 			_spin_from = mouse.position if turns else Vector2.INF
-			_drag_from = mouse.position if free and _can_slide() and _tab_bar.visible and not turns else Vector2.INF
+			_drag_from = mouse.position if free and _can_slide() and not turns else Vector2.INF
 		elif _spin_from != Vector2.INF:
 			if mouse.position.distance_to(_spin_from) < TAP_SLOP:
 				_lobby.flinch()

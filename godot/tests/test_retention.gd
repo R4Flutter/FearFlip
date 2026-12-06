@@ -66,19 +66,23 @@ func test_a_new_player_meets_a_short_dashboard_and_it_grows_by_milestone() -> vo
 	assert_true(Retention.shows("altar"))
 	assert_false(Retention.shows("modes"))
 	MetaState.record({"clears_act_1": 1})
-	assert_true(Retention.shows("modes"), "the Long Night and VERSUS after Act I's Gate")
+	assert_true(Retention.shows("modes"), "the Long Night and VERSUS missions after Act I's Gate")
 
 
-func test_a_new_dashboard_keeps_every_row_but_waits_with_the_tabs() -> void:
+func test_a_new_dashboard_keeps_every_row_and_tab() -> void:
 	Retention.gating = true
 	var menu := _menu()
 	# User, 29 Nov 2026: the column is a fixed list, never rows coming and going.
 	for row: String in ["Daily", "Altar", "Mirror", "Settings"]:
 		assert_true((menu._menu.find_child(row, false, false) as Control).visible, row + " shows from the start")
-	assert_false(menu._tab_bar.visible, "no mode tabs before Act I's Gate")
+	# User, 1 Dec 2026: "i cant see play with friends". A new player reaches VERSUS too.
+	assert_true(menu._tab_bar.visible, "the mode tabs show from the start")
+	var names: Array = menu._tabs.map(func(tab: Button) -> String: return String(tab.name))
+	for tab: String in ["CampaignTab", "LongNightTab", "VersusTab"]:
+		assert_contains(names, tab)
 	assert_eq(menu._campaign.find_child("SeasonPlate", true, false), null)
-	menu._show_page(1, false)
-	assert_true(menu._tab_bar.visible, "a page other than the campaign's brings the tabs")
+	(menu._tabs[names.find("VersusTab")] as Button).pressed.emit()
+	assert_eq(String(menu._pages[menu._page].name), "Versus", "its tab opens the friends' rooms")
 
 
 # --- R-01: the goal card; R-04: welcome back -------------------------------------------------------------------------
