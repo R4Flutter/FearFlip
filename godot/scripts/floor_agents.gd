@@ -2,9 +2,10 @@ extends RefCounted
 ## The Devil's Agents on the floor, for FloorScene (main.gd): one climbs out of the floor or a wall ahead of you, or
 ## runs up behind you, and you dodge it. User, 1 Dec 2026: the Devil must not chase during the fight; an agent's second
 ## hit is the end, the Devil's first still is. AgentRules says when and where, Moves runs the fight's clock and judges
-## the dodge, AgentBody is its body and MovesFx its warnings. Campaign only, where agents come by themselves; in VERSUS
-## the Devil's player sends them (FloorVersusAttacks, which changes only what "VERSUS's hooks" holds). Every other mode
-## builds none of this, so their rules, boards and seeds can't move. Preload it (no class_name).
+## the dodge, AgentBody is its body and MovesFx its warnings. They come by themselves in the campaign and the Long Night
+## (its three, one of each way: AgentRules.night_plan); in VERSUS the Devil's player sends them (FloorVersusAttacks,
+## which changes only what "VERSUS's hooks" holds). Every other mode builds none of this, so their rules, boards and
+## seeds can't move. Preload it (no class_name).
 
 const Rules := preload("res://scripts/agent_rules.gd")
 const Body := preload("res://scripts/agent_body.gd")
@@ -106,9 +107,9 @@ var _debug_next := 0
 var _warm := 0
 
 
-## Only the campaign has them, and only where something hunts you (never the Sanctuary).
+## The campaign and the Long Night have them, and only where something hunts you (never the Sanctuary).
 static func on(host: FloorScene) -> bool:
-	return RunState.is_campaign() and host.devil_enabled and not host.rule.is_sanctuary
+	return (RunState.is_campaign() or RunState.is_race()) and host.devil_enabled and not host.rule.is_sanctuary
 
 
 func _init(host: FloorScene) -> void:
@@ -178,6 +179,8 @@ func _level() -> int:
 
 ## Who comes by themselves on this floor.
 func _planned() -> Array[Rules.From]:
+	if RunState.is_race():
+		return Rules.night_plan(m.seed_value)
 	return Rules.plan(m.seed_value, m.rule.act, m.rule.floor_in_act, m.rule.is_sanctuary)
 
 

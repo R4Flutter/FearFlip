@@ -18,6 +18,7 @@ func suite_name() -> String:
 func suite_setup(_ctx: Dictionary) -> void:
 	MetaState.profile_path = "user://test_profile.cfg"
 	RunState.save_path = "user://test_run_state.cfg"
+	Race.ghost_path = "user://test_race_ghost.bin"
 
 
 func teardown() -> void:
@@ -163,9 +164,10 @@ func test_a_lane_is_plain_and_never_holds_a_trap() -> void:
 
 # --- On the floor -------------------------------------------------------------
 
-func test_only_the_campaign_has_them() -> void:
+func test_only_the_campaign_and_the_long_night_have_them() -> void:
 	assert_true(_floor().agents != null)
-	for mode: String in ["daily", "practice", "race", "tutorial", "hunt"]:
+	assert_true(_floor(6, "race").agents != null, "the Long Night too (user, 6 Dec 2026)")
+	for mode: String in ["daily", "practice", "tutorial", "hunt"]:
 		var other := _floor(6, mode)
 		assert_true(other.agents == null, "none in " + mode)
 		assert_true(mode == "hunt" or other.get_node_or_null("HUD/Safe/MovesHud") == null, "nor a dodge meter")
@@ -416,3 +418,16 @@ func test_the_jump_crouches_where_it_stands_then_lands_on_time() -> void:
 	var gap: Vector3 = agents.body.position - main.player.global_position
 	gap.y = 0.0
 	assert_true(gap.length() < Body.REACH[&"jump"] + 0.5, "it lands on you")
+
+func test_the_long_night_brings_one_of_each_way_the_same_for_everyone() -> void:
+	for seed_value in [1, 77, 4242, 0x7FFFFFF0]:
+		var night := Rules.night_plan(seed_value)
+		assert_eq(night.size(), Rules.NIGHT_FIGHTS)
+		for way in WAYS:
+			assert_true(way in night, "every way in once: %s" % [night])
+		assert_eq(night, Rules.night_plan(seed_value), "the week's maze, the week's order")
+	assert_eq(Race.FIGHTS, Rules.NIGHT_FIGHTS, "the medal times carry every fight")
+	var main := _floor(6, "race")
+	assert_eq(main.agents.plan, Rules.night_plan(main.seed_value))
+	var times := Race.medal_times(100.0)
+	assert_eq(times["devil"], 100.0 * Race.DEVIL_PACE + Race.FIGHTS * Race.FIGHT_SECONDS, "time for the fights")

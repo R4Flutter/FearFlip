@@ -9,7 +9,7 @@ back"; "2 hit of subagent game over while one hit from devil instant death".
 
 | Rule | How |
 |---|---|
-| Where | The campaign and the Abyss only. Never the Daily, Long Night, VERSUS, tutorial, Hunt, a Sanctuary, or a floor with no Devil |
+| Where | By themselves in the campaign (all 50 floors from Act I floor 2), the Abyss and the Long Night. Never in the Daily, tutorial, Hunt, a Sanctuary, or a floor with no Devil. In VERSUS the Devil's player sends them, by plan 18's rules |
 | Agent hits | The first wounds you, the second ends the run (`AgentRules.HITS`), counted per floor. Normal revives work and start you unhurt |
 | Devil hits | One, as always. The dodge works only in a fight with an agent, so it never helps against the Devil. Last Breath (Altar) still saves you from one Devil catch a floor |
 | One enemy at a time | The Devil, Flipping Time, the clock and the Devil's rage stop for the fight and 3 s after. A fight starts only with the Devil asleep or 10+ path tiles away |
@@ -43,6 +43,19 @@ one made in time always counts. A missed agent reels for 2.6 s, then digs itself
   the least shown first, and the plan swaps so the missed way comes later if it can.
 - The plan comes from the maze's seed, so it's the same for everyone; where each one starts depends on how you walk.
 - Get away from one (round a corner, or into a circle) and it comes back later. Running only puts it off.
+
+## 3a. The Long Night (user, 6 Dec 2026: "put that devil agent in ... long night")
+
+- Three a run, one of each way in (`AgentRules.night_plan`), in an order set by the week's seed: the same for everyone.
+  Timing is Act II's (level 4, no fakes), its stage floor's. Due by tiles walked, as on any floor.
+- The race clock keeps running through a fight (the tape and its server check are timed by it); the Devil and
+  Flipping Time hold, as everywhere. Every medal time carries `Race.FIGHTS` x `Race.FIGHT_SECONDS` (3 x 4 s), an
+  estimate to tune on real runs. Two agent hits end the run like a Devil catch.
+- Bests set this week before agents came stand; the ghost of such a run never meets them.
+- **Before the Long Night server goes live:** its breach check expects Flipping Time on the week's fixed schedule, and
+  a fight's hold pushes the flips later, so a run with a breach after a fight would be refused. The run must send
+  its held spans, or the race must not hold the flip. The dodge's sideways step (5.5 m/s for 0.2 s) is also untested
+  against its speed check. `Race.SERVER` is empty today, so neither affects anyone yet.
 
 ## 4. Files
 

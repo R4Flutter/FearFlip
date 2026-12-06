@@ -15,6 +15,9 @@ const TAUGHT := {2: From.FLOOR, 3: From.BEHIND, 4: From.WALL}
 const PER_FLOOR: Array[int] = [2, 2, 3, 3, 4, 4]
 const LEVELS: Array[int] = [1, 4, 8, 12, 16, 20]
 const FAKES_FROM_ACT := 4
+## The Long Night (user, 6 Dec 2026: agents in it too): one of each way in, in the week's own order, so every runner
+## meets the same three fights. Its timing is its stage floor's act (Act II: no fakes).
+const NIGHT_FIGHTS := 3
 
 ## When each is due, as a share of the key tour in tiles you've walked: the first, how far the rest spread after it,
 ## and how much later than that one may be. Steps, not seconds: nothing comes for someone standing still.
@@ -50,9 +53,19 @@ static func plan(seed_value: int, act: int, floor_in_act: int, sanctuary: bool) 
 	if act == 1 and TAUGHT.has(floor_in_act):
 		out.append(TAUGHT[floor_in_act])
 		return out
+	return _mixed(seed_value, PER_FLOOR[act - 1])
+
+
+## The Long Night's: every way in once, the same for everyone on the week's maze.
+static func night_plan(seed_value: int) -> Array[From]:
+	return _mixed(seed_value, NIGHT_FIGHTS)
+
+
+static func _mixed(seed_value: int, count: int) -> Array[From]:
+	var out: Array[From] = []
 	var rng := MazeRng.new(seed_value ^ _STREAM)
 	var bag: Array[From] = []
-	for i in PER_FLOOR[act - 1]:
+	for i in count:
 		if bag.is_empty():
 			bag.assign([From.FLOOR, From.WALL, From.BEHIND])  # every way in before any comes again
 		out.append(bag.pop_at(rng.randi_range(0, bag.size() - 1)))

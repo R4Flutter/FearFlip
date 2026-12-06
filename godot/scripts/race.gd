@@ -23,6 +23,11 @@ const DECK_ACT := 2
 ## (StageRule.GRADE_PACE) for SILVER and GOLD, DEVIL_PACE for a near-perfect run. Tune after playtests.
 const MEDALS: Array[String] = ["bronze", "silver", "gold", "devil"]
 const DEVIL_PACE := 1.05
+## The Devil's Agents come to the Long Night too (user, 6 Dec 2026): FIGHTS of them (AgentRules.NIGHT_FIGHTS, a test
+## keeps them equal), each holding you up about FIGHT_SECONDS. Every medal time carries them, so the pace asked of the
+## walking stays the same. An estimate from the fight's beats (out, coil, strike, reel): tune it on real runs.
+const FIGHTS := 3
+const FIGHT_SECONDS := 4.0
 const MEDAL_SHARDS := {"bronze": 10, "silver": 15, "gold": 25, "devil": 40}
 const MEDAL_MARKS := {"bronze": "🥉", "silver": "🥈", "gold": "🥇", "devil": "😈"}
 ## main.gd's CELL_SIZE: the menu prices the medals without loading the floor's scene (a test keeps them equal).
@@ -127,7 +132,9 @@ static func _shortest(maze: FloorLayout, maps: Dictionary, at: Vector2i, left: A
 
 ## The time each medal past BRONZE (any escape) asks for, on a route of `par_s` seconds.
 static func medal_times(par_s: float) -> Dictionary:
-	return {"silver": par_s * StageRule.GRADE_PACE[1], "gold": par_s * StageRule.GRADE_PACE[0], "devil": par_s * DEVIL_PACE}
+	var fights := FIGHTS * FIGHT_SECONDS
+	return {"silver": par_s * StageRule.GRADE_PACE[1] + fights, "gold": par_s * StageRule.GRADE_PACE[0] + fights,
+			"devil": par_s * DEVIL_PACE + fights}
 
 
 static func medal(time: float, par_s: float) -> String:
