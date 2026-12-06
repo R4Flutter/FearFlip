@@ -29,6 +29,9 @@ const RARITY := {"COMMON": Color(0.62, 0.66, 0.72), "MYTHIC": Color(1.0, 0.56, 0
 const ALTAR: Array[Dictionary] = [
 	{"id": "hero_survivor", "kind": "hero", "cost": 0, "name": "THE SURVIVOR", "text": "Woke up in the maze. Means to leave it.", "model": "res://assets/character/body_base.glb",
 			"card": "res://assets/character/body_base_card.png"},
+	# The user's MetaHuman (5 Dec 2026), in its grey shirt and shorts: built by tools/build_metahuman_hero.py.
+	{"id": "hero_fearflip", "kind": "hero", "cost": 300, "name": "FEARFLIP HERO", "text": "Grey shirt, bare feet, hair in his eyes. He runs the maze the way he woke in it.",
+			"model": "res://assets/character/hero_fearflip.glb", "card": "res://assets/character/hero_fearflip_card.png"},
 	{"id": "outfit_waking", "kind": "outfit", "cost": 0, "name": "WAKING CLOTHES", "text": "What he woke up in: a black shirt, nothing for the cold.",
 			"rarity": "COMMON", "card": "res://assets/character/body_base_card.png"},
 	{"id": "outfit_keywarden", "kind": "outfit", "cost": 0, "gift": 1, "hero": "hero_survivor", "name": "KEYWARDEN",
