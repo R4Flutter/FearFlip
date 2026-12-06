@@ -18,6 +18,8 @@ var _call_t := 0.0
 ## The last step you walked: the way an agent takes as ahead when you stare at a wall.
 var _walked := Vector2i.ZERO
 var _told_keys := 0
+## An attack starting over keeps what was called for it.
+var _keep_fake := false
 
 
 func begin() -> void:
@@ -82,7 +84,10 @@ func fight_message() -> Array:
 func tick(delta: float) -> void:
 	_keep_book(delta)
 	if not pouncing:
+		var idle := beat == Beat.NONE
 		super(delta)
+		if idle and rules.phase == Moves.Phase.COIL:
+			rules.t = 0.0  # a run from behind began in this frame: however slow it was, its warning is whole
 		return
 	_halted = false
 	_count_steps()
@@ -188,7 +193,28 @@ func _tick_call(delta: float) -> void:
 
 
 func _wants_fake() -> bool:
+	if _keep_fake:
+		book.state = Attacks.State.WARNING
+		return true
 	return book.strike()
+
+
+func _again(was_fake: bool) -> void:
+	if pouncing:
+		_from_at = _on_floor(m.devil.position)
+		rules.start(Moves.Kind.DUEL, maxf(_along(m.player.global_position), 0.0), false, Attacks.POUNCE_SPEED)
+		fx.coil(_unseen())
+		book.state = Attacks.State.WARNING
+		_tell()
+		return
+	_keep_fake = was_fake
+	super(was_fake)
+	_keep_fake = false
+
+
+## Seconds left for the Devil's player to call the agent's strike.
+func call_left() -> float:
+	return maxf(Attacks.CALL_TIME - _call_t, 0.0) if beat == Beat.CALL else 0.0
 
 
 func _square_up() -> void:

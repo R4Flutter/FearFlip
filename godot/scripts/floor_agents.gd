@@ -701,6 +701,24 @@ func calm() -> void:
 		m.touch_controls.map_hidden = false
 
 
+## Play stopped under an attack and starts again (VERSUS, a connection that came back): a blow on its way starts over
+## with its whole warning. A dodge already made still counts.
+func restart_attack() -> void:
+	if beat != Beat.FIGHT or not rules.attacking() or not is_nan(rules.dodged_at):
+		return
+	var was_fake := rules.fake
+	rules.cancel(0.0)
+	rules.gap_left = 0.0
+	rules.recover_left = 0.0
+	fx.clear_attack()
+	_again(was_fake)
+
+
+func _again(_was_fake: bool) -> void:
+	body.approach(from, EMERGE_PACE)
+	_square_up()
+
+
 ## A revive starts you unhurt.
 func heal() -> void:
 	hits = 0

@@ -324,6 +324,21 @@ func test_every_agent_comes_from_every_direction_and_hits() -> void:
 			main.queue_free()
 
 
+## Two bots' round, 1 Dec 2026: a run from behind started in a slow frame, and that whole frame came off its warning.
+func test_a_slow_frame_never_shortens_a_warning() -> void:
+	var main := _round()
+	var placed := false
+	for step in FloorLayout.DIRS:
+		placed = placed or _order_at(main, Attacks.Kind.BEHIND, step)
+	assert_true(placed)
+	main.agents.book.notice = Attacks.NOTICE
+	main._process(0.15)
+	assert_true(main.agents.fighting() and main.agents.rules.phase == Moves.Phase.COIL, "it comes in the slow frame")
+	assert_eq(main.agents.rules.t, 0.0, "and its warning starts whole")
+	main._process(STEP)
+	assert_true(absf(main.agents.rules.t - STEP) < 0.001, "then runs as usual")
+
+
 func test_the_second_agent_hit_is_a_catch() -> void:
 	var main := _round()
 	main.agents.hits = 1
@@ -693,6 +708,34 @@ func test_a_pounce_lights_only_from_what_the_devil_sees() -> void:
 	assert_eq(_press(main, "devil_pounce"), [[Versus.ORDER, 1, 1, Attacks.Kind.POUNCE]], "no charge needed")
 	main.versus.runner_track.samples[-1][0] -= 2.0
 	assert_false(hud.can_pounce(), "seen two seconds ago isn't seen")
+
+
+## Two bots' round, 1 Dec 2026: 51 pounces refused in a row in Flipping Time, the button lit all along.
+func test_a_pounce_is_dark_in_flipping_time() -> void:
+	var main := _devil()
+	var hud = main.versus.attack_hud
+	main.versus._take(_attack(0, -1, Attacks.State.READY, 0))
+	var found := false
+	var at := Vector3.ZERO
+	for y in main.layout.size:
+		for x in main.layout.size:
+			var cell := Vector2i(x, y)
+			for d in FloorLayout.DIRS:
+				if found or not main.layout.is_open(main.WAKE, cell) or not main.layout.is_open(main.NIGHTMARE, cell) \
+						or Attacks.pounce_step(main.layout, main.WAKE, cell, cell + d * 3, hud._taken) != d \
+						or Attacks.pounce_step(main.layout, main.NIGHTMARE, cell, cell + d * 3, hud._taken) != d:
+					continue
+				found = true  # a lane open in both worlds: only the time can darken it
+				main.player.global_position = main.cell_to_world(cell) + Vector3(0, main.PLAYER_HEIGHT, 0)
+				at = main.cell_to_world(cell + d * 3)
+	main.versus._take([Versus.SEEN, at.x, at.z, 0.0, 0.0, 0])
+	assert_true(found and hud.can_pounce())
+	main.versus._event(Versus.Event.FLIP, main.NIGHTMARE, 0.0)
+	main.versus._take([Versus.SEEN, at.x, at.z, 0.0, 0.0, 0])  # still in plain sight
+	assert_false(hud.can_pounce(), "nothing attacks in Flipping Time, and the button says so")
+	main.versus._event(Versus.Event.FLIP, main.WAKE, 0.0)
+	main.versus._take([Versus.SEEN, at.x, at.z, 0.0, 0.0, 0])
+	assert_true(hud.can_pounce(), "over: lit again")
 
 
 func test_the_devil_stands_still_and_looks_through_its_agent() -> void:

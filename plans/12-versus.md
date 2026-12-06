@@ -1,5 +1,8 @@
 # FearFlip VERSUS: one player is the Devil, one is the runner (plan 12)
 
+> **Changed by plans/18 (1 Dec 2026):** rooms and leaving them, seats and reconnecting, who runs first, the Devil's
+> attacks, held time, protocol 4, and the relay's message limit. Where the two differ, plans/18 and the code win.
+
 Status 17 Oct 2026: **V1–V4 built and V5's code built** (verified: 11 relay tests, `tests/test_versus.gd` 10/10, the full
 suite 347/347, and a two-process match through `wrangler dev`: create and join by code, both rounds, roles swapped, the
 result on both sides). Waiting on you (V0/V5): Godot 4.7 web export templates, a Cloudflare login, `npm run deploy` in

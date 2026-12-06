@@ -47,6 +47,8 @@ const GLYPH := Color(1, 1, 1, 0.75)
 ## A box in reach, and the sprint.
 const HOT := Color(1.0, 0.76, 0.28)
 
+## attack_glyph's delivered pictures (null: none), by action.
+static var _attack_art := {}
 static var _keys := RegEx.create_from_string("\\s*(·\\s*)?\\[[A-Z ]+\\]")
 
 ## The open-box button shows only while main says a box is in reach.
@@ -255,8 +257,15 @@ func _shows(action: String) -> bool:
 	return true
 
 
-## The Devil's attacks, drawn on `on` (a phone's buttons here, the tiles on a desktop): `s` = half its size.
+## The Devil's attacks, drawn on `on` (a phone's buttons here, the tiles on a desktop): `s` = half its size. The art slot
+## images/hud/<action>.png takes its place once it's there (ASSET_PROMPTS_2026-12-01_devil_attacks.md).
 static func attack_glyph(on: CanvasItem, action: String, c: Vector2, s: float, color: Color) -> void:
+	if not _attack_art.has(action):
+		_attack_art[action] = Art.tex(Art.HUD + action + ".png")  # looked for once: this draws every frame
+	var art: Texture2D = _attack_art[action]
+	if art != null:
+		on.draw_texture_rect(art, Rect2(c - Vector2.ONE * s * 1.35, Vector2.ONE * s * 2.7), false, color)
+		return
 	var claws := func(foot: Vector2, way: Vector2, across: Vector2) -> void:  # three claws reaching `way`
 		for k in 3:
 			var from := foot + across * (k - 1.0) * 0.5 * s
